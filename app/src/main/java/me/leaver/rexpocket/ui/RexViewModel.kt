@@ -245,16 +245,27 @@ class RexViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
         // The report a bug report needs follows the connection: which phase it reached, and why it
-        // stopped. Recorded here rather than at each call, so no path can forget to say so.
+        // stopped. Recorded here rather than at each call, so no path can forget to say so. Each
+        // flow gets its own coroutine: collecting one never ends, so a second collect after it in
+        // the same coroutine would never run.
         viewModelScope.launch {
             pocket.map { it.phase to it.problem }.distinctUntilChanged().collect { (phase, problem) ->
                 Diagnostics.event(CONN_TAG, "phase $phase" + (problem?.let { " · ${it.describe()}" } ?: ""))
+                // How long an app switch costs the person: from the screen coming back to a live link.
+                if (phase == Phase.Live && returnedAt != 0L) {
+                    Diagnostics.event(CONN_TAG, "live ${SystemClock.elapsedRealtime() - returnedAt}ms after returning")
+                    returnedAt = 0L
+                }
             }
-            // An action that failed while the connection was fine: the pane could not be renamed, a
-            // file did not go - the sort of thing that is invisible in a report otherwise.
+        }
+        // An action that failed while the connection was fine: the pane could not be renamed, a
+        // file did not go - the sort of thing that is invisible in a report otherwise.
+        viewModelScope.launch {
             pocket.mapNotNull { it.notice }.distinctUntilChanged().collect { notice ->
                 Diagnostics.event(CONN_TAG, "action failed: ${notice.problem.describe()}")
             }
+        }
+        viewModelScope.launch {
             upload.map { it?.let { file -> "${file.phase} ${file.sent}/${file.total}" } }
                 .distinctUntilChanged()
                 .collect { state -> Diagnostics.event(CONN_TAG, "upload ${state ?: "done"}") }
@@ -727,16 +738,27 @@ class RexViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /**
-     * Polling a screen nobody sees only drains the battery. Coming back, the node is told to find its
-     * paths again and the session checks its connection, because Android may have cut both while
-     * the app was away.
+     * Polling a screen nobody sees only drains the battery. Coming back, the session checks its
+     * connection, because Android may have cut it while the app was away. The node's own paths are
+     * redone only if the network changed in the meantime: they are not what Android cuts, and
+     * redoing them on every return made each app switch wait for them to be found again.
      */
     fun setForeground(visible: Boolean) {
         val returning = visible && !foreground
+        val leaving = !visible && foreground
         foreground = visible
-        if (returning && host?.viaTailscale == true) viewModelScope.launch(Dispatchers.IO) { tailscaleBox.resetNetwork() }
+        val tailnet = host?.viaTailscale == true
+        if (leaving && tailnet) tailscaleBox.leave()
+        if (returning) {
+            returnedAt = SystemClock.elapsedRealtime()
+            Diagnostics.event(CONN_TAG, "returned: phase ${pocket.value.phase}, ${if (tailnet) "tailnet" else "direct"}")
+            if (tailnet) viewModelScope.launch(Dispatchers.IO) { tailscaleBox.returned() }
+        }
         session?.setActive(visible)
     }
+
+    /** When the app last came back to the screen, until the connection is live again. */
+    private var returnedAt = 0L
 
     /**
      * The report the diagnostics sheet hands out: the phone, the hosts it knows, what the
