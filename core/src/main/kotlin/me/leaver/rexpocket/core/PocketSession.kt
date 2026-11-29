@@ -32,11 +32,21 @@ import okhttp3.OkHttpClient
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.net.URI
+import java.net.URISyntaxException
 import java.util.concurrent.atomic.AtomicReference
 
 enum class Phase { Idle, Connecting, Live, Reconnecting, Failed }
 
 data class TermSize(val cols: Int, val rows: Int, val cellWidthPx: Int, val cellHeightPx: Int)
+
+data class WorkingDirectory(val path: String, val home: String? = null) {
+    val displayPath: String
+        get() {
+            val root = home?.trimEnd('/')?.takeIf { it.isNotEmpty() } ?: return path
+            return if (path == root || path.startsWith("$root/")) "~${path.removePrefix(root)}" else path
+        }
+}
 
 data class PocketState(
     val phase: Phase = Phase.Idle,
@@ -55,8 +65,8 @@ data class PocketState(
     val views: Map<String, SessionView> = emptyMap(),
     /** What each pane's program says it is doing, summarized; kept current by Rex's events. */
     val blockStatus: Map<String, ProgramRecord> = emptyMap(),
-    /** The shown pane's working directory. */
-    val pwd: String? = null,
+    /** The working directory of each pane, including tabs that are not open on the phone. */
+    val directories: Map<String, WorkingDirectory> = emptyMap(),
     /** What each pane runs, by name - an agent such as `pi`, an editor, or a shell. */
     val programs: Map<String, String> = emptyMap(),
     /** The title each pane's program set, such as `π - rexpocket`; absent until one is set. */
@@ -65,7 +75,10 @@ data class PocketState(
     val owning: Boolean = false,
     /** True after the pane was handed back to the desktop, so taking it again has to be asked for. */
     val released: Boolean = false,
-)
+) {
+    val workingDirectory: WorkingDirectory? get() = view?.focusedBlock()?.id?.let { directories[it] }
+    val pwd: String? get() = workingDirectory?.path
+}
 
 /**
  * Phone-side session: bootstrap, sidebar model, and a polled VT screen.
@@ -110,10 +123,13 @@ class PocketSession(
      * Each pane's status records and directory as Rex last reported them. Rex sends a change as an
      * event, so a pane is read once and then followed; [statusRead] remembers which ones were.
      */
-    private val statusRecords = java.util.concurrent.ConcurrentHashMap<String, Map<String, ProgramRecord>>()
-    private val pwds = java.util.concurrent.ConcurrentHashMap<String, String>()
-    private val foregrounds = java.util.concurrent.ConcurrentHashMap<String, String>()
-    private val titleOf = java.util.concurrent.ConcurrentHashMap<String, String>()
+    private val statusLock = Any()
+    private val statusRecords = mutableMapOf<String, Map<String, ProgramRecord>>()
+    private val pwds = mutableMapOf<String, String>()
+    private val processCwds = mutableMapOf<String, String>()
+    private val processHomes = mutableMapOf<String, String>()
+    private val foregrounds = mutableMapOf<String, String>()
+    private val titleOf = mutableMapOf<String, String>()
     private val statusRead: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
 
     /**
@@ -124,8 +140,13 @@ class PocketSession(
      */
     private val places = java.util.concurrent.ConcurrentHashMap<String, String>()
 
-    /** Panes Rex reported on while a read of them was in flight; that read is older and must not win. */
-    private val reportedDuringRead: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+    private class StatusReadUpdates {
+        val events = mutableSetOf<String>()
+        var processCwdChanged = false
+    }
+
+    /** During a read, each event replaces only the fields it updated. */
+    private val reportedDuringRead = mutableMapOf<String, StatusReadUpdates>()
 
     /** Wakes the status reader when a pane it has not read yet comes into view. */
     private val statusWake = Channel<Unit>(Channel.CONFLATED)
@@ -324,12 +345,10 @@ class PocketSession(
         // applyView only replaces the shown view when this session is already active.
         // Opening another session has to force it, or the old view stays on screen.
         applyView(view)
-        val shownPwd = view.focusedBlock()?.id?.let { pwds[it] }
         _state.update {
             it.copy(
                 activeSessionId = sessionId,
                 view = view,
-                pwd = shownPwd,
                 views = if (view.sessionId.isEmpty()) it.views else it.views + (view.sessionId to view),
                 sessions = mergeSession(it.sessions, ListedSession(sessionId, view.label)),
             )
@@ -803,34 +822,48 @@ class PocketSession(
     private fun onBlockEvent(event: JSONObject) {
         val block = event.optNullableString("block_id") ?: return
         val body = event.optJSONObject("payload") ?: return
-        when (event.optString("name")) {
-            "program_status_changed" -> {
-                statusRecords.compute(block) { _, old -> applyStatusEvent(old.orEmpty(), body) }
-                reportedDuringRead += block
-                publishStatus()
+        val name = event.optString("name")
+        synchronized(statusLock) {
+            val reported = reportedDuringRead[block]
+            when (name) {
+                "program_status_changed" -> statusRecords[block] = applyStatusEvent(statusRecords[block].orEmpty(), body)
+                "pwd_changed" -> {
+                    val pwd = reportedPwd(body)
+                    if (pwd == null) pwds -= block else pwds[block] = pwd
+                }
+                "process_changed" -> {
+                    val program = foregroundProgram(body)
+                    if (program == null) foregrounds -= block else foregrounds[block] = program
+                    processCwd(body)?.let {
+                        processCwds[block] = it
+                        reported?.processCwdChanged = true
+                    }
+                }
+                "title_changed" -> {
+                    val title = programTitle(body)
+                    if (title == null) titleOf -= block else titleOf[block] = title
+                }
+                else -> return
             }
-            "pwd_changed" -> {
-                val pwd = body.optNullableString("pwd") ?: return
-                pwds[block] = pwd.removePrefix("file://")
-                reportedDuringRead += block
-                publishStatus()
-            }
-            "process_changed" -> {
-                val program = foregroundProgram(body)
-                if (program == null) foregrounds -= block else foregrounds[block] = program
-                reportedDuringRead += block
-                publishStatus()
-            }
-            "title_changed" -> {
-                val title = programTitle(body)
-                if (title == null) titleOf -= block else titleOf[block] = title
-                reportedDuringRead += block
-                publishStatus()
-            }
+            reported?.events?.add(name)
+            publishStatus()
         }
     }
 
-    private fun publishStatus() {
+    private fun reportedPwd(body: JSONObject): String? {
+        val pwd = body.optNullableString("pwd")?.takeIf { it.isNotBlank() } ?: return null
+        if (!pwd.startsWith("file:", ignoreCase = true)) return pwd
+        return try {
+            URI(pwd).path?.takeIf { it.isNotEmpty() }
+        } catch (_: URISyntaxException) {
+            null
+        }
+    }
+
+    private fun processCwd(body: JSONObject): String? =
+        body.optJSONObject("foreground")?.optNullableString("cwd")?.takeIf { it.isNotBlank() }
+
+    private fun publishStatus() = synchronized(statusLock) {
         _state.update { st ->
             val summary = LinkedHashMap<String, ProgramRecord>()
             for ((block, records) in statusRecords) summarizeStatus(records.values.toList())?.let { summary[block] = it }
@@ -839,9 +872,18 @@ class PocketSession(
             for (block in statusRecords.keys + foregrounds.keys) {
                 paneProgram(summary[block], foregrounds[block])?.let { programs[block] = it }
             }
+            val directories = processCwds.mapValuesTo(LinkedHashMap()) { (block, path) ->
+                WorkingDirectory(path, processHomes[block])
+            }
+            // The shell can report a remote path. Reuse the local home only for a matching cwd.
+            for ((block, path) in pwds) {
+                val native = directories[block]
+                val home = native?.home?.takeIf { native.path.trimEnd('/') == path.trimEnd('/') }
+                directories[block] = WorkingDirectory(path, home)
+            }
             st.copy(
                 blockStatus = summary,
-                pwd = st.view?.focusedBlock()?.id?.let { pwds[it] },
+                directories = directories,
                 programs = programs,
                 titles = HashMap(titleOf),
             )
@@ -890,9 +932,7 @@ class PocketSession(
     private fun showLocally(change: (SessionView) -> SessionView?) {
         _state.update { st ->
             val next = st.view?.let(change) ?: return@update st
-            // The directory belongs to the pane on screen, so it moves with the focus.
-            val pwd = next.focusedBlock()?.id?.let { pwds[it] }
-            st.copy(view = next, views = st.views + (next.sessionId to next), pwd = pwd)
+            st.copy(view = next, views = st.views + (next.sessionId to next))
         }
     }
 
@@ -1283,7 +1323,8 @@ class PocketSession(
      * what title it set. The four are asked together; after this, events keep each of them current.
      */
     private suspend fun readStatus(sid: String, block: String) {
-        reportedDuringRead -= block
+        val reported = StatusReadUpdates()
+        synchronized(statusLock) { reportedDuringRead[block] = reported }
         fun args() = JSONObject().put("session_id", sid).put("block_id", block).put("args", JSONObject())
         try {
             coroutineScope {
@@ -1292,15 +1333,32 @@ class PocketSession(
                 val process = async { runCatching { rpc("com.superlogical.terminal.process", args()) }.getOrNull() }
                 val title = async { runCatching { rpc("com.superlogical.terminal.title", args()) }.getOrNull() }
                 val records = parseProgramRecords(status.await()).associateBy { it.id }
-                val dir = pwd.await().optNullableString("pwd")?.removePrefix("file://")
-                val program = process.await()?.let { foregroundProgram(it) }
-                val named = title.await()?.let { programTitle(it) }
+                val dir = reportedPwd(pwd.await())
+                val foreground = process.await()
+                val titleReply = title.await()
                 // An event that landed while this was in flight is newer than the answer; it wins.
-                if (block !in reportedDuringRead) {
-                    statusRecords[block] = records
-                    if (dir != null) pwds[block] = dir
-                    if (program != null) foregrounds[block] = program
-                    if (named != null) titleOf[block] = named
+                synchronized(statusLock) {
+                    if ("program_status_changed" !in reported.events) statusRecords[block] = records
+                    if ("pwd_changed" !in reported.events) {
+                        if (dir == null) pwds -= block else pwds[block] = dir
+                    }
+                    if (foreground != null) {
+                        val home = foreground.optNullableString("home")?.takeIf { it.isNotBlank() }
+                        if (home == null) processHomes -= block else processHomes[block] = home
+                        if ("process_changed" !in reported.events) {
+                            val program = foregroundProgram(foreground)
+                            if (program == null) foregrounds -= block else foregrounds[block] = program
+                        }
+                        // A process event can name a program without knowing its directory yet.
+                        if (!reported.processCwdChanged) {
+                            val cwd = processCwd(foreground)
+                            if (cwd == null) processCwds -= block else processCwds[block] = cwd
+                        }
+                    }
+                    if (titleReply != null && "title_changed" !in reported.events) {
+                        val named = programTitle(titleReply)
+                        if (named == null) titleOf -= block else titleOf[block] = named
+                    }
                 }
             }
             statusRead += block
@@ -1308,6 +1366,8 @@ class PocketSession(
             throw e
         } catch (_: Exception) {
             // Left unread, so the next sweep asks again; sweeps are a wake or half a minute apart.
+        } finally {
+            synchronized(statusLock) { reportedDuringRead -= block }
         }
     }
 

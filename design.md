@@ -109,9 +109,10 @@ centre line.
   ringed blue dot while a pane in it works - the tab's name, its pane count and what a working pane
   is doing, and a chevron; hairlines from the title's keyline. Tapping a tab attaches the session
   and shows that tab.
-- A tab someone named keeps its name. One left at Rex's generated label takes the title its
-  program set (`π - rexpocket`), then the program's name, then its position. A title a shell writes
-  - its next command, `user@host:dir` - is never used.
+- A tab someone named keeps its name. Generated labels use a program's title (`π - rexpocket`)
+  or its name. Shell tabs show the working directory alongside the shell name when available.
+  Long paths keep their last directory visible, and the list uses the tab's position when a
+  title and directory are both unavailable.
 - The page starts at the top with the list; there is no large title. Opening a tab keeps the
   connection when you come back, so the live tabs are still there.
 - Two floating controls, 56 dp high on the page margin: a bottom-left pill with
@@ -129,11 +130,11 @@ Three floating layers, no bars:
 The whole screen is the terminal's paper; nothing sits on a band of a second grey.
 
 1. **The top bar.** 64 dp: a 40 dp round back arrow on a `key` plate, then one title block - the
-   36 dp program tile of the shown pane (a ringed accent dot while the desk holds the pane), the tab name with the directory
-   it is in, and the session under it with its state dot and a chevron - then the vertical `more`
-   on the same plate. The title block opens the session's tabs and panes, with the session list at
-   its top; `more` is the menu: Release / Take over first, with who holds the pane now, then pane,
-   tab and session actions, each with its icon.
+   36 dp program tile of the shown pane (a ringed accent dot while the desk holds the pane), the
+   tab's title or working directory, and the session below it with its state dot and chevron.
+   The vertical `more` is on a matching plate. The title block opens the session's tabs and panes,
+   with the session list at its top. The menu starts with Release / Take over and the current
+   holder, followed by pane, tab and session actions, each with its icon.
 2. **The pane.** Full width, 10 dp of inset for its text. On a split the pane bar floats under it:
    one pill, a 48 dp segment per pane with its 24 dp program tile and name, the one on screen on a
    `keyOn` plate in `accent`. Tap a segment or swipe the pane left and right.

@@ -1,5 +1,6 @@
 package me.leaver.rexpocket.core
 
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -35,6 +36,70 @@ import java.util.concurrent.atomic.AtomicLong
  * Rex rejects `session.disown_block` for a closed block with `bad_request`.
  */
 class CloseOwnedPaneTest {
+    @Test
+    fun readsDirectoriesForUnopenedTabsEvenWhenTheShellReportsNoPwd() = runBlocking {
+        FakeRexForClose(
+            sendBlockClosedEvent = false,
+            initialSessions = linkedMapOf(
+                "session:1" to listOf("block:1"),
+                "session:2" to listOf("block:2", "block:3", "block:4"),
+            ),
+            reportedDirectories = mapOf(
+                "block:2" to "file://host/Users/me/My%20Project+1",
+                "block:4" to "file://host/Users/me/Shell%20Project",
+            ),
+            processDirectories = mapOf(
+                "block:1" to "/Users/Shared/project",
+                "block:2" to "/other/directory",
+                "block:3" to "/Users/me/Literal%20Project",
+                "block:4" to "/Users/me/Shell Project",
+            ),
+            processHome = "/Users/me",
+        ).use { rex ->
+            val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+            val session = PocketSession(rex.endpoint)
+            try {
+                session.start(scope)
+                val state = withTimeout(5_000) { session.state.first { it.directories.size == 4 } }
+                assertEquals("/Users/Shared/project", state.pwd)
+                assertEquals("/Users/Shared/project", state.workingDirectory?.displayPath)
+                assertEquals("/Users/me/My Project+1", state.directories["block:2"]?.displayPath)
+                assertEquals("~/Literal%20Project", state.directories["block:3"]?.displayPath)
+                assertEquals("~/Shell Project", state.directories["block:4"]?.displayPath)
+            } finally {
+                session.stop()
+                scope.cancel()
+            }
+        }
+    }
+
+    @Test
+    fun processEventWithoutCwdDoesNotDiscardTheInitialDirectory() = runBlocking {
+        FakeRexForClose(
+            sendBlockClosedEvent = false,
+            initialSessions = mapOf("session:1" to listOf("block:1")),
+            processDirectories = mapOf("block:1" to "/home/me/project"),
+            processEventBeforeReply = JSONObject().put("foreground", JSONObject().put("name", "fish")),
+        ).use { rex ->
+            val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+            val session = PocketSession(rex.endpoint)
+            try {
+                session.start(scope)
+                val state = withTimeout(5_000) {
+                    // Let the client consume the event before releasing the older RPC response.
+                    session.state.first { it.programs["block:1"] == "fish" }
+                    rex.finishProcessReply()
+                    session.state.first { it.pwd != null }
+                }
+                assertEquals("/home/me/project", state.pwd)
+                assertEquals("fish", state.programs["block:1"])
+            } finally {
+                session.stop()
+                scope.cancel()
+            }
+        }
+    }
+
     @Test
     fun closingOwnedPaneWithBlockClosedEventTakesNextPaneWithoutStaleDisown() = runBlocking {
         FakeRexForClose(sendBlockClosedEvent = true).use { rex ->
@@ -306,6 +371,10 @@ private class FakeRexForClose(
     private val sendBlockClosedEvent: Boolean,
     initialSessions: Map<String, List<String>> = mapOf("session:1" to listOf("block:1", "block:2")),
     transientDisownErrors: Int = 0,
+    private val reportedDirectories: Map<String, String> = emptyMap(),
+    private val processDirectories: Map<String, String> = emptyMap(),
+    private val processHome: String? = null,
+    private val processEventBeforeReply: JSONObject? = null,
 ) : AutoCloseable {
     private val server = MockWebServer()
     private val sessionOrder = CopyOnWriteArrayList(initialSessions.keys)
@@ -315,6 +384,7 @@ private class FakeRexForClose(
     private val owners = ConcurrentHashMap<String, String>()
     private val revision = AtomicLong(1)
     private val dataSockets = CopyOnWriteArrayList<WebSocket>()
+    private val heldProcessReply = CompletableDeferred<() -> Unit>()
     private val remainingTransientDisowns = AtomicInteger(transientDisownErrors)
     val disownCalls = CopyOnWriteArrayList<String>()
     val ownCalls = CopyOnWriteArrayList<String>()
@@ -332,6 +402,8 @@ private class FakeRexForClose(
     fun ownerOf(blockId: String): String? = owners[blockId]
 
     fun hasOpenDataStream(): Boolean = dataSockets.isNotEmpty()
+
+    suspend fun finishProcessReply() = heldProcessReply.await().invoke()
 
     init {
         server.dispatcher = object : Dispatcher() {
@@ -487,27 +559,7 @@ private class FakeRexForClose(
                 }
                 webSocket.send(response(id, JSONObject()))
                 if (removed && sendBlockClosedEvent) {
-                    webSocket.send(
-                        JSONObject()
-                            .put("type", "event")
-                            .put(
-                                "payload",
-                                JSONObject()
-                                    .put("type", "session_event")
-                                    .put(
-                                        "payload",
-                                        JSONObject()
-                                            .put("session_id", sid)
-                                            .put(
-                                                "event",
-                                                JSONObject()
-                                                    .put("type", "block_closed")
-                                                    .put("payload", JSONObject().put("block_id", blockId)),
-                                            ),
-                                    ),
-                            )
-                            .toString(),
-                    )
+                    webSocket.send(sessionEvent(sid, "block_closed", JSONObject().put("block_id", blockId)))
                 }
             }
             "data.connect" -> {
@@ -522,8 +574,24 @@ private class FakeRexForClose(
                 webSocket.send(response(id, out))
             }
             "com.superlogical.terminal.program_status" -> webSocket.send(response(id, JSONObject().put("records", JSONArray())))
-            "com.superlogical.terminal.pwd" -> webSocket.send(response(id, JSONObject().put("pwd", "/tmp")))
-            "com.superlogical.terminal.process", "com.superlogical.terminal.title" -> webSocket.send(response(id, JSONObject()))
+            "com.superlogical.terminal.pwd" -> {
+                val dir = reportedDirectories[payload.getString("block_id")]
+                webSocket.send(response(id, JSONObject().put("pwd", dir)))
+            }
+            "com.superlogical.terminal.process" -> {
+                val block = payload.getString("block_id")
+                val dir = processDirectories[block]
+                val foreground = dir?.let { JSONObject().put("name", "zsh").put("cwd", it) }
+                val reply = response(id, JSONObject().put("foreground", foreground).put("home", processHome))
+                if (processEventBeforeReply != null && heldProcessReply.complete { webSocket.send(reply) }) {
+                    val event = JSONObject().put("block_id", block).put("name", "process_changed")
+                        .put("payload", processEventBeforeReply)
+                    webSocket.send(sessionEvent(payload.getString("session_id"), "block_event", event))
+                } else {
+                    webSocket.send(reply)
+                }
+            }
+            "com.superlogical.terminal.title" -> webSocket.send(response(id, JSONObject()))
             else -> webSocket.send(error(id, "method_not_found", 404, "unknown method $method"))
         }
     }
@@ -580,6 +648,14 @@ private class FakeRexForClose(
         .put("id", id)
         .put("seq", 0)
         .put("payload", payload)
+        .toString()
+
+    private fun sessionEvent(sid: String, type: String, payload: JSONObject) = JSONObject()
+        .put("type", "event")
+        .put("payload", JSONObject().put("type", "session_event").put(
+            "payload",
+            JSONObject().put("session_id", sid).put("event", JSONObject().put("type", type).put("payload", payload)),
+        ))
         .toString()
 
     private fun error(id: String, code: String, status: Int, message: String) = JSONObject()
