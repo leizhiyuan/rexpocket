@@ -27,13 +27,13 @@ import me.leaver.rexpocket.terminal.TerminalTheme
 
 /**
  * The app's one design system, in the two appearances the phone has: light grouped paper and the
- * near-black the reference terminal uses at night. One blue for anything you can act on, a dark
- * tile with a green prompt as the only strong mark, and the terminal as the paper you sit on.
+ * near-black the reference terminal uses at night. Blue marks actions, and green marks the
+ * terminal prompt in both appearances.
  *
  * Contrast, measured against [Colors.surface] and [Colors.bg], light then dark: ink 17.0/15.3 and
  * 15.9/18.9, muted 6.1/5.5 and 6.6/6.9, accent 5.4/4.8 and 5.6/6.4, ok 5.4/4.9 and 8.4/9.9, amber
  * 5.1/4.5 and 13.4/15.9, danger 5.9/5.3 and 5.1/5.6. Text on [Colors.accent] is [Colors.onAccent];
- * the terminal glyph on [Colors.badge] is [Colors.badgeInk] at 8.4.
+ * the terminal glyph on [Colors.badge] is [Colors.badgeInk] at 4.5/6.9.
  */
 private data class Palette(
     val dark: Boolean,
@@ -78,8 +78,8 @@ private val Light = Palette(
     ok = Color(0xFF137A3D),
     amber = Color(0xFF9A6300),
     danger = Color(0xFFC7162B),
-    badge = Color(0xFF1C1C1E),
-    badgeInk = Color(0xFF30D158),
+    badge = Color(0xFFE9E9EF),
+    badgeInk = Color(0xFF137A3D),
     tile = Color(0xFFF2F0EB),
     tileInk = Color(0xFF1C1C1E),
     scrim = Color(0x40000000),
@@ -176,7 +176,7 @@ object Colors {
 
     /**
      * The light plate behind a program's mark - an agent, an editor - as the desktop's sidebar draws
-     * it; a shell keeps the dark [badge]. Light in both appearances, so a mark reads the same.
+     * it. Light in both appearances, so a mark reads the same. Shells use [badge].
      */
     val tile: Color get() = palette.tile
 
