@@ -55,6 +55,29 @@ class DiagnosticsTest {
         assertFalse(text.contains("203.0.113.9"))
     }
 
+    @Test fun anIpv6AddressKeepsItsPrefixAndLosesTheRest() {
+        val text = report(
+            events = listOf(
+                "via 2409:8a00:1234:5678:9abc:def0:1111:2222 and 2001:db8::7 and fe80::1c2d:3e4f:5a6b:7c8d%wlan0",
+                "bracketed [2001:db8:85a3::8a2e:370:7334]:7297",
+            ),
+        ).text()
+
+        assertTrue(text.contains("via 2409:x:x and 2001:x:x and fe80:x:x%wlan0"))
+        assertFalse(text.contains("9abc"))
+        assertFalse(text.contains("db8::7"))
+        assertFalse(text.contains("1c2d"))
+        assertFalse(text.contains("8a2e"))
+        assertTrue(text.contains("[2001:x:x]:7297"))
+    }
+
+    @Test fun aClockTimeIsNotAnAddress() {
+        val text = report(events = listOf("07:01:50.123 conn: phase Live", "returned at 12:30:45")).text()
+
+        assertTrue(text.contains("07:01:50.123 conn: phase Live"))
+        assertTrue(text.contains("returned at 12:30:45"))
+    }
+
     @Test fun aMagicDnsNameLosesTheNodeAndKeepsTheTailnet() {
         val text = report(events = listOf("dialing my-mac.tail1234.ts.net")).text()
 

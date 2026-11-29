@@ -160,7 +160,7 @@
     <string name="settings_group_about">关于</string>
     <string name="settings_credits">Rex 由 Superlogical 开发，Ghostty 归其作者。图标来自 Material Symbols。</string>
     <string name="diagnostics">诊断</string>
-    <string name="diagnostics_what">App 会把最近几小时的日志留在手机上，所以打开这里之前就出现的问题，报告里已经包含：App 版本、手机、你的主机、连接都做了什么。如果问题只在操作时才出现，就开一个记录再复现，它也会一并写进报告。地址和主机名会变成 &lt;hidden&gt;；标签页标题和窗格里打印的内容不会被记录。</string>
+    <string name="diagnostics_what">App 已经把最近几小时的日志留在手机上，所以你之前遇到的问题，报告里就有。地址和主机名会被隐藏；标签页标题和窗格里打印的内容不会被记录。</string>
     <string name="diagnostics_recording_what">记录中 · %1$s · %2$d 行。照平时用 App 直到问题出现，然后停止并分享。</string>
     <string name="diagnostics_start">开始记录</string>
     <string name="diagnostics_stop_share">停止并分享</string>
@@ -173,6 +173,11 @@
     <string name="diagnostics_issue">提交 issue</string>
     <string name="diagnostics_copied">报告已复制</string>
     <string name="diagnostics_report_failed">没能生成报告</string>
+    <string name="diagnostics_group_report">报告</string>
+    <string name="diagnostics_group_recording">记录</string>
+    <string name="diagnostics_review">查看报告</string>
+    <string name="diagnostics_started">已开始记录</string>
+    <string name="diagnostics_preview_hint">这是报告的末尾部分，与发送出去的一致：最新的行在最后。</string>
     <string name="search_hint">搜索主机、会话和标签页</string>
     <string name="search_none">没有匹配项</string>
     <string name="session_cached">已缓存</string>

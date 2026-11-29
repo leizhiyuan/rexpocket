@@ -138,7 +138,7 @@ fun RexPocketApp(model: RexViewModel = viewModel()) {
                     keyBar = keyBar,
                     onKeyBar = model::setKeyBar,
                     onFontSettings = { fontSettingsOpen = true },
-                    onDiagnosticsReport = { limit -> model.diagnosticReport(limit) },
+                    onDiagnosticsReport = model::buildDiagnosticReport,
                     update = update,
                     onUpdate = { updateTapped(update) },
                     updateChannel = updateChannel,

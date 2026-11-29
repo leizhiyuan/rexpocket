@@ -253,7 +253,9 @@ class RexViewModel(app: Application) : AndroidViewModel(app) {
                 Diagnostics.event(CONN_TAG, "phase $phase" + (problem?.let { " · ${it.describe()}" } ?: ""))
                 // How long an app switch costs the person: from the screen coming back to a live link.
                 if (phase == Phase.Live && returnedAt != 0L) {
-                    Diagnostics.event(CONN_TAG, "live ${SystemClock.elapsedRealtime() - returnedAt}ms after returning")
+                    val took = SystemClock.elapsedRealtime() - returnedAt
+                    lastReturn = "live ${took}ms after coming back"
+                    Diagnostics.event(CONN_TAG, "live ${took}ms after returning")
                     returnedAt = 0L
                 }
             }
@@ -760,13 +762,37 @@ class RexViewModel(app: Application) : AndroidViewModel(app) {
     /** When the app last came back to the screen, until the connection is live again. */
     private var returnedAt = 0L
 
+    /** How the last return to the screen went, for the report's header. */
+    private var lastReturn = ""
+
     /**
-     * The report the diagnostics sheet hands out: the phone, the hosts it knows, what the
-     * connection was doing, and the log of how it got there. The addresses and the names the person
-     * gave their hosts are replaced on the way out, and tab titles and terminal contents never
-     * enter it at all.
+     * Builds the report the diagnostics sheet hands out and passes it to [use] on the main thread,
+     * or null when it could not be made. What the app knows now is read here, on the caller's
+     * thread; the log file and the masking, which can be megabytes, are not.
      */
-    fun diagnosticReport(limit: Int = Int.MAX_VALUE): String {
+    fun buildDiagnosticReport(limit: Int, use: (String?) -> Unit) {
+        val inputs = diagnosticInputs()
+        viewModelScope.launch {
+            val text = withContext(Dispatchers.Default) {
+                try {
+                    Diagnostics.report(getApplication(), inputs.facts, inputs.secrets, limit)
+                } catch (e: Exception) {
+                    Diagnostics.event(CONN_TAG, "report failed: ${e.message}")
+                    null
+                }
+            }
+            use(text)
+        }
+    }
+
+    private class DiagnosticInputs(val facts: List<ReportedFact>, val secrets: List<String>)
+
+    /**
+     * What goes into a report besides the log: the phone, the hosts it knows, what the connection
+     * was doing. The addresses and the names the person gave their hosts are replaced on the way
+     * out, and tab titles and terminal contents never enter it at all.
+     */
+    private fun diagnosticInputs(): DiagnosticInputs {
         val state = pocket.value
         val open = host
         val facts = buildList {
@@ -828,6 +854,7 @@ class RexViewModel(app: Application) : AndroidViewModel(app) {
             tailnetPath.value?.let { add(ReportedFact("tailnet path", it.toString())) }
             add(ReportedFact("alerts", if (alerts.value) "on" else "off"))
             add(ReportedFact("foreground", if (foreground) "yes" else "no"))
+            if (lastReturn.isNotEmpty()) add(ReportedFact("last return", lastReturn))
             add(ReportedFact("font", "${(fontScale.value * 100).toInt()}%"))
             upload.value?.let { file ->
                 add(ReportedFact("upload", "${file.phase} ${file.sent}/${file.total}${file.error?.let { " · $it" }.orEmpty()}"))
@@ -847,7 +874,7 @@ class RexViewModel(app: Application) : AndroidViewModel(app) {
             }
             add(tailscale.value.hostname)
         }
-        return Diagnostics.report(getApplication(), facts, secrets, limit)
+        return DiagnosticInputs(facts, secrets)
     }
 
     fun disconnect() {
