@@ -6,10 +6,13 @@ import android.graphics.Canvas
 import android.text.InputType
 import android.view.KeyEvent
 import android.view.View
+import android.view.inputmethod.CorrectionInfo
 import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.ExtractedTextRequest
 import android.view.inputmethod.InputConnection
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.filters.SdkSuppress
 import androidx.test.platform.app.InstrumentationRegistry
 import me.leaver.rexpocket.terminal.TerminalSession
 import me.leaver.rexpocket.terminal.TerminalView
@@ -83,6 +86,8 @@ class TerminalImeTest {
                 attrs.inputType and InputType.TYPE_MASK_VARIATION,
             )
         }
+        assertEquals(0, attrs.inputType and InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS)
+        assertTrue(attrs.inputType and InputType.TYPE_TEXT_FLAG_AUTO_CORRECT != 0)
     }
 
     /** The Zhuyin flow: bopomofo composes, the chosen Han characters are committed and only they are sent. */
@@ -98,6 +103,100 @@ class TerminalImeTest {
             assertEquals("我們", sent.toString())
             assertEquals("e68891e58091", sent.toString().toByteArray(Charsets.UTF_8).toHex())
         }
+    }
+
+    @Test
+    fun autocorrectReplacesTheWordThatAlreadyReachedTheTerminal() = onMain {
+        val ic = connect()
+        ic.commitText("teh", 1)
+        ic.setComposingRegion(0, 3)
+        ic.commitText("The ", 1)
+
+        assertEquals("teh\u007f\u007f\u007fThe ", sent.toString())
+        assertEquals("The ", ic.getTextBeforeCursor(20, 0).toString())
+    }
+
+    @Test
+    fun finishingDictationSendsTheLastTranscriptOnce() = onMain {
+        val ic = connect()
+        ic.setComposingText("show the branch", 1)
+        ic.setComposingText("show the branches", 1)
+        assertEquals("", sent.toString())
+        ic.finishComposingText()
+        ic.finishComposingText()
+
+        assertEquals("show the branches", sent.toString())
+    }
+
+    @Test
+    fun longDictationCanCommitParagraphsAndUnicodeIntact() = onMain {
+        val ic = connect()
+        val phrase = "Fünf Häuser 🌍.\n".repeat(400)
+        ic.setComposingText("Fünf", 1)
+        ic.commitText(phrase, 1)
+        ic.finishComposingText()
+        assertEquals(phrase, sent.toString())
+    }
+
+    @Test
+    fun keyboardCanReadAndCorrectAComposingWordInABatch() = onMain {
+        val ic = connect()
+        ic.setComposingText("teh", 1)
+        val extracted = requireNotNull(ic.getExtractedText(ExtractedTextRequest(), InputConnection.GET_EXTRACTED_TEXT_MONITOR))
+        assertEquals("teh", extracted.text.toString())
+        assertEquals(3, extracted.selectionEnd)
+
+        ic.beginBatchEdit()
+        ic.finishComposingText()
+        ic.deleteSurroundingText(3, 0)
+        ic.commitText("the", 1)
+        ic.commitCorrection(CorrectionInfo(0, "teh", "the"))
+        ic.commitText(" ", 1)
+        ic.setComposingText("n", 1)
+        ic.endBatchEdit()
+        assertEquals("the ", sent.toString())
+        assertEquals("the n", ic.getTextBeforeCursor(10, 0).toString())
+    }
+
+    @Test
+    @SdkSuppress(minSdkVersion = 34)
+    fun dictationCanReplaceAnEarlierPhraseWithoutResendingTheFollowingText() = onMain {
+        val ic = connect()
+        ic.commitText("try 🌒 now", 1)
+        ic.replaceText(4, 6, "again", 1, null)
+
+        assertEquals("try 🌒 now" + "\u001b[D".repeat(4) + "\u007fagain", sent.toString())
+        assertEquals("try again", ic.getTextBeforeCursor(20, 0).toString())
+        assertEquals(" now", ic.getTextAfterCursor(20, 0).toString())
+    }
+
+    @Test
+    fun enterSubmitsPendingTextAndStartsFreshKeyboardContext() = onMain {
+        val ic = connect()
+        ic.setComposingText("git status", 1)
+        ic.performEditorAction(EditorInfo.IME_ACTION_NONE)
+        assertEquals("git status\r", sent.toString())
+        assertEquals("", ic.getTextBeforeCursor(20, 0).toString())
+    }
+
+    @Test
+    fun dockFinishesCompositionBeforeFlushingAndSwitchingToAKeyChord() = onMain {
+        val flushed = mutableListOf<String>()
+        keyboard = TerminalImeView(context) { flushed += sent.toString() }.also { it.pane = pane }
+        val ic = connect()
+        ic.setComposingText("git", 1)
+        keyboard.finishInput()
+        assertEquals(listOf("git"), flushed)
+        assertEquals("", ic.getTextBeforeCursor(20, 0).toString())
+
+        val attrs = EditorInfo()
+        keyboard.setKeyModifiers(true)
+        keyboard.onCreateInputConnection(attrs)
+        assertTrue(attrs.inputType and InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS != 0)
+        keyboard.setKeyModifiers(false)
+        keyboard.onCreateInputConnection(attrs)
+        assertTrue(attrs.inputType and InputType.TYPE_TEXT_FLAG_AUTO_CORRECT != 0)
+        assertEquals("git", sent.toString())
     }
 
     /**
@@ -148,7 +247,7 @@ class TerminalImeTest {
 
             ic.finishComposingText()
             ic.deleteSurroundingText(1, 0)
-            assertEquals("abc\u007f", sent.toString())
+            assertEquals("abcㄨ\u007f", sent.toString())
         }
     }
 

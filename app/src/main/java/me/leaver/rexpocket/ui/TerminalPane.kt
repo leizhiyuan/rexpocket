@@ -134,7 +134,7 @@ internal fun TerminalPane(
     val theme = remember(Colors.isDark) { terminalTheme() }
     // The keyboard types into this, not into the pane: see TerminalImeView for why the pane cannot
     // hold it itself. It sits under the terminal, so every gesture still lands on the pane.
-    val keyboard = remember(context) { TerminalImeView(context) }
+    val keyboard = remember(context) { TerminalImeView(context, input::flush) }
     val pane = remember(context) {
         TerminalView(context).also { view ->
             view.onFontSizeChanged = { currentFont.value(it / 12f) }
@@ -186,6 +186,7 @@ internal fun TerminalPane(
 
     androidx.compose.runtime.DisposableEffect(Unit) {
         onDispose {
+            keyboard.pane = null
             input.flush()
             onSession(null)
             onKeyboard(null)
