@@ -174,7 +174,7 @@ internal fun HomeScreen(
     onKeyBar: (Boolean) -> Unit,
     onFontSettings: () -> Unit,
     /** Builds the diagnostics report when the person asks for one, kept to [limit] characters. */
-    onDiagnosticsReport: (limit: Int) -> String,
+    onDiagnosticsReport: BuildReport,
     /** The newer build the app found, if it found one, and the tap that acts on it. */
     update: UpdateState,
     onUpdate: () -> Unit,
@@ -203,6 +203,7 @@ internal fun HomeScreen(
     var settings by remember { mutableStateOf(false) }
     var diagnostics by remember { mutableStateOf(false) }
     var recording by remember { mutableStateOf(Diagnostics.capture(context) != null) }
+    var reportPreview by remember { mutableStateOf<String?>(null) }
     var menuHost by remember { mutableStateOf<SavedHost?>(null) }
     // What the person was looking at survives the window being rebuilt under it, which a resize in
     // a free-form window does: the search stays open on its query, and the folds stay folded.
@@ -439,9 +440,13 @@ internal fun HomeScreen(
     if (diagnostics) {
         DiagnosticsSheet(
             onDismiss = { diagnostics = false },
-            report = onDiagnosticsReport,
+            buildReport = onDiagnosticsReport,
+            onReview = { reportPreview = it },
             onRecordingChanged = { recording = it },
         )
+    }
+    reportPreview?.let { text ->
+        ReportPreviewSheet(text = text, onDismiss = { reportPreview = null }, buildReport = onDiagnosticsReport)
     }
 }
 

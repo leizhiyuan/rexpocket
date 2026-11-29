@@ -121,7 +121,8 @@ happened.
 2. If the problem already happened, tap **Share report** and attach the file to an issue. If it only
    shows up while you use the app, tap **Start recording**, reproduce it, then come back and tap
    **Stop and share**.
-3. **Open an issue** copies the same report and opens the issue page: paste it, say what you were
+3. **Review report** shows the end of the report as it will be sent, so you can read it first.
+4. **Open an issue** copies the same report and opens the issue page: paste it, say what you were
    doing, and attach the file if you shared one.
 
 The report holds the app version, the phone, your hosts, what the connection did, and the app's own

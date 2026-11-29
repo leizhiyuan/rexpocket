@@ -161,7 +161,7 @@
     <string name="settings_group_about">About</string>
     <string name="settings_credits">Rex by Superlogical. Ghostty by its authors. Icons from Material Symbols.</string>
     <string name="diagnostics">Diagnostics</string>
-    <string name="diagnostics_what">The app keeps the last few hours of its log on the phone, so a problem you noticed before opening this sheet is already in the report: the app version, the phone, your hosts, and what the connection did. If it only shows up while you use the app, start a recording and reproduce it - that goes into the report too. Addresses and host names become &lt;hidden&gt;; tab titles and what a pane printed are never written.</string>
+    <string name="diagnostics_what">The app already keeps the last few hours of its log on this phone, so a problem you noticed earlier is in the report. Addresses and host names are hidden; tab titles and what a pane printed are never written.</string>
     <string name="diagnostics_recording_what">Recording · %1$s · %2$d lines. Use the app as usual until the problem shows, then stop and share.</string>
     <string name="diagnostics_start">Start recording</string>
     <string name="diagnostics_stop_share">Stop and share</string>
@@ -174,6 +174,11 @@
     <string name="diagnostics_issue">Open an issue</string>
     <string name="diagnostics_copied">Report copied</string>
     <string name="diagnostics_report_failed">Could not make the report</string>
+    <string name="diagnostics_group_report">Report</string>
+    <string name="diagnostics_group_recording">Recording</string>
+    <string name="diagnostics_review">Review report</string>
+    <string name="diagnostics_started">Recording started</string>
+    <string name="diagnostics_preview_hint">The end of the report, as it will be sent: the newest lines are last.</string>
     <string name="search_hint">Search hosts, sessions and tabs</string>
     <string name="search_none">Nothing matches</string>
     <string name="session_cached">Cached</string>
