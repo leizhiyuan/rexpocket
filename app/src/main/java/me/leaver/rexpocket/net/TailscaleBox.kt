@@ -183,7 +183,7 @@ class TailscaleBox(private val context: Context) {
         if (node == null) return
         val network = networkFingerprint()
         away.leave(network)
-        Diagnostics.event(LOG_TAG, "app left the screen on ${network ?: "no network"}")
+        Diagnostics.event(LOG_TAG, "app left the screen on ${networkLabel()}")
     }
 
     /**
@@ -195,12 +195,29 @@ class TailscaleBox(private val context: Context) {
         val network = networkFingerprint()
         when (away.returned(network)) {
             AwayCheck.Verdict.Unchanged -> Diagnostics.event(LOG_TAG, "app back on the same network: the node's paths stay")
-            AwayCheck.Verdict.Changed -> resetNetwork("app back on a different network ($network)")
+            AwayCheck.Verdict.Changed -> resetNetwork("app back on a different network (${networkLabel()})")
             AwayCheck.Verdict.Offline -> Diagnostics.event(LOG_TAG, "app back with no network: waiting for one")
         }
     }
 
-    /** Identity and addresses of the default network, or null without one. */
+    /**
+     * The default network as the report may show it: which network and what kind. Its addresses
+     * stay out - the report only masks IPv4, and a phone's own IPv6 address names its owner.
+     */
+    private fun networkLabel(): String {
+        val manager = connectivity ?: return "no network"
+        val network = manager.activeNetwork ?: return "no network"
+        val caps = manager.getNetworkCapabilities(network)
+        val kind = listOf(
+            NetworkCapabilities.TRANSPORT_WIFI to "wifi",
+            NetworkCapabilities.TRANSPORT_CELLULAR to "cellular",
+            NetworkCapabilities.TRANSPORT_ETHERNET to "ethernet",
+            NetworkCapabilities.TRANSPORT_VPN to "vpn",
+        ).filter { caps?.hasTransport(it.first) == true }.joinToString("+") { it.second }
+        return "network $network ${kind.ifEmpty { "unknown" }}"
+    }
+
+    /** Identity and addresses of the default network, or null without one. Compared, never logged. */
     private fun networkFingerprint(): String? {
         val manager = connectivity ?: return null
         val network = manager.activeNetwork ?: return null
