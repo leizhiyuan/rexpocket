@@ -244,7 +244,7 @@ internal fun HomeScreen(
                 val labelMatch = hostMatch || session.label.lowercase().contains(q)
                 // The eye keeps the tabs that are doing something; search then narrows by name.
                 val activeTabs = if (activeOnly) tabs.filter { window -> window.blocks.any { state.activityOf(it) != null } } else tabs
-                val shownTabs = if (labelMatch || view == null) activeTabs else activeTabs.filter { tabTitle(view, it, state).lowercase().contains(q) }
+                val shownTabs = if (labelMatch || view == null) activeTabs else activeTabs.filter { tabTitle(view, it, state).text.lowercase().contains(q) }
                 if (!labelMatch && shownTabs.isEmpty()) return@mapNotNull null
                 HomeSession(session, view, shownTabs, sessionActivity)
             }
@@ -615,7 +615,7 @@ private fun TabCard(
             }
             val activity = window.blocks.firstNotNullOfOrNull { state.activityOf(it) }
             TabRow(
-                title = row.view?.let { tabTitle(it, window, state) } ?: window.label,
+                title = row.view?.let { tabTitle(it, window, state) } ?: TabTitle(window.label),
                 program = tabProgram(window, state),
                 detail = detailFor(window, activity),
                 busy = activity != null,
@@ -640,7 +640,7 @@ private fun detailFor(window: WindowInfo, activity: ProgramRecord?): String {
  */
 @Composable
 private fun TabRow(
-    title: String,
+    title: TabTitle,
     program: String?,
     detail: String,
     busy: Boolean,
@@ -664,13 +664,11 @@ private fun TabRow(
         }
         Spacer(Modifier.width(KEY_TEXT - KEY_MARK - TILE))
         Column(Modifier.weight(1f).padding(vertical = 10.dp)) {
-            Text(
-                title,
+            SingleLineLabel(
+                title.text,
                 color = Colors.ink,
-                fontSize = TextStyles.body,
                 fontWeight = FontWeight.Medium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
+                keepPathEnd = title.fromDirectory,
             )
             Text(detail, color = if (busy) Colors.accent else Colors.muted, fontSize = TextStyles.label, maxLines = 1)
         }

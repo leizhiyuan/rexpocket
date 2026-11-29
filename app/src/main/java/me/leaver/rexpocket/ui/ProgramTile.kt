@@ -32,7 +32,7 @@ import kotlin.math.cos
 import kotlin.math.sin
 
 // The tile that says what runs in a pane, as the desktop's sidebar does: a light plate with the
-// program's own mark for an agent or a tool the app knows, the dark terminal tile for a shell, and
+// program's own mark for an agent or a tool the app knows, the terminal tile for a shell, and
 // the program's initial for anything else. The marks are the app's own drawings, not the products'
 // logos: one 24-unit grid, one stroke weight, so they read as a family beside the platform icons.
 

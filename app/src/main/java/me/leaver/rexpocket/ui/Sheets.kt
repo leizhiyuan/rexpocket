@@ -209,6 +209,7 @@ internal fun SheetScope.SheetItem(
     marked: Boolean = false,
     icon: Int? = null,
     keepOpen: Boolean = false,
+    keepPathEnd: Boolean = false,
     onClick: () -> Unit,
 ) {
     Row(
@@ -221,13 +222,11 @@ internal fun SheetScope.SheetItem(
             Glyph(icon, if (color == Colors.ink) Colors.muted else color, size = 24.dp)
             Spacer(Modifier.width(16.dp))
         }
-        Text(
+        SingleLineLabel(
             label,
             color = color,
-            fontSize = TextStyles.body,
             fontWeight = if (marked) FontWeight.SemiBold else FontWeight.Normal,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
+            keepPathEnd = keepPathEnd,
             modifier = Modifier.weight(1f),
         )
         if (detail != null) {
