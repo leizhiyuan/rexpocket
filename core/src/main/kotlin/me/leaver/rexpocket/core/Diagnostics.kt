@@ -172,6 +172,7 @@ class DiagnosticReport(
 
     private fun masked(text: String): String {
         var out = IPV4.replace(text) { "${it.groupValues[1]}.${it.groupValues[2]}.x.x" }
+        out = IPV6.replace(out) { maskedIpv6(it.value) }
         out = TAILNET_NAME.replace(out) { "$HIDDEN.${it.groupValues[1]}.net" }
         // Longest first: one host's address can be the start of another's.
         for (secret in secrets.filter { it.length >= MIN_SECRET }.sortedByDescending { it.length }) {
@@ -179,6 +180,10 @@ class DiagnosticReport(
         }
         return out
     }
+
+    /** `2409:8a00::1` becomes `2409:x:x`; an address with no first group, such as `::1`, becomes `::x`. */
+    private fun maskedIpv6(address: String): String =
+        address.substringBefore(':').let { first -> if (first.isEmpty()) "::x" else "$first:x:x" }
 
     private companion object {
         const val HIDDEN = "<hidden>"
@@ -189,6 +194,17 @@ class DiagnosticReport(
 
         /** Keeps the network the address belongs to, which is what says LAN or public. */
         val IPV4 = Regex("""\b(\d{1,3})\.(\d{1,3})\.\d{1,3}\.\d{1,3}\b""")
+
+        /**
+         * An IPv6 address, which names the phone's own line: only its first group stays, which says
+         * what kind of network it is (`fe80` link-local, `fd` private, a global prefix). Written out
+         * in full it has seven colons, shortened it has `::`; a clock time has neither, so it is
+         * left alone.
+         */
+        const val GROUP = "[0-9A-Fa-f]{1,4}"
+        val IPV6 = Regex(
+            """(?<![\w:.])(?:(?:$GROUP:){7}$GROUP|(?:$GROUP(?::$GROUP)*)?::(?:$GROUP(?::$GROUP)*)?)(?![\w:])""",
+        )
 
         /** A MagicDNS name is the person's node name; the tailnet's suffix says nothing about them. */
         val TAILNET_NAME = Regex("""\b(?:[A-Za-z0-9][A-Za-z0-9-]*\.)+(ts|tailscale)\.net\b""")
