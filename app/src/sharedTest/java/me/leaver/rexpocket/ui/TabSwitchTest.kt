@@ -25,7 +25,8 @@ class TabSwitchTest {
     @get:Rule
     val compose = createAndroidComposeRule<ComponentActivity>()
 
-    private val desk = RexOnDesk(sessions = 1)
+    // A real Rex's snapshot, which libghostty restores: ScriptedRex's stand-in draws nothing.
+    private val desk = RexOnDesk(sessions = 1).apply { rex.snapshot = java.util.Base64.getDecoder().decode(REX_SNAPSHOT) }
     private var model: RexViewModel? = null
 
     private fun string(id: Int) = compose.activity.getString(id)
@@ -98,3 +99,24 @@ class TabSwitchTest {
         assertEquals("connections made while flipping tabs", connections, bootstraps())
     }
 }
+
+/** The `GHOSTSNP` snapshot at the start of a real Rex stream (app/src/test/resources/rex-stream.bin, its first 1260 bytes). */
+private const val REX_SNAPSHOT =
+    "R0hPU1RTTlABAAEAmQMAAGU0AF9QABgAAAAAAAAAAAAAABcAAABPAAAAAAEAWQAAAAEBAQEAAAAACAAEIgBkAAAAAAQiAGQA" +
+    "AAAABCIAZAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAEAAAAAP//////////AAEBAQEBAQEBAR0fIcxmZrW9aPDG" +
+    "dIGivrKUu4q+t8XIxmZmZtVOU7nKSufFR3qm2sOX2HDAserq6gAAAAAAXwAAhwAArwAA1wAA/wBfAABfXwBfhwBfrwBf1wBf" +
+    "/wCHAACHXwCHhwCHrwCH1wCH/wCvAACvXwCvhwCvrwCv1wCv/wDXAADXXwDXhwDXrwDX1wDX/wD/AAD/XwD/hwD/rwD/1wD/" +
+    "/18AAF8AX18Ah18Ar18A118A/19fAF9fX19fh19fr19f119f/1+HAF+HX1+Hh1+Hr1+H11+H/1+vAF+vX1+vh1+vr1+v11+v" +
+    "/1/XAF/XX1/Xh1/Xr1/X11/X/1//AF//X1//h1//r1//11///4cAAIcAX4cAh4cAr4cA14cA/4dfAIdfX4dfh4dfr4df14df" +
+    "/4eHAIeHX4eHh4eHr4eH14eH/4evAIevX4evh4evr4ev14ev/4fXAIfXX4fXh4fXr4fX14fX/4f/AIf/X4f/h4f/r4f/14f/" +
+    "/68AAK8AX68Ah68Ar68A168A/69fAK9fX69fh69fr69f169f/6+HAK+HX6+Hh6+Hr6+H16+H/6+vAK+vX6+vh6+vr6+v16+v" +
+    "/6/XAK/XX6/Xh6/Xr6/X16/X/6//AK//X6//h6//r6//16///9cAANcAX9cAh9cAr9cA19cA/9dfANdfX9dfh9dfr9df19df" +
+    "/9eHANeHX9eHh9eHr9eH19eH/9evANevX9evh9evr9ev19ev/9fXANfXX9fXh9fXr9fX19fX/9f/ANf/X9f/h9f/r9f/19f/" +
+    "//8AAP8AX/8Ah/8Ar/8A1/8A//9fAP9fX/9fh/9fr/9f1/9f//+HAP+HX/+Hh/+Hr/+H1/+H//+vAP+vX/+vh/+vr/+v1/+v" +
+    "///XAP/XX//Xh//Xr//X1//X////AP//X///h///r///1////wgICBISEhwcHCYmJjAwMDo6OkRERE5OTlhYWGJiYmxsbHZ2" +
+    "doCAgIqKipSUlJ6enqioqLKysry8vMbGxtDQ0Nra2uTk5O7u7gAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA" +
+    "AAAAAAACADYAAAD3L6XxAAABAAAAAAAAAAAAAAACAAEAAAAAAAAAAAAAAAAAAAAAAAAAAAAACAAAAAAAAAAAAAAAAAAAAwDH" +
+    "AAAA/u1kdFAAGAABAAAAgADAAAAgAAAACAAAAQACDMhaAAAAAAAAAAABAAAAMAkAHAEABAAAAABIAQAEAAAAABQBAAQAAAAA" +
+    "FAEABAAAAAA4AQAEAAAAAIAAAAAAAAAA7A4AAAAAAAAA5gcAAAQAAAAAAAAACAAAAA0AR0hPU1RUWV9SRUFEWQAAAAAAAAAA" +
+    "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAHAAAAAAAngGPR" +
+    "BQAAAAAA5CDvCgQABgAAAKERil4AAAAAAAAGAAAAAAA+61M+"

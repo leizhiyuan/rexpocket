@@ -199,6 +199,9 @@ class ScriptedRex(
      */
     @Volatile var pictures: Boolean = true
 
+    /** What a stream opens with when [pictures] is on: a stand-in by default, or a real Rex's snapshot. */
+    @Volatile var snapshot: ByteArray = SNAPSHOT
+
     /** Every request that reached this Rex, as `method block-or-session`, in order. */
     val calls = CopyOnWriteArrayList<String>()
 
@@ -1313,7 +1316,7 @@ class ScriptedRex(
                     streams += stream
                     welcome(webSocket, stream)
                     if (pictures) {
-                        stream.send(SNAPSHOT)
+                        stream.send(snapshot)
                         // Rex follows the snapshot with the pane's size, in its own APC.
                         val owner = ownerOf(block)?.let { "\"$it\"" } ?: "null"
                         stream.send(
