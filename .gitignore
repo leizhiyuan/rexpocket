@@ -16,3 +16,6 @@ app/src/main/jniLibs/
 # Release signing key: never committed, see app/build.gradle.kts
 *.keystore
 *.jks
+
+# macOS
+.DS_Store
