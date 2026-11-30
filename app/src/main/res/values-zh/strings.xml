@@ -38,13 +38,17 @@
     <string name="host_address_hint">填电脑的 IP，或它在网络/ tailnet 上的名字：192.168.1.10、mac.local、mac.tail1234.ts.net。要经那台机器的 SSH 连 Rex，就填 ssh://user@host。</string>
 
     <string name="tailscale_title">Tailscale</string>
+    <string name="tailscale_mode_built_in">内置节点</string>
+    <string name="tailscale_mode_external">外部 Tailscale</string>
+    <string name="tailscale_host_external">外部 Tailscale</string>
     <string name="tailscale_not_joined">未加入</string>
     <string name="tailscale_join">加入 tailnet</string>
     <string name="tailscale_leave">离开 tailnet</string>
     <string name="tailscale_hostname">这台手机的节点名</string>
     <string name="tailscale_hint">应用自己跑一个 Tailscale 节点，所以手机不用装 Tailscale、也不占手机的 VPN，就能连 host.tailnet-xxxx.ts.net 这类 tailnet 名字和地址。加入时会打开浏览器授权这个节点，登录状态留在应用里。地址是 tailnet 名字或 100.x 地址的主机，会自动走这个节点。</string>
-    <string name="tailscale_need_join_host">这个地址在 tailnet 上：先加入 tailnet 才能连（点这里加入）。</string>
-    <string name="error_join_tailnet_first">先在 Tailscale 里加入 tailnet。</string>
+    <string name="tailscale_external_hint">不使用应用内置节点，直接通过手机上安装的 Tailscale 应用访问 tailnet 名字和 100.x 地址。请确保手机上的 Tailscale 已开启，且未将 RexPocket 排除在代理之外。</string>
+    <string name="tailscale_need_join_host">这个地址在 tailnet 上：先在 Tailscale 中加入或切换为外部应用（点这里设置）。</string>
+    <string name="error_join_tailnet_first">先在设置 › Tailscale 加入 tailnet，或切换为外部 Tailscale 应用。</string>
     <string name="tailscale_state_running">运行中</string>
     <string name="tailscale_state_starting">启动中…</string>
     <string name="tailscale_state_needs_login">需要登录</string>

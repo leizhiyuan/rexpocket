@@ -1,5 +1,27 @@
 package me.leaver.rexpocket.core
 
+/** How this app reaches tailnet addresses: its own tsnet node, or the phone's Tailscale app. */
+enum class TailscaleMode { BuiltIn, External }
+
+/** How a host connection should be dialed, given whether the host lives on a tailnet. */
+enum class TailnetRoute {
+    /** Dial directly over the phone's own network (LAN/public host, or tailnet via an external Tailscale app). */
+    Direct,
+
+    /** Dial through the app's own built-in tsnet node. */
+    BuiltIn,
+
+    /** Host is on a tailnet, built-in mode is selected, and the built-in node has not joined yet. */
+    NeedsBuiltInJoin,
+}
+
+fun tailnetRoute(hostOnTailnet: Boolean, mode: TailscaleMode, builtInJoined: Boolean): TailnetRoute = when {
+    !hostOnTailnet -> TailnetRoute.Direct
+    mode == TailscaleMode.External -> TailnetRoute.Direct
+    builtInJoined -> TailnetRoute.BuiltIn
+    else -> TailnetRoute.NeedsBuiltInJoin
+}
+
 /**
  * The tailnet address of [host] among [peers] - each peer's MagicDNS name and host name to its
  * address - or null while the node does not know it. A literal address is its own.

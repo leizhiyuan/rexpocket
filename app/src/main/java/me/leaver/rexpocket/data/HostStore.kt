@@ -2,6 +2,7 @@ package me.leaver.rexpocket.data
 
 import android.content.Context
 import me.leaver.rexpocket.core.ListedSession
+import me.leaver.rexpocket.core.TailscaleMode
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.UUID
@@ -25,8 +26,9 @@ data class SavedHost(
     val viaSsh: Boolean get() = sshUser.isNotBlank()
 }
 
-/** Settings for the Tailscale node the app runs itself: joined, and the name it goes by. */
+/** Settings for reaching tailnet hosts: built-in tsnet node (and its name) or the phone's Tailscale app. */
 data class TailscaleSettings(
+    val mode: TailscaleMode = TailscaleMode.BuiltIn,
     val enabled: Boolean = false,
     val hostname: String = "",
 )
@@ -132,13 +134,19 @@ class HostStore(context: Context) {
     private fun panes(hostId: String): JSONObject =
         JSONObject(prefs.getString(panesKey(hostId), null) ?: "{}")
 
-    fun tailscale(): TailscaleSettings = TailscaleSettings(
-        enabled = prefs.getBoolean(KEY_TAILSCALE_ENABLED, false),
-        hostname = prefs.getString(KEY_TAILSCALE_HOSTNAME, "").orEmpty(),
-    )
+    fun tailscale(): TailscaleSettings {
+        val savedMode = prefs.getString(KEY_TAILSCALE_MODE, null)
+        val mode = TailscaleMode.entries.firstOrNull { it.name == savedMode } ?: TailscaleMode.BuiltIn
+        return TailscaleSettings(
+            mode = mode,
+            enabled = prefs.getBoolean(KEY_TAILSCALE_ENABLED, false),
+            hostname = prefs.getString(KEY_TAILSCALE_HOSTNAME, "").orEmpty(),
+        )
+    }
 
     fun setTailscale(settings: TailscaleSettings) {
         prefs.edit()
+            .putString(KEY_TAILSCALE_MODE, settings.mode.name)
             .putBoolean(KEY_TAILSCALE_ENABLED, settings.enabled)
             .putString(KEY_TAILSCALE_HOSTNAME, settings.hostname.trim())
             .apply()
@@ -225,6 +233,7 @@ class HostStore(context: Context) {
         private const val KEY_KEY_BAR = "key_bar_always"
         private const val KEY_KEY_BAR_SHIFT = "keybar_shift"
         private const val KEY_KEY_BAR_ALT = "keybar_alt"
+        private const val KEY_TAILSCALE_MODE = "tailscale_mode"
         private const val KEY_TAILSCALE_ENABLED = "tailscale_enabled"
         private const val KEY_TAILSCALE_HOSTNAME = "tailscale_hostname"
         fun newId(): String = UUID.randomUUID().toString()

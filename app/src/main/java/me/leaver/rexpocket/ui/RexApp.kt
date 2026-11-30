@@ -218,6 +218,10 @@ fun RexPocketApp(model: RexViewModel = viewModel()) {
                     model.joinTailnet(name)
                     tailscaleOpen = false
                 },
+                onUseExternal = {
+                    model.useExternalTailscale()
+                    tailscaleOpen = false
+                },
                 onLeave = {
                     model.leaveTailnet()
                     tailscaleOpen = false

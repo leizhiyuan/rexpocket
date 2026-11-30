@@ -28,7 +28,10 @@ import me.leaver.rexpocket.core.SshCredentials
 import me.leaver.rexpocket.core.SshSettings
 import me.leaver.rexpocket.core.SshTunnel
 import me.leaver.rexpocket.core.TailnetPath
+import me.leaver.rexpocket.core.TailnetRoute
+import me.leaver.rexpocket.core.TailscaleMode
 import me.leaver.rexpocket.core.Trouble
+import me.leaver.rexpocket.core.tailnetRoute
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.Flow
 import me.leaver.rexpocket.core.TerminalFeed
@@ -113,9 +116,12 @@ class RexViewModel(app: Application) : AndroidViewModel(app) {
     val tailnetPath: StateFlow<TailnetPath?> = _tailnetPath
     private var pathJob: Job? = null
 
-    /** Measures the path to the open host; a no-op unless that host goes through the tailnet. */
+    private fun usesBuiltInTailscale(target: SavedHost?): Boolean =
+        target != null && tailnetRoute(target.viaTailscale, tailscale.value.mode, tailscale.value.enabled) == TailnetRoute.BuiltIn
+
+    /** Measures the path to the open host; a no-op unless that host goes through the built-in tailnet node. */
     fun probeTailnetPath() {
-        val target = host?.takeIf { it.viaTailscale } ?: return
+        val target = host?.takeIf(::usesBuiltInTailscale) ?: return
         pathJob?.cancel()
         pathJob = viewModelScope.launch {
             val path = withContext(Dispatchers.IO) { tailscaleBox.probePath(target.host) }
@@ -315,12 +321,36 @@ class RexViewModel(app: Application) : AndroidViewModel(app) {
      */
     fun joinTailnet(hostname: String) {
         Diagnostics.event(CONN_TAG, "joining the tailnet as ${hostname.trim().ifBlank { "default" }}")
-        store.setTailscale(TailscaleSettings(enabled = true, hostname = hostname.trim()))
+        val previous = tailscale.value
+        store.setTailscale(TailscaleSettings(mode = TailscaleMode.BuiltIn, enabled = true, hostname = hostname.trim()))
         val next = store.tailscale()
-        val changed = next != tailscale.value
+        val changed = next != previous
         tailscale.value = next
-        if (changed) tailscaleBox.stopAsync()
         startTailnet(next)
+        val open = host
+        if (open != null && open.viaTailscale && (changed || _pocket.value.problem?.trouble == Trouble.TailnetNotJoined)) {
+            connect(open, resume = route.value == Route.Term)
+        }
+    }
+
+    /**
+     * Switches to the phone's own Tailscale app: stops the built-in node and dials tailnet hosts
+     * over the system network instead. Reconnects the open host when it is on a tailnet.
+     */
+    fun useExternalTailscale() {
+        Diagnostics.event(CONN_TAG, "switching to external Tailscale")
+        val previous = tailscale.value
+        store.setTailscale(TailscaleSettings(mode = TailscaleMode.External, enabled = false, hostname = previous.hostname))
+        tailscale.value = store.tailscale()
+        tailnetJob?.cancel()
+        _tailnetError.value = null
+        pathJob?.cancel()
+        _tailnetPath.value = null
+        tailscaleBox.stopAsync()
+        val open = host
+        if (open != null && open.viaTailscale && previous.mode != TailscaleMode.External) {
+            connect(open, resume = route.value == Route.Term)
+        }
     }
 
     /** Brings the node up for [settings]; the login it already has makes this a plain restart. */
@@ -339,9 +369,12 @@ class RexViewModel(app: Application) : AndroidViewModel(app) {
     fun leaveTailnet() {
         Diagnostics.event(CONN_TAG, "leaving the tailnet")
         // The name is kept: rejoining later should not ask for it again.
-        store.setTailscale(TailscaleSettings(enabled = false, hostname = tailscale.value.hostname))
+        store.setTailscale(TailscaleSettings(mode = TailscaleMode.BuiltIn, enabled = false, hostname = tailscale.value.hostname))
         tailscale.value = store.tailscale()
         tailnetJob?.cancel()
+        _tailnetError.value = null
+        pathJob?.cancel()
+        _tailnetPath.value = null
         tailscaleBox.stopAsync()
     }
 
@@ -381,8 +414,9 @@ class RexViewModel(app: Application) : AndroidViewModel(app) {
         route.value = Route.Home
         val settings = store.tailscale()
         val endpoint = target.endpoint()
-        if (target.viaTailscale && !settings.enabled) {
-            // The host is saved either way; without a joined node there is no route to it.
+        val tailnet = tailnetRoute(target.viaTailscale, settings.mode, settings.enabled)
+        if (tailnet == TailnetRoute.NeedsBuiltInJoin) {
+            // The host is saved either way; in built-in mode there is no route until the node joins.
             Diagnostics.event(CONN_TAG, "${target.label}: the tailnet is not joined")
             _pocket.value = PocketState(
                 phase = Phase.Failed,
@@ -391,8 +425,11 @@ class RexViewModel(app: Application) : AndroidViewModel(app) {
             )
             return
         }
-        val viaTailscale = target.viaTailscale
-        Diagnostics.event(CONN_TAG, "connect ${endpoint.label()} tailnet=$viaTailscale ssh=${target.viaSsh} plaintext=${target.plaintext} resume=$resume")
+        val useBuiltInTailscale = tailnet == TailnetRoute.BuiltIn
+        Diagnostics.event(
+            CONN_TAG,
+            "connect ${endpoint.label()} tailnet=${if (target.viaTailscale) settings.mode.name.lowercase() else "off"} ssh=${target.viaSsh} plaintext=${target.plaintext} resume=$resume",
+        )
         // Draw the list the host had last time straight away; the live one replaces it below.
         val cached = if (resume) emptyList() else store.cachedSessions(target.id)
         _pocket.value = PocketState(
@@ -402,12 +439,11 @@ class RexViewModel(app: Application) : AndroidViewModel(app) {
         )
         if (Alerts.enabled.value) Alerts.watch(getApplication(), target.label)
         connectJob = viewModelScope.launch {
-            // A host on the phone's own network is dialed directly, and the tailnet node stays as it
-            // is: the home screen says the phone is in a tailnet, so that must not depend on which
-            // host happens to be open.
-            // The node has to be up before Rex is dialed, because the Rex connection itself is
-            // what goes through it. Joining the tailnet takes a moment on the first connect.
-            val socksPort = if (viaTailscale) {
+            // A host on the phone's own network (or routed through an external Tailscale app) is
+            // dialed directly, and the built-in node stays as it is.
+            // The built-in node has to be up before Rex is dialed, because the Rex connection
+            // itself is what goes through it. Joining the tailnet takes a moment on the first connect.
+            val socksPort = if (useBuiltInTailscale) {
                 val port = try {
                     withContext(Dispatchers.IO) {
                         tailscaleBox.start(TailscaleConfig(authKey = "", hostname = settings.hostname))
@@ -685,9 +721,9 @@ class RexViewModel(app: Application) : AndroidViewModel(app) {
      * screen. The Rex server keeps the session, so this is a reconnect rather than a new one.
      */
     fun restore() {
-        // A phone that has joined a tailnet keeps the node up: the Tailscale row is the honest
-        // answer to "am I in the tailnet", and a host on a tailnet can then be dialed at once.
-        if (tailscale.value.enabled) startTailnet(tailscale.value)
+        // A phone that has joined a tailnet keeps the built-in node up: the Tailscale row is the
+        // honest answer to "am I in the tailnet", and a tailnet host can then be dialed at once.
+        if (tailscale.value.mode == TailscaleMode.BuiltIn && tailscale.value.enabled) startTailnet(tailscale.value)
         if (openedFromAlert || route.value != Route.Home || session != null) return
         val target = store.lastHost()?.let { store.find(it) } ?: return
         connect(target, resume = true)
@@ -749,12 +785,17 @@ class RexViewModel(app: Application) : AndroidViewModel(app) {
         val returning = visible && !foreground
         val leaving = !visible && foreground
         foreground = visible
-        val tailnet = host?.viaTailscale == true
-        if (leaving && tailnet) tailscaleBox.leave()
+        val builtInTailnet = usesBuiltInTailscale(host)
+        if (leaving && builtInTailnet) tailscaleBox.leave()
         if (returning) {
             returnedAt = SystemClock.elapsedRealtime()
-            Diagnostics.event(CONN_TAG, "returned: phase ${pocket.value.phase}, ${if (tailnet) "tailnet" else "direct"}")
-            if (tailnet) viewModelScope.launch(Dispatchers.IO) { tailscaleBox.returned() }
+            val pathKind = when {
+                builtInTailnet -> "tailnet"
+                host?.viaTailscale == true -> "tailnet(external)"
+                else -> "direct"
+            }
+            Diagnostics.event(CONN_TAG, "returned: phase ${pocket.value.phase}, $pathKind")
+            if (builtInTailnet) viewModelScope.launch(Dispatchers.IO) { tailscaleBox.returned() }
         }
         session?.setActive(visible)
     }
@@ -804,8 +845,9 @@ class RexViewModel(app: Application) : AndroidViewModel(app) {
                             when {
                                 open == null -> "idle"
                                 open.viaSsh -> "ssh"
-                                open.viaTailscale -> "tailnet"
-                                else -> "local"
+                                !open.viaTailscale -> "local"
+                                tailscale.value.mode == TailscaleMode.External -> "tailnet (external)"
+                                else -> "tailnet"
                             },
                         )
                         append(" · ").append(state.phase)
@@ -845,6 +887,7 @@ class RexViewModel(app: Application) : AndroidViewModel(app) {
                 ReportedFact(
                     "tailnet",
                     when {
+                        node.mode == TailscaleMode.External -> "external"
                         !node.enabled -> "off"
                         tailnetError.value != null -> "failed · ${tailnetError.value}"
                         else -> "${tailscaleStatus.value.backendState.ifBlank { "starting" }} · node ${node.hostname.ifBlank { "default" }}"

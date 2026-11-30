@@ -46,4 +46,20 @@ class TailnetPathTest {
             TailnetPath.from(0.0, "1.2.3.4:5", null, 2, "sfo", "timeout"),
         )
     }
+
+    @Test
+    fun tailnetRouteFollowsModeAndJoinState() {
+        // Non-tailnet hosts always dial directly over the phone's network.
+        assertEquals(TailnetRoute.Direct, tailnetRoute(hostOnTailnet = false, TailscaleMode.BuiltIn, builtInJoined = false))
+        assertEquals(TailnetRoute.Direct, tailnetRoute(hostOnTailnet = false, TailscaleMode.BuiltIn, builtInJoined = true))
+        assertEquals(TailnetRoute.Direct, tailnetRoute(hostOnTailnet = false, TailscaleMode.External, builtInJoined = false))
+
+        // External Tailscale dials tailnet hosts directly through the phone's network even when built-in is off.
+        assertEquals(TailnetRoute.Direct, tailnetRoute(hostOnTailnet = true, TailscaleMode.External, builtInJoined = false))
+        assertEquals(TailnetRoute.Direct, tailnetRoute(hostOnTailnet = true, TailscaleMode.External, builtInJoined = true))
+
+        // Built-in mode requires joining the built-in node before dialing a tailnet host.
+        assertEquals(TailnetRoute.NeedsBuiltInJoin, tailnetRoute(hostOnTailnet = true, TailscaleMode.BuiltIn, builtInJoined = false))
+        assertEquals(TailnetRoute.BuiltIn, tailnetRoute(hostOnTailnet = true, TailscaleMode.BuiltIn, builtInJoined = true))
+    }
 }
