@@ -2607,8 +2607,8 @@ private const val PANE_RETRY_MAX_MS = 5_000L
 private const val LIVENESS_MS = 4_000L
 
 /**
- * How long the check on screen waits for its answer. Generous: a relayed tailnet path (Netbird's
- * relay, Tailscale's DERP) can hold an answer behind a tab's snapshot for several seconds, and a
+ * How long the check on screen waits for its answer. Generous: a relayed tailnet path (a relay
+ * server such as Tailscale's DERP) can hold an answer behind a tab's snapshot for several seconds, and a
  * connection replaced for that showed Reconnecting on a tap of a tab. Anything heard from the host
  * meanwhile counts as an answer (see [PocketSession.answers]); a dead connection hears nothing.
  */

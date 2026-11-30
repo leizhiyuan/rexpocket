@@ -116,7 +116,7 @@ person wants them, not as long as the screen. Code: `WatchService` (the anchor),
   before Tailscale's 45 s idle timeout, so a tailnet path's 3 s disco heartbeat never stopped. While
   the screen is on, each host's control connection is also asked a quick `session.list` every 30 s
   and replaced when nothing comes back for 15 s (`livenessLoop`). Late is not dead: a relayed
-  tailnet path (Netbird's relay, Tailscale's DERP) can hold the answer behind a tab's snapshot for
+  tailnet path (a relay server such as Tailscale's DERP) can hold the answer behind a tab's snapshot for
   seconds, and with a 4 s limit a tap on a tab showed Reconnecting. Anything heard from the host
   while a check waits - the answer, an event, a pane's bytes - counts, so a dead connection is still
   found within 45 s on screen (the 4 s checks on a return and a network change count it the same
