@@ -85,6 +85,25 @@ class LaunchTest {
     }
 
     @Test
+    fun aHostLinkThatOpensTheAppKeepsItsAddHostOverTheLastTab() {
+        // Reopen last tab is on, and the app starts from a rexpocket://add link: Add host is what
+        // was asked for, and the last tab coming back would cover it. The view model only, as
+        // MainActivity drives it (the link, then the start), with no dialog to keep Robolectric busy.
+        val app = freshApp()
+        desk.saveFor(app, lastSession = desk.ids[1]).setReopenLastTab(true)
+        val m = launchedModel(compose, app)
+        model = m
+        compose.runOnUiThread {
+            m.openHostLink("rexpocket://add?addr=ssh%3A%2F%2Fme%40vm.example.com&name=vm")
+            m.restore()
+        }
+        // The host that was open connects all the same.
+        compose.awaitThat { m.lives.value[desk.host.id]?.state?.phase == me.leaver.rexpocket.core.Phase.Live }
+        compose.assertStaysHome(m)
+        assertTrue(m.homeRequest.value is HomeRequest.AddHost)
+    }
+
+    @Test
     fun killedOnTheTerminalComesBackToTheSameSession() {
         val attaches = { desk.rex.calls.count { it == "session.attach ${desk.ids[1]}" } }
         val before = attaches()

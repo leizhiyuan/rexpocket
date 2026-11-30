@@ -800,6 +800,10 @@ class RexViewModel @JvmOverloads constructor(
      * person to check and save. Nothing is saved from the link alone; a bad link says so.
      */
     fun openHostLink(uri: String) {
+        // What the app was opened for: the start-up resume does not bring the last tab over it,
+        // and no resume on its way takes the person from it.
+        openedFromAlert = true
+        userActed()
         when (val link = HostLink.parse(uri)) {
             is HostLink.Read.Ok -> {
                 Diagnostics.event(CONN_TAG, "host link opened")
@@ -1167,7 +1171,10 @@ class RexViewModel @JvmOverloads constructor(
         }
     }
 
-    /** Set once an alert has opened a pane, so the start-up resume does not replace it. */
+    /**
+     * Set once an alert, the widget, a shortcut or a host link opened the app, so the start-up
+     * resume does not replace what it opened.
+     */
     private var openedFromAlert = false
 
     /** Whether [restore] ran for this view model. */
