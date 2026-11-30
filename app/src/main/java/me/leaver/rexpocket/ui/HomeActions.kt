@@ -325,7 +325,7 @@ internal fun hostActions(
         // What to make on the host, then how its list looks: two cards, so neither is a list of six.
         ActionGroup(
             listOf(
-                // As +'s picker: a host that is not connected connects and makes it, "Connect & create".
+                // As +'s picker: a host that is not connected connects and makes it, "Connect and create".
                 RowAction(
                     stringResource(R.string.session_new), R.drawable.ic_add,
                     enabled = why == null || !ref.connected,

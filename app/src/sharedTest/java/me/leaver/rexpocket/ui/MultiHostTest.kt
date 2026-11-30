@@ -181,7 +181,7 @@ class MultiHostTest {
 
     /**
      * The bottom bar's +: with two hosts connected it asks which, and makes the session there; with
-     * one it makes it there at once; a host that is not connected is offered as Connect & create.
+     * one it makes it there at once; a host that is not connected is offered as Connect and create.
      */
     @Test
     fun thePlusMakesASessionWhereItPlainlyGoesOrAsks() {
@@ -250,7 +250,7 @@ class MultiHostTest {
     /**
      * A host's sheet follows its connection while it is open: Disconnect, once the host is
      * dropped, becomes Connect in its place, and New session stays, saying it connects first
-     * ("Connect & create"), as +'s picker does. The same sheet, items and order, is the host row's TalkBack actions.
+     * ("Connect and create"), as +'s picker does. The same sheet, items and order, is the host row's TalkBack actions.
      */
     @Test
     fun theHostSheetFollowsItsConnectionAndIsTheRowsTalkBackActions() {
