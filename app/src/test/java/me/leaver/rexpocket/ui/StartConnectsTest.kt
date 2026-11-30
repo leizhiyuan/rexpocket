@@ -1,9 +1,12 @@
 package me.leaver.rexpocket.ui
 
+import android.content.Intent
 import android.os.Looper
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import me.leaver.rexpocket.MainActivity
+import me.leaver.rexpocket.alerts.HomeWidget
+import me.leaver.rexpocket.data.HostStore
 import me.leaver.rexpocket.core.Phase
 import me.leaver.rexpocket.core.SecurityPrefs
 import org.junit.After
@@ -67,5 +70,29 @@ class StartConnectsTest {
         Thread.sleep(300)
         shadowOf(Looper.getMainLooper()).idle()
         assertEquals("connected once", 1, bootstraps())
+    }
+
+    /**
+     * The widget's tap, or an alert's, on a cold start: the home opens on what was asked for, and
+     * the hosts that were connected connect as on a plain start. They used to stay off, and the
+     * alert's own host was written over the list, so the next start forgot the others too.
+     */
+    @Test
+    fun aColdStartFromTheWidgetConnectsTheHostsThatWereConnected() {
+        val app = freshApp()
+        val store = desk.saveFor(app)
+        store.setConnectedHosts(listOf(desk.host.id))
+        val open = Intent(app, MainActivity::class.java).setAction(HomeWidget.ACTION_OPEN_ACTIVITY)
+        val a = Robolectric.buildActivity(MainActivity::class.java, open).create()
+        activity = a
+        val m = model(a)
+        val until = System.currentTimeMillis() + CONNECT_MS
+        while (bootstraps() == 0) {
+            shadowOf(Looper.getMainLooper()).idle()
+            if (System.currentTimeMillis() > until) throw AssertionError("the host that was connected did not connect: ${m.lives.value.keys}")
+            Thread.sleep(20)
+        }
+        assertEquals(HomeFilter.Activity, m.homeFilter.value)
+        assertEquals(listOf(desk.host.id), HostStore(app).connectedHosts())
     }
 }

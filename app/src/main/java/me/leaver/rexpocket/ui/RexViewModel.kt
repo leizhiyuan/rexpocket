@@ -154,6 +154,13 @@ class RexViewModel @JvmOverloads constructor(
 
     /** True when this process was started again after Android killed it while the terminal was on screen. */
     private val terminalWasOpen = saved.get<Boolean>(KEY_TERMINAL_OPEN) == true
+
+    /**
+     * The hosts the last run left connected, and the one open last, as they were before anything
+     * this start does: an alert or a shortcut that opens the app connects its own host first, which
+     * writes the connected list over before [restore] reads it.
+     */
+    private val launchHosts = store.connectedHosts() to store.lastHost()
     private val updater = Updater(app)
 
     /** The newer build the app found, from the check through to the downloaded APK. */
@@ -1407,15 +1414,21 @@ class RexViewModel @JvmOverloads constructor(
         // A joined tailnet comes up as its choices say: while the app is open (the default), the
         // node is up at once and a host on it is dialed at once; when needed, with its first host.
         control.begin()
-        if (openedFromAlert || openedFromShare || route.value != Route.Home || focusId.value != null) return
         // Every host the person connected and did not disconnect, the one open last first, and
         // the hosts set to be always connected.
         val saved = store.list()
-        val last = store.lastHost()?.let { id -> saved.firstOrNull { it.id == id } }
-        val wanted = background.value.atLaunch(last?.id, store.connectedHosts(), saved.map { it.id })
+        val (connectedBefore, lastBefore) = launchHosts
+        val last = lastBefore?.let { id -> saved.firstOrNull { it.id == id } }
+        val wanted = background.value.atLaunch(last?.id, connectedBefore, saved.map { it.id })
             .mapNotNull { id -> saved.firstOrNull { it.id == id } }
             // A tailnet disconnected by hand stays off, and its hosts with it, until asked for.
             .filter { !connections.tailnetSwitchedOff(it) }
+        if (openedFromAlert || openedFromShare || route.value != Route.Home || focusId.value != null) {
+            // Opened for something (an alert, the widget, a shortcut, a share): that shows, and no
+            // tab is resumed over it, but the hosts that were connected connect as on any start.
+            for (target in wanted) connections.ensure(target)
+            return
+        }
         if (wanted.isEmpty()) return
         val resume = terminalWasOpen || reopenLastTab.value
         Diagnostics.event(CONN_TAG, "launch: ${wanted.size} hosts, ${if (resume) "back to the last tab" else "the list"} (killed on the terminal: $terminalWasOpen)")
