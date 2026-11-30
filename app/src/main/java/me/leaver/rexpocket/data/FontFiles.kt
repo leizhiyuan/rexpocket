@@ -16,9 +16,15 @@ internal data class FontAsset(
 /** Installs a complete verified family; incomplete downloads never become the active font. */
 internal class FontFiles(private val root: File, private val font: TerminalFont) {
     private val assets = font.assets
+    private val staging = File(root, "${font.cacheKey}.partial")
     val directory = File(root, font.cacheKey)
 
     fun available(): Boolean = assets.all { matches(File(directory, it.name), it.sha256) }
+
+    fun remove() {
+        // Clear any interrupted download before removing the verified family.
+        check(staging.deleteRecursively() && directory.deleteRecursively()) { "Could not remove font files" }
+    }
 
     fun install(
         progress: (Float) -> Unit = {},
@@ -26,7 +32,6 @@ internal class FontFiles(private val root: File, private val font: TerminalFont)
     ): File {
         if (available()) return directory
         check(root.isDirectory || root.mkdirs())
-        val staging = File(root, "${font.cacheKey}.partial")
         staging.deleteRecursively()
         check(staging.mkdirs())
         try {
