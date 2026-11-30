@@ -110,6 +110,35 @@ class HostStoreTest {
     }
 
     @Test
+    fun theHostDialogEnteringANewSignInForAHostWhoseSecretsCannotBeOpenedReplacesThem() {
+        // A key and its passphrase saved on another phone: this phone's keystore never opens them.
+        working().upsert(desk)
+        val otherKey = KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
+        val phone = HostStore(app, SecretBox { otherKey })
+        val shown = phone.withSecrets(phone.find("desk-id")!!)
+        assertTrue(shown.secretsUnreadable)
+
+        // As the connection's problem says: the person enters a sign-in again in Edit host, a
+        // password this time, and the dialog saves what it shows.
+        phone.upsert(
+            asSavedHost(
+                initial = shown,
+                label = "desk",
+                parsed = HostAddressParser.parse("ssh://desk.example.com:22")!!,
+                viaTailscale = false,
+                sshUser = "me",
+                sshPassword = "pw-new",
+            ),
+        )
+
+        val now = phone.withSecrets(phone.find("desk-id")!!)
+        assertFalse("the old key still stops the connection", now.secretsUnreadable)
+        assertEquals("pw-new", now.sshPassword)
+        assertEquals("", now.sshPrivateKey)
+        assertEquals("", now.sshPassphrase)
+    }
+
+    @Test
     fun listingFindingAndSavingHostsOpenNoSecret() {
         working().apply { upsert(agents); upsert(desk) }
         val asked = AtomicInteger()

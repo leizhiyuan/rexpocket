@@ -2062,7 +2062,11 @@ internal fun asSavedHost(
     sshHostKey = if (parsed.viaSsh) sshHostKey else "",
     fallbacks = initial?.fallbacks.orEmpty(),
     // What the store read: a secret left as the dialog showed it is written back as it was saved.
-    stored = initial?.stored,
+    // Secrets the keystore could not open showed empty; a sign-in entered over them replaces them
+    // all, so a password typed for a host whose key cannot be opened is not stopped by that key.
+    stored = initial?.stored?.takeUnless {
+        initial.secretsUnreadable && parsed.viaSsh && (sshPassword.isNotEmpty() || sshPrivateKey.isNotEmpty() || sshPassphrase.isNotEmpty())
+    },
 )
 
 /** The places of Help's entries that the home opens itself. */
