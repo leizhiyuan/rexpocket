@@ -115,8 +115,17 @@ person wants them, not as long as the screen. Code: `WatchService` (the anchor),
   alarms. The WebSocket ping is every 120 s, Rex's own schedule: a 30 s one was outgoing data
   before Tailscale's 45 s idle timeout, so a tailnet path's 3 s disco heartbeat never stopped. While
   the screen is on, each host's control connection is also asked a quick `session.list` every 30 s
-  and replaced when it goes unanswered for 4 s (`livenessLoop`). Doze lets a foreground service's
-  network through (more so once exempt).
+  and replaced when nothing comes back for 15 s (`livenessLoop`). Late is not dead: a relayed
+  tailnet path (Netbird's relay, Tailscale's DERP) can hold the answer behind a tab's snapshot for
+  seconds, and with a 4 s limit a tap on a tab showed Reconnecting. Anything heard from the host
+  while a check waits - the answer, an event, a pane's bytes - counts, so a dead connection is still
+  found within 45 s on screen (the 4 s checks on a return and a network change count it the same
+  way; `LivenessTest`). Doze lets a foreground service's network through (more so once exempt).
+- **Tabs.** Only the pane on screen has a stream; a tab shown again starts a new one with a new
+  snapshot. Meanwhile it shows its last picture: the emulators of the last four panes shown are
+  kept per host (`PanePictures`, in the app, across the home) and the fresh snapshot replaces the
+  kept one without a flash, so going back to a tab never shows an empty, reading pane
+  (`TabSwitchTest`).
 - **The watch notification** says how many hosts are connected and names them (with each one's
   state, and the joined tailnet's, when there are several), opens the app, and has Stop and, while
   the tailnet and the hosts number two at most, one action for each (a notification has room for

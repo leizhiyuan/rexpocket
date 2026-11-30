@@ -243,7 +243,7 @@ the shape of the cost is:
   unless asked to). This is what "Always" keeps up in the background, so the first host connects
   in the time a Rex handshake takes instead of the node's start (a few seconds, more on a cold
   network). It is cheaper than keeping hosts connected, which adds each host's WebSocket, its 120 s
-  ping (and a 30 s check while on screen), a WireGuard session kept warm to that peer, and Rex's
+  ping (and a 30 s check while on screen, which waits 15 s for an answer or any traffic), a WireGuard session kept warm to that peer, and Rex's
   status traffic.
 - **Follow** (the default) costs nothing beyond the hosts the person keeps: the node goes once they
   do, after the linger.

@@ -5,6 +5,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
@@ -24,7 +25,7 @@ class LivenessTest {
     fun onScreenAConnectionThatStopsAnsweringIsReplaced() = runBlocking {
         val rex = ScriptedRex()
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-        val session = PocketSession(rex.endpoint, livenessEveryMs = 300)
+        val session = PocketSession(rex.endpoint, livenessEveryMs = 300, livenessTimeoutMs = 1_000)
         try {
             session.start(scope)
             withTimeout(LOADED_MS) { session.awaitReady() }
@@ -94,6 +95,82 @@ class LivenessTest {
             rex.release("session.list")
             session.stop()
             scope.cancel()
+            rex.close()
+        }
+    }
+
+    /**
+     * A relayed tailnet path is slow, not dead: a tab's snapshot can sit in front of the check's
+     * answer for several seconds. A check answered 6 s late is an answer, and the screen never says
+     * Reconnecting for it (the real check's time limit, not a test's).
+     */
+    @Test
+    fun aLateAnswerKeepsTheConnection() = runBlocking {
+        val rex = ScriptedRex()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val session = PocketSession(rex.endpoint, livenessEveryMs = 300)
+        val phases = java.util.concurrent.CopyOnWriteArrayList<Phase>()
+        try {
+            session.start(scope)
+            withTimeout(LOADED_MS) { session.awaitReady() }
+            scope.launch { session.state.collect { phases += it.phase } }
+            session.setActive(true)
+            withTimeout(LOADED_MS) { while (lists(rex) < 1) delay(20) }
+            phases.clear()
+            val before = lists(rex)
+            rex.slow("session.list", 6_000)
+            withTimeout(LOADED_MS) { while (lists(rex) < before + 2) delay(50) }
+            assertEquals("bootstraps: a late answer is not a dead connection", 1, bootstraps(rex))
+            assertEquals("phases the screen went through", emptyList<Phase>(), phases.filter { it != Phase.Live })
+        } finally {
+            rex.fast("session.list")
+            session.stop()
+            scope.cancel()
+            rex.close()
+        }
+    }
+
+    /**
+     * Anything that comes in from the host while the check waits - an event, a pane's bytes - is the
+     * connection working: a pane's output keeps a check whose answer is behind it from replacing
+     * the connection, even past the check's time limit.
+     */
+    @Test
+    fun trafficWhileTheCheckWaitsIsAnAnswer() = runBlocking {
+        val rex = ScriptedRex()
+        val desk = Desk(rex.endpoint)
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val session = PocketSession(rex.endpoint, livenessEveryMs = 300, livenessTimeoutMs = 500)
+        try {
+            desk.connect()
+            val (sid, tabs) = desk.newSession(tabs = 1)
+            val block = tabs.first().second
+            session.start(scope, preferredSessionId = sid)
+            withTimeout(LOADED_MS) { session.awaitReady() }
+            session.setActive(true)
+            val out = StringBuffer()
+            scope.launch {
+                session.watchPane(block).collect { if (it is TerminalFeed.Output) out.append(it.bytes.decodeToString()) }
+            }
+            withTimeout(LOADED_MS) { while (rex.openStreams(block) == 0 || !out.endsWith("$ ")) delay(20) }
+            val before = lists(rex)
+            rex.slow("session.list", 2_000)
+            val printing = scope.launch {
+                while (true) {
+                    rex.output(block, "x".toByteArray())
+                    delay(100)
+                }
+            }
+            // Several checks, each past its time limit, with the pane printing all along.
+            withTimeout(LOADED_MS) { while (lists(rex) < before + 2) delay(50) }
+            printing.cancel()
+            assertEquals("bootstraps while the pane printed", 1, bootstraps(rex))
+            assertEquals(Phase.Live, session.state.value.phase)
+        } finally {
+            rex.fast("session.list")
+            session.stop()
+            scope.cancel()
+            desk.close()
             rex.close()
         }
     }

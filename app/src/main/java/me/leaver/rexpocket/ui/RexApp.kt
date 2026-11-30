@@ -304,8 +304,11 @@ internal fun RexPocketApp(
                     onSecurity = model::setSecurity,
                 )
             } }
+            // Held here, not by the terminal, so a tab opened again from the home is drawn at once too.
+            val panePictures = rememberPanePictures(model.host?.id)
             val term: @Composable (Boolean) -> Unit = { embedded ->
                 TermScreen(
+                    panePictures = panePictures,
                     embedded = embedded,
                     keyBarWithKeyboard = keyBar,
                     keyArrangement = keyArrangement,

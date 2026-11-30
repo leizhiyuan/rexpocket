@@ -164,6 +164,7 @@ jobs:
               me.leaver.rexpocket.ui.TerminalImeTest \
               me.leaver.rexpocket.ui.FullScreenTest \
               me.leaver.rexpocket.ui.LaunchTest \
+              me.leaver.rexpocket.ui.TabSwitchTest \
               me.leaver.rexpocket.ui.MultiHostTest \
               me.leaver.rexpocket.ui.TailnetStatusTest \
               me.leaver.rexpocket.ui.TailnetControlTest \
@@ -232,6 +233,7 @@ jobs:
               me.leaver.rexpocket.ui.ClosedPaneTest \
               me.leaver.rexpocket.ui.PaneHolderTest \
               me.leaver.rexpocket.ui.LaunchTest \
+              me.leaver.rexpocket.ui.TabSwitchTest \
               me.leaver.rexpocket.ui.HomeStateTest \
               me.leaver.rexpocket.ui.ActivityViewTest \
               me.leaver.rexpocket.ui.EmptySessionTest \

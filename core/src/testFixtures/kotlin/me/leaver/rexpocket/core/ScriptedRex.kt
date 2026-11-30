@@ -138,6 +138,7 @@ class ScriptedRex(
     private val streams = CopyOnWriteArrayList<Stream>()
     private val refusals = ConcurrentHashMap<String, String>()
     private val holds = ConcurrentHashMap<String, CountDownLatch>()
+    private val slows = ConcurrentHashMap<String, Long>()
     private val statuses = HashMap<String, LinkedHashMap<String, JSONObject>>()
     private val screens = HashMap<String, StringBuilder>()
     private val copies = HashMap<String, Pair<Long, String>>()
@@ -324,6 +325,19 @@ class ScriptedRex(
 
     fun release(method: String) {
         holds.remove(method)?.countDown()
+    }
+
+    /**
+     * Answers every [method] call [ms] late, while the rest of the connection carries on: a slow
+     * but working network (a relayed tailnet path with a pane's snapshot in front of the answer),
+     * not one that went quiet. [fast] ends it.
+     */
+    fun slow(method: String, ms: Long) {
+        slows[method] = ms
+    }
+
+    fun fast(method: String) {
+        slows.remove(method)
     }
 
     /**
@@ -1204,28 +1218,40 @@ class ScriptedRex(
                     val method = message.getString("method")
                     val payload = message.optJSONObject("payload") ?: JSONObject()
                     holds[method]?.await(30, TimeUnit.SECONDS)
-                    calls += "$method ${payload.optString("block_id").ifEmpty { payload.optJSONArray("block_ids")?.optString(0) ?: payload.optString("session_id") }}"
-                    // An action may wait on a question, whose answer comes on this same socket.
-                    if (method == "client.action") {
-                        Thread { webSocket.send(runAction(client, id, payload).toString()) }.start()
+                    val late = slows[method]
+                    if (late != null) {
+                        Thread {
+                            Thread.sleep(late)
+                            request(webSocket, client, id, method, payload)
+                        }.start()
                         return
                     }
-                    val events = mutableListOf<Outgoing>()
-                    pending.set(events)
-                    val reply = JSONObject().put("type", "response").put("id", id).put("seq", client.seq.get())
-                    try {
-                        reply.put("payload", answer(client, method, payload))
-                    } catch (e: Refused) {
-                        reply.put("error", JSONObject().put("code", e.code).put("message", e.message).put("status", e.status))
-                    } finally {
-                        pending.remove()
-                    }
-                    // Rex tells a change before it answers the call that made it: the events come
-                    // first, with a seq above the response's.
-                    events.forEach(::broadcast)
-                    webSocket.send(reply.toString())
+                    request(webSocket, client, id, method, payload)
                 }
             }
+        }
+
+        private fun request(webSocket: WebSocket, client: Client, id: String, method: String, payload: JSONObject) {
+            calls += "$method ${payload.optString("block_id").ifEmpty { payload.optJSONArray("block_ids")?.optString(0) ?: payload.optString("session_id") }}"
+            // An action may wait on a question, whose answer comes on this same socket.
+            if (method == "client.action") {
+                Thread { webSocket.send(runAction(client, id, payload).toString()) }.start()
+                return
+            }
+            val events = mutableListOf<Outgoing>()
+            pending.set(events)
+            val reply = JSONObject().put("type", "response").put("id", id).put("seq", client.seq.get())
+            try {
+                reply.put("payload", answer(client, method, payload))
+            } catch (e: Refused) {
+                reply.put("error", JSONObject().put("code", e.code).put("message", e.message).put("status", e.status))
+            } finally {
+                pending.remove()
+            }
+            // Rex tells a change before it answers the call that made it: the events come
+            // first, with a seq above the response's.
+            events.forEach(::broadcast)
+            webSocket.send(reply.toString())
         }
     }
 

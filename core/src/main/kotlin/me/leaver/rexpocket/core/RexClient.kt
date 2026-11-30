@@ -58,6 +58,13 @@ class RexClient(
     var welcome: Welcome? = null
         private set
 
+    /**
+     * When something last came in on this connection - an answer, an event, anything - as
+     * [System.nanoTime]: a connection that talks is alive, however late a given answer is.
+     */
+    @Volatile var lastHeardNanos: Long = System.nanoTime()
+        private set
+
     suspend fun connect(endpoint: Endpoint, reconnectToken: String? = null): Welcome {
         val request = Request.Builder()
             .url(endpoint.ws("/api/control"))
@@ -178,6 +185,7 @@ class RexClient(
         }
 
         override fun onMessage(webSocket: WebSocket, text: String) {
+            lastHeardNanos = System.nanoTime()
             val obj = try {
                 JSONObject(text)
             } catch (_: Exception) {

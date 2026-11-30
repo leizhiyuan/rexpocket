@@ -246,6 +246,8 @@ internal fun TermScreen(
     /** The host's launch templates, which New tab offers; and saving them, for Add template… (null leaves it out). */
     templates: List<me.leaver.rexpocket.core.LaunchTemplate> = emptyList(),
     onTemplates: ((List<me.leaver.rexpocket.core.LaunchTemplate>) -> Unit)? = null,
+    /** The host's last pane pictures, held by whoever outlives this screen (the app, across the home); see PanePictures. */
+    panePictures: PanePictures? = null,
 ) {
     val context = LocalContext.current
     val ime = LocalSoftwareKeyboardController.current
@@ -263,6 +265,8 @@ internal fun TermScreen(
     var confirm by remember { mutableStateOf<Confirm?>(null) }
     var wipe by remember { mutableStateOf<Wipe?>(null) }
     var termSession by remember { mutableStateOf<TerminalSession?>(null) }
+    // The last pictures of this host's panes, so a tab shown again is drawn at once; see PanePictures.
+    val pictures = panePictures ?: rememberPanePictures(draftHost)
     // The pane's editor: what the keyboard key raises, and what Back and the session list drop.
     var keyboard by remember { mutableStateOf<TerminalImeView?>(null) }
     val view = state.view
@@ -676,6 +680,7 @@ internal fun TermScreen(
                         // The screen's own keys: Ctrl+Shift+P for the palette (Cmd+Shift+P on a Mac
                         // keyboard), Ctrl+Shift+F for Find and the rest of the shortcut table.
                         onShortcut = { event -> onShortcutKey(event) },
+                        pictures = pictures,
                         modifier = Modifier.fillMaxSize()
                             // Moved, not resized: see imeShift. An offset keeps the pane's measured size
                             // - and so the grid the program was given - exactly as it was.

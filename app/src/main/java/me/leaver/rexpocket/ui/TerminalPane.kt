@@ -98,18 +98,28 @@ internal fun TerminalPane(
     onGrid: (columns: Int, rows: Int) -> Unit = { _, _ -> },
     /** Copy output in the selection's menu: the pane's whole output. */
     onCopyOutput: () -> Unit = {},
+    /**
+     * The last pictures of panes shown before, kept as their emulators: a pane shown again starts
+     * on its own last picture while its stream starts over, and this one's goes there when it leaves.
+     */
+    pictures: PanePictures? = null,
 ) {
     val context = LocalContext.current
-    // Replaced when Rex sends a new snapshot: a reconnect, or a pane whose stream started over.
-    var session by remember(blockId) { mutableStateOf<TerminalSession?>(null) }
+    val currentTyped = rememberUpdatedState(onTyped)
+    val currentInput = rememberUpdatedState(onInput)
+    val currentResize = rememberUpdatedState(onResize)
+    val input = remember { InputBatcher { bytes -> currentInput.value(bytes) } }
+    // Replaced when Rex sends a new snapshot: a reconnect, or a pane whose stream started over. A
+    // pane shown before starts on the picture it had then, so going back to a tab never shows it
+    // empty and waiting: the stream's fresh snapshot replaces it without a flash once it is there.
+    var session by remember(blockId) {
+        mutableStateOf(pictures?.take(blockId)?.also { bind(it, input, currentTyped, currentResize) })
+    }
     // Collected again from the top when the user asks for the picture again.
     var attempt by remember(blockId) { mutableStateOf(0) }
-    val currentInput = rememberUpdatedState(onInput)
-    val currentTyped = rememberUpdatedState(onTyped)
     val currentLink = rememberUpdatedState(onLink)
     val currentPaste = rememberUpdatedState(onPaste)
     val currentShare = rememberUpdatedState(onShare)
-    val currentResize = rememberUpdatedState(onResize)
     val currentSwipe = rememberUpdatedState(onSwipe)
     val currentKeyboard = rememberUpdatedState(onKeyboard)
     val currentFont = rememberUpdatedState(onFont)
@@ -118,9 +128,11 @@ internal fun TerminalPane(
     val currentShortcut = rememberUpdatedState(onShortcut)
     val currentGrid = rememberUpdatedState(onGrid)
     val currentCopyOutput = rememberUpdatedState(onCopyOutput)
-    val input = remember { InputBatcher { bytes -> currentInput.value(bytes) } }
     // The one thread at a time the pane's output is read and fed on.
     val feedThread = remember { Dispatchers.Default.limitedParallelism(1) }
+
+    // A picture kept from before is the screen's pane until the stream's own arrives.
+    LaunchedEffect(blockId) { session?.let(onSession) }
 
     LaunchedEffect(blockId, attempt) {
         // How long a picture takes to arrive is the number that says whether the tunnel under it is
@@ -145,10 +157,16 @@ internal fun TerminalPane(
                             }
                             // The old emulator goes only after the new one is ready, so nothing flashes.
                             val previous = current
-                            withContext(Dispatchers.Main.immediate) {
-                                bind(restored, input, currentTyped, currentResize)
-                                session = restored
-                                onSession(restored)
+                            try {
+                                withContext(Dispatchers.Main.immediate) {
+                                    bind(restored, input, currentTyped, currentResize)
+                                    session = restored
+                                    onSession(restored)
+                                }
+                            } catch (e: CancellationException) {
+                                // The pane left before the picture could be shown: nobody else has it.
+                                if (session !== restored) restored.close()
+                                throw e
                             }
                             current = restored
                             previous?.close()
@@ -267,13 +285,65 @@ internal fun TerminalPane(
             input.flush()
             onSession(null)
             onKeyboard(null)
+            // The view lets go of it first, so nothing of this pane's view reaches it once kept.
+            pane.session = null
             session?.let { s ->
                 s.transport = null
-                s.close()
+                if (pictures != null) pictures.put(blockId, s) else s.close()
             }
             session = null
         }
     }
+}
+
+/**
+ * The emulators of the last few panes shown, by pane, so a tab shown again starts on its last
+ * picture instead of an empty pane while its stream starts over (and over a slow tailnet path, its
+ * snapshot takes seconds). Each holds the pane's scrollback in native memory, so only [keep] are
+ * kept, the oldest closed first; [clear] closes them all, and anything kept after it is closed.
+ */
+internal class PanePictures(private val keep: Int = KEEP) {
+    private val held = LinkedHashMap<String, TerminalSession>()
+    private var cleared = false
+
+    /** [blockId]'s last picture, which is the caller's from now on; null when none is kept. */
+    @Synchronized
+    fun take(blockId: String): TerminalSession? = held.remove(blockId)
+
+    @Synchronized
+    fun put(blockId: String, session: TerminalSession) {
+        if (cleared) {
+            session.close()
+            return
+        }
+        held.remove(blockId)?.takeIf { it !== session }?.close()
+        held[blockId] = session
+        while (held.size > keep) {
+            val oldest = held.keys.first()
+            held.remove(oldest)?.close()
+        }
+    }
+
+    /** Closes every picture kept, as the screen goes. */
+    @Synchronized
+    fun clear() {
+        cleared = true
+        held.values.forEach { it.close() }
+        held.clear()
+    }
+
+    private companion object {
+        /** Panes kept beside the one on screen: the tabs someone flips between. */
+        const val KEEP = 4
+    }
+}
+
+/** [PanePictures] for [host]'s panes, closed when [host] changes or the caller leaves the composition. */
+@Composable
+internal fun rememberPanePictures(host: String?): PanePictures {
+    val pictures = remember(host) { PanePictures() }
+    androidx.compose.runtime.DisposableEffect(pictures) { onDispose { pictures.clear() } }
+    return pictures
 }
 
 /** What the pane remembers from one tap to the next; plain fields, since nothing draws from them. */
