@@ -1,6 +1,6 @@
 # Terminal fonts
 
-Open the home screen's Settings → Terminal font to choose a font. The default remains system monospace. Only terminal output changes; the rest of the app uses its existing UI fonts. The scrollable picker includes a live sample of the active font, letters and Nerd icons.
+Open the home screen's Settings → Terminal font to choose a font. The default remains system monospace. Only terminal output changes; the rest of the app uses its existing UI fonts. The terminal font sheet shows a live preview card of the active font (letters, symbols, localized sample text and Nerd icons), followed by custom imported fonts and the built-in font catalog.
 
 | Font | Download | Icons |
 | --- | --- | --- |
@@ -21,6 +21,14 @@ The complete verified family is saved in private application files and the selec
 
 On Android 10+, a custom font family supplies all four styles with the same ASCII advance (0.6 em). Android 8–9 uses the downloaded regular face with synthetic styles. JetBrains Mono does not include Chinese glyphs; CJK continues to use Android font fallback.
 
+## Importing custom fonts and removing saved fonts
+
+Under **Custom**, tap **Import font file…** to pick a local `.ttf` or `.otf` file (up to 64 MB) through Android's document picker. RexPocket copies the file into a temporary staging directory, verifies that Android can parse it as a typeface, and checks that printable ASCII characters (`U+0020`–`U+007E`) match the advance width of `M` within 1%. Files that are too large, unreadable, or proportional are rejected without changing the active font.
+
+Verified imports are stored by SHA-256 hash in private application files (`terminal-fonts/imported/`) and work offline across restarts. Re-importing the same font file refreshes its stored copy while keeping the existing entry. Because an imported file provides a single face, bold and italic use Android's synthetic styles and missing glyphs fall back to system fonts.
+
+Each imported font and each downloaded catalog family has a delete button in the sheet. Removing an imported font deletes RexPocket's private copy without touching the original file on the device; removing a catalog font clears its cached download and any interrupted partial download so it can be downloaded again later. If the active font is removed, the terminal switches back to system monospace.
+
 ## Why offer a separate monospace font?
 
 RexPocket's terminal view measures `M` in the chosen typeface for the cell width and draws each cell at `column * cellWidth`; the default is `Typeface.MONOSPACE`. A device font substitution that resolves to a proportional face can therefore produce large gaps after narrow glyphs, even though ordinary UI text looks normal.
@@ -35,9 +43,9 @@ The code: `TerminalView.measureFont` (cell measurement) and `TerminalView.drawTe
 ./gradlew :core:test :app:testDebugUnitTest :app:assembleDebug :app:lintDebug
 ```
 
-The download store's tests cover verified offline reuse, checksum rejection, interrupted-download retry, corruption repair, abandoned partial downloads, and missing family members.
+The download store's tests cover verified offline reuse, checksum rejection, interrupted-download retry, corruption repair, abandoned partial downloads, missing family members, and family removal with redownload.
 
-Additional tests check independent family caches, files larger than 1 MB, unique catalog IDs/styles, and legacy cache compatibility. On a device, select each Nerd Font, check the icon preview and remote prompt, switch families, restart offline, and check regular/bold/italic output. On Android 8–9, verify synthetic styles too.
+Additional tests check independent family caches, files larger than 1 MB, unique catalog IDs/styles, legacy cache compatibility, and custom font imports (`ImportedFontsTest`: repairing a corrupt cached copy on re-import, cleaning up staging directories after a rejected import, and falling back to URI filenames when metadata queries fail or return blank). On a device, select each Nerd Font, import a custom monospace font and try rejecting a proportional one, delete both imported and downloaded fonts, check the preview and remote prompt, switch families, restart offline, and check regular/bold/italic output. On Android 8–9, verify synthetic styles too.
 
 Device regression checks for the settings version:
 

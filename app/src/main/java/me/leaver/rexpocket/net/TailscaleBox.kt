@@ -13,6 +13,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeoutOrNull
 import me.leaver.rexpocket.BuildConfig
+import me.leaver.rexpocket.core.AwayCheck
 import me.leaver.rexpocket.core.TailnetPath
 import me.leaver.rexpocket.core.peerFor
 import me.leaver.rexpocket.diagnostics.Diagnostics
@@ -162,14 +163,66 @@ class TailscaleBox(private val context: Context) {
     }
 
     /**
-     * Tells the node its network may have changed under it: it takes fresh sockets and finds its
-     * paths again, at once instead of when its own monitor polls - which on Android is every few
-     * minutes, since apps get no netlink. Android cuts an app's sockets soon after it leaves the
-     * screen, so this also runs when the app comes back.
+     * Tells the node its network changed under it: it takes fresh sockets and finds its paths
+     * again, at once instead of when its own monitor polls - which on Android is every few
+     * minutes, since apps get no netlink. This throws the direct paths away and the connection
+     * falls back to DERP until they are found again, so it is only for a network that really
+     * changed; [reason] says which one it was, for the report.
      */
-    fun resetNetwork() {
+    fun resetNetwork(reason: String) {
         val current = node ?: return
+        Diagnostics.event(LOG_TAG, "resetting the node's paths: $reason")
+        away.reset(networkFingerprint())
         runCatching { current.networkChanged() }.onFailure { Diagnostics.event(LOG_TAG, "network reset failed: ${it.message}") }
+    }
+
+    private val away = AwayCheck()
+
+    /** The app left the screen: remember the network the node's paths were found on. */
+    fun leave() {
+        if (node == null) return
+        val network = networkFingerprint()
+        away.leave(network)
+        Diagnostics.event(LOG_TAG, "app left the screen on ${networkLabel()}")
+    }
+
+    /**
+     * The app is back. The node kept running, so its paths are good unless the network moved
+     * while the app was away; only then are they found again.
+     */
+    fun returned() {
+        if (node == null) return
+        val network = networkFingerprint()
+        when (away.returned(network)) {
+            AwayCheck.Verdict.Unchanged -> Diagnostics.event(LOG_TAG, "app back on the same network: the node's paths stay")
+            AwayCheck.Verdict.Changed -> resetNetwork("app back on a different network (${networkLabel()})")
+            AwayCheck.Verdict.Offline -> Diagnostics.event(LOG_TAG, "app back with no network: waiting for one")
+        }
+    }
+
+    /**
+     * The default network as the report may show it: which network and what kind. Its addresses
+     * stay out - the report only masks IPv4, and a phone's own IPv6 address names its owner.
+     */
+    private fun networkLabel(): String {
+        val manager = connectivity ?: return "no network"
+        val network = manager.activeNetwork ?: return "no network"
+        val caps = manager.getNetworkCapabilities(network)
+        val kind = listOf(
+            NetworkCapabilities.TRANSPORT_WIFI to "wifi",
+            NetworkCapabilities.TRANSPORT_CELLULAR to "cellular",
+            NetworkCapabilities.TRANSPORT_ETHERNET to "ethernet",
+            NetworkCapabilities.TRANSPORT_VPN to "vpn",
+        ).filter { caps?.hasTransport(it.first) == true }.joinToString("+") { it.second }
+        return "network $network ${kind.ifEmpty { "unknown" }}"
+    }
+
+    /** Identity and addresses of the default network, or null without one. Compared, never logged. */
+    private fun networkFingerprint(): String? {
+        val manager = connectivity ?: return null
+        val network = manager.activeNetwork ?: return null
+        val addresses = manager.getLinkProperties(network)?.linkAddresses.orEmpty().map { it.toString() }.sorted()
+        return "$network ${addresses.joinToString(",")}"
     }
 
     @Synchronized
@@ -242,12 +295,12 @@ class TailscaleBox(private val context: Context) {
             private var last: Network? = null
 
             override fun onAvailable(network: Network) {
-                if (last != null && last != network) resetNetwork()
+                if (last != null && last != network) resetNetwork("default network changed")
                 last = network
             }
 
             override fun onLinkPropertiesChanged(network: Network, linkProperties: LinkProperties) {
-                if (network == last) resetNetwork()
+                if (network == last) resetNetwork("link properties changed")
             }
         }
         runCatching { manager.registerDefaultNetworkCallback(cb) }.onSuccess { networkCallback = cb }

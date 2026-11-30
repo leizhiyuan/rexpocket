@@ -89,6 +89,23 @@ class FontFilesTest {
         assertFalse(second.available())
     }
 
+    @Test fun removingOneFamilyClearsItsFilesAndAllowsRedownload() {
+        val first = store()
+        val second = FontFiles(temp.root, font.copy(id = "hack-nerd"))
+        first.install(fetch = ::fetch)
+        second.install(fetch = ::fetch)
+        val partial = File(temp.root, "${font.cacheKey}.partial").apply { mkdirs() }
+        File(partial, "interrupted.ttf").writeText("partial")
+
+        first.remove()
+
+        assertFalse(first.directory.exists())
+        assertFalse(partial.exists())
+        assertTrue(second.available())
+        first.install(fetch = ::fetch)
+        assertTrue(first.available())
+    }
+
     @Test fun nerdFontLargerThanOneMegabyteIsAccepted() {
         val body = ByteArray(3_000_000) { 42 }
         val hash = MessageDigest.getInstance("SHA-256").digest(body).joinToString("") { "%02x".format(it) }

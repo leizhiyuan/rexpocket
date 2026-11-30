@@ -88,7 +88,10 @@ import me.leaver.rexpocket.core.PocketState
 import me.leaver.rexpocket.core.ProgramRecord
 import me.leaver.rexpocket.core.SessionView
 import me.leaver.rexpocket.core.TailnetPath
+import me.leaver.rexpocket.core.TailnetRoute
+import me.leaver.rexpocket.core.TailscaleMode
 import me.leaver.rexpocket.core.UpdateChannel
+import me.leaver.rexpocket.core.tailnetRoute
 import me.leaver.rexpocket.core.WindowInfo
 import me.leaver.rexpocket.data.DesignMode
 import me.leaver.rexpocket.data.HostStore
@@ -174,7 +177,7 @@ internal fun HomeScreen(
     onKeyBar: (Boolean) -> Unit,
     onFontSettings: () -> Unit,
     /** Builds the diagnostics report when the person asks for one, kept to [limit] characters. */
-    onDiagnosticsReport: (limit: Int) -> String,
+    onDiagnosticsReport: BuildReport,
     /** The newer build the app found, if it found one, and the tap that acts on it. */
     update: UpdateState,
     onUpdate: () -> Unit,
@@ -203,6 +206,7 @@ internal fun HomeScreen(
     var settings by remember { mutableStateOf(false) }
     var diagnostics by remember { mutableStateOf(false) }
     var recording by remember { mutableStateOf(Diagnostics.capture(context) != null) }
+    var reportPreview by remember { mutableStateOf<String?>(null) }
     var menuHost by remember { mutableStateOf<SavedHost?>(null) }
     // What the person was looking at survives the window being rebuilt under it, which a resize in
     // a free-form window does: the search stays open on its query, and the folds stay folded.
@@ -244,7 +248,7 @@ internal fun HomeScreen(
                 val labelMatch = hostMatch || session.label.lowercase().contains(q)
                 // The eye keeps the tabs that are doing something; search then narrows by name.
                 val activeTabs = if (activeOnly) tabs.filter { window -> window.blocks.any { state.activityOf(it) != null } } else tabs
-                val shownTabs = if (labelMatch || view == null) activeTabs else activeTabs.filter { tabTitle(view, it, state).lowercase().contains(q) }
+                val shownTabs = if (labelMatch || view == null) activeTabs else activeTabs.filter { tabTitle(view, it, state).text.lowercase().contains(q) }
                 if (!labelMatch && shownTabs.isEmpty()) return@mapNotNull null
                 HomeSession(session, view, shownTabs, sessionActivity)
             }
@@ -366,7 +370,7 @@ internal fun HomeScreen(
     if (creating || editing != null) {
         HostDialog(
             initial = editing,
-            tailscaleEnabled = tailscale.enabled,
+            tailscale = tailscale,
             onDismiss = { creating = false; editing = null },
             onDelete = editing?.let { host -> { onDelete(host.id); creating = false; editing = null } },
             onSave = {
@@ -439,9 +443,13 @@ internal fun HomeScreen(
     if (diagnostics) {
         DiagnosticsSheet(
             onDismiss = { diagnostics = false },
-            report = onDiagnosticsReport,
+            buildReport = onDiagnosticsReport,
+            onReview = { reportPreview = it },
             onRecordingChanged = { recording = it },
         )
+    }
+    reportPreview?.let { text ->
+        ReportPreviewSheet(text = text, onDismiss = { reportPreview = null }, buildReport = onDiagnosticsReport)
     }
 }
 
@@ -615,7 +623,7 @@ private fun TabCard(
             }
             val activity = window.blocks.firstNotNullOfOrNull { state.activityOf(it) }
             TabRow(
-                title = row.view?.let { tabTitle(it, window, state) } ?: window.label,
+                title = row.view?.let { tabTitle(it, window, state) } ?: TabTitle(window.label),
                 program = tabProgram(window, state),
                 detail = detailFor(window, activity),
                 busy = activity != null,
@@ -640,7 +648,7 @@ private fun detailFor(window: WindowInfo, activity: ProgramRecord?): String {
  */
 @Composable
 private fun TabRow(
-    title: String,
+    title: TabTitle,
     program: String?,
     detail: String,
     busy: Boolean,
@@ -664,13 +672,11 @@ private fun TabRow(
         }
         Spacer(Modifier.width(KEY_TEXT - KEY_MARK - TILE))
         Column(Modifier.weight(1f).padding(vertical = 10.dp)) {
-            Text(
-                title,
+            SingleLineLabel(
+                title.text,
                 color = Colors.ink,
-                fontSize = TextStyles.body,
                 fontWeight = FontWeight.Medium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
+                keepPathEnd = title.fromDirectory,
             )
             Text(detail, color = if (busy) Colors.accent else Colors.muted, fontSize = TextStyles.label, maxLines = 1)
         }
@@ -830,7 +836,8 @@ private fun SettingsSheet(
     onChannel: (UpdateChannel) -> Unit,
 ) {
     val context = LocalContext.current
-    val joined = tailscale.enabled && tailscaleStatus.backendState == "Running"
+    val builtIn = tailscale.mode == TailscaleMode.BuiltIn
+    val joined = builtIn && tailscale.enabled && tailscaleStatus.backendState == "Running"
     // Said on the tap, because the row's own detail is the only other sign the channel moved.
     val switchedToStable = stringResource(R.string.update_channel_switched_stable)
     val switchedToPreview = stringResource(R.string.update_channel_switched_preview)
@@ -840,6 +847,7 @@ private fun SettingsSheet(
                 label = stringResource(R.string.tailscale_title),
                 icon = R.drawable.ic_tailnet,
                 detail = when {
+                    !builtIn -> stringResource(R.string.tailscale_mode_external)
                     tailnetError != null -> stringResource(R.string.tailscale_state_failed)
                     joined -> stringResource(R.string.tailscale_state_running)
                     tailscale.enabled -> tailnetState(tailscaleStatus)
@@ -1010,11 +1018,14 @@ internal fun TailscaleDialog(
     error: String?,
     onDismiss: () -> Unit,
     onJoin: (String) -> Unit,
+    onUseExternal: () -> Unit,
     onLeave: () -> Unit,
 ) {
     val context = LocalContext.current
+    var mode by remember { mutableStateOf(initial.mode) }
     var hostname by remember { mutableStateOf(initial.hostname) }
     val state = tailnetState(status)
+    val builtInJoined = initial.mode == TailscaleMode.BuiltIn && initial.enabled
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = Colors.surface,
@@ -1024,48 +1035,70 @@ internal fun TailscaleDialog(
                 Modifier.verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                Field(stringResource(R.string.tailscale_hostname), hostname) { hostname = it }
-                if (initial.enabled) {
-                    Text(
-                        listOfNotNull(
-                            state.ifBlank { null },
-                            status.networkName.ifBlank { null },
-                        ).joinToString(" · ").ifBlank { stringResource(R.string.tailscale_state_starting) },
-                        color = if (status.backendState == "Running") Colors.accent else Colors.amber,
-                        fontSize = TextStyles.label,
-                    )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    TextButton(onClick = { mode = TailscaleMode.BuiltIn }) {
+                        Text(
+                            stringResource(R.string.tailscale_mode_built_in),
+                            color = if (mode == TailscaleMode.BuiltIn) Colors.accent else Colors.muted,
+                            fontWeight = if (mode == TailscaleMode.BuiltIn) FontWeight.SemiBold else FontWeight.Normal,
+                        )
+                    }
+                    TextButton(onClick = { mode = TailscaleMode.External }) {
+                        Text(
+                            stringResource(R.string.tailscale_mode_external),
+                            color = if (mode == TailscaleMode.External) Colors.accent else Colors.muted,
+                            fontWeight = if (mode == TailscaleMode.External) FontWeight.SemiBold else FontWeight.Normal,
+                        )
+                    }
                 }
-                error?.let { Text(it, color = Colors.danger, fontSize = TextStyles.label) }
-                if (status.authUrl.isNotBlank()) {
-                    Text(
-                        status.authUrl,
-                        color = Colors.accent,
-                        fontSize = TextStyles.label,
-                        fontFamily = FontFamily.Monospace,
-                        modifier = Modifier.combinedClickable(
-                            onClick = { openLink(context, status.authUrl) },
-                            onLongClick = {
-                                clipboardSet(context, status.authUrl)
-                                toast(context, context.getString(R.string.tailscale_login_copied))
-                            },
-                        ),
-                    )
-                    Text(stringResource(R.string.tailscale_login_hint), color = Colors.muted, fontSize = TextStyles.label, lineHeight = labelLeading)
+                if (mode == TailscaleMode.BuiltIn) {
+                    Field(stringResource(R.string.tailscale_hostname), hostname) { hostname = it }
+                    if (builtInJoined) {
+                        Text(
+                            listOfNotNull(
+                                state.ifBlank { null },
+                                status.networkName.ifBlank { null },
+                            ).joinToString(" · ").ifBlank { stringResource(R.string.tailscale_state_starting) },
+                            color = if (status.backendState == "Running") Colors.accent else Colors.amber,
+                            fontSize = TextStyles.label,
+                        )
+                    }
+                    error?.let { Text(it, color = Colors.danger, fontSize = TextStyles.label) }
+                    if (status.authUrl.isNotBlank()) {
+                        Text(
+                            status.authUrl,
+                            color = Colors.accent,
+                            fontSize = TextStyles.label,
+                            fontFamily = FontFamily.Monospace,
+                            modifier = Modifier.combinedClickable(
+                                onClick = { openLink(context, status.authUrl) },
+                                onLongClick = {
+                                    clipboardSet(context, status.authUrl)
+                                    toast(context, context.getString(R.string.tailscale_login_copied))
+                                },
+                            ),
+                        )
+                        Text(stringResource(R.string.tailscale_login_hint), color = Colors.muted, fontSize = TextStyles.label, lineHeight = labelLeading)
+                    }
+                    Text(stringResource(R.string.tailscale_hint), color = Colors.muted, fontSize = TextStyles.label, lineHeight = labelLeading)
+                } else {
+                    Text(stringResource(R.string.tailscale_external_hint), color = Colors.muted, fontSize = TextStyles.label, lineHeight = labelLeading)
                 }
-                Text(stringResource(R.string.tailscale_hint), color = Colors.muted, fontSize = TextStyles.label, lineHeight = labelLeading)
             }
         },
         confirmButton = {
-            TextButton(onClick = { onJoin(hostname) }) {
+            TextButton(onClick = { if (mode == TailscaleMode.BuiltIn) onJoin(hostname) else onUseExternal() }) {
                 Text(
-                    stringResource(if (initial.enabled) R.string.action_save else R.string.tailscale_join),
+                    stringResource(
+                        if (mode == TailscaleMode.BuiltIn && !builtInJoined) R.string.tailscale_join else R.string.action_save,
+                    ),
                     color = Colors.accent,
                 )
             }
         },
         dismissButton = {
             Row {
-                if (initial.enabled) {
+                if (mode == TailscaleMode.BuiltIn && builtInJoined) {
                     TextButton(onClick = onLeave) { Text(stringResource(R.string.tailscale_leave), color = Colors.danger) }
                 }
                 TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_cancel), color = Colors.muted) }
@@ -1084,7 +1117,7 @@ internal fun TailscaleDialog(
 @Composable
 internal fun HostDialog(
     initial: SavedHost?,
-    tailscaleEnabled: Boolean,
+    tailscale: TailscaleSettings,
     onDismiss: () -> Unit,
     onDelete: (() -> Unit)?,
     onSave: (SavedHost) -> Unit,
@@ -1187,7 +1220,11 @@ internal fun HostDialog(
                         listOfNotNull(
                             if (ssh && user.isNotBlank()) "$user@${parsed.host}:${parsed.port}" else "${parsed.host}:${parsed.port}",
                             stringResource(if (ssh) R.string.host_transport_ssh else if (parsed.plaintext) R.string.host_transport_plain else R.string.host_transport_tls),
-                            stringResource(R.string.tailscale_title).takeIf { parsed.viaTailscale },
+                            when {
+                                !parsed.viaTailscale -> null
+                                tailscale.mode == TailscaleMode.External -> stringResource(R.string.tailscale_host_external)
+                                else -> stringResource(R.string.tailscale_title)
+                            },
                         ).joinToString(" · "),
                         color = Colors.muted,
                         fontSize = TextStyles.label,
@@ -1248,7 +1285,7 @@ internal fun HostDialog(
                         Text(stringResource(R.string.ssh_host_key_trusted, pinned), color = Colors.muted, fontSize = TextStyles.label)
                     }
                 }
-                if (parsed != null && parsed.viaTailscale && !tailscaleEnabled) {
+                if (parsed != null && tailnetRoute(parsed.viaTailscale, tailscale.mode, tailscale.enabled) == TailnetRoute.NeedsBuiltInJoin) {
                     Text(
                         stringResource(R.string.tailscale_need_join_host),
                         color = Colors.amber,

@@ -1,5 +1,7 @@
 package me.leaver.rexpocket.ui
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -20,6 +22,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -50,7 +53,10 @@ fun RexPocketApp(model: RexViewModel = viewModel()) {
     val font by model.fontScale.collectAsState()
     val terminalTypeface by model.terminalTypeface.collectAsState()
     val terminalFont by model.terminalFont.collectAsState()
-    var fontSettingsOpen by remember { mutableStateOf(false) }
+    var fontSettingsOpen by rememberSaveable { mutableStateOf(false) }
+    val fontPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) model.importTerminalFont(uri)
+    }
     val tailscale by model.tailscale.collectAsState()
     val tailscaleStatus by model.tailscaleStatus.collectAsState()
     val tailnetError by model.tailnetError.collectAsState()
@@ -138,7 +144,7 @@ fun RexPocketApp(model: RexViewModel = viewModel()) {
                     keyBar = keyBar,
                     onKeyBar = model::setKeyBar,
                     onFontSettings = { fontSettingsOpen = true },
-                    onDiagnosticsReport = { limit -> model.diagnosticReport(limit) },
+                    onDiagnosticsReport = model::buildDiagnosticReport,
                     update = update,
                     onUpdate = { updateTapped(update) },
                     updateChannel = updateChannel,
@@ -206,7 +212,14 @@ fun RexPocketApp(model: RexViewModel = viewModel()) {
             )
         }
         if (fontSettingsOpen) {
-            FontSettingsDialog(terminalFont, terminalTypeface, model::selectTerminalFont) { fontSettingsOpen = false }
+            FontSettingsDialog(
+                terminalFont, terminalTypeface, model::selectTerminalFont,
+                onImport = { fontPicker.launch(arrayOf("*/*")) },
+                onRemove = model::removeTerminalFont,
+            ) {
+                fontSettingsOpen = false
+                model.clearTerminalFontError()
+            }
         }
         if (tailscaleOpen) {
             TailscaleDialog(
@@ -216,6 +229,10 @@ fun RexPocketApp(model: RexViewModel = viewModel()) {
                 onDismiss = { tailscaleOpen = false },
                 onJoin = { name ->
                     model.joinTailnet(name)
+                    tailscaleOpen = false
+                },
+                onUseExternal = {
+                    model.useExternalTailscale()
                     tailscaleOpen = false
                 },
                 onLeave = {

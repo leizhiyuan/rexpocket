@@ -38,13 +38,17 @@
     <string name="host_address_hint">The computer\'s IP or its name on the network or tailnet: 192.168.1.10, mac.local, mac.tail1234.ts.net. To go through that machine\'s SSH instead of a Rex port, type ssh://user@host.</string>
 
     <string name="tailscale_title">Tailscale</string>
+    <string name="tailscale_mode_built_in">Built-in</string>
+    <string name="tailscale_mode_external">External app</string>
+    <string name="tailscale_host_external">External Tailscale</string>
     <string name="tailscale_not_joined">Not joined</string>
     <string name="tailscale_join">Join tailnet</string>
     <string name="tailscale_leave">Leave tailnet</string>
     <string name="tailscale_hostname">Node name for this phone</string>
     <string name="tailscale_hint">The app runs its own Tailscale node, so this phone can reach tailnet names such as host.tailnet-xxxx.ts.net without the Tailscale app and without taking over the phone\'s VPN. Joining opens the Tailscale page in a browser to authorize the node once; the login stays in the app. A host whose address is a tailnet name or a 100.x address is dialed through the node automatically.</string>
-    <string name="tailscale_need_join_host">This address is on a tailnet: join the tailnet to reach it (tap here).</string>
-    <string name="error_join_tailnet_first">Join a tailnet in Tailscale first.</string>
+    <string name="tailscale_external_hint">Skip the built-in node and reach tailnet names and 100.x addresses through the Tailscale app installed on this phone. Make sure the Tailscale app is connected and does not exclude RexPocket.</string>
+    <string name="tailscale_need_join_host">This address is on a tailnet: set up Tailscale to reach it (tap here).</string>
+    <string name="error_join_tailnet_first">Join a tailnet in Tailscale first, or switch to the external Tailscale app.</string>
     <string name="tailscale_state_running">Running</string>
     <string name="tailscale_state_starting">Starting…</string>
     <string name="tailscale_state_needs_login">Login needed</string>
@@ -161,7 +165,7 @@
     <string name="settings_group_about">About</string>
     <string name="settings_credits">Rex by Superlogical. Ghostty by its authors. Icons from Material Symbols.</string>
     <string name="diagnostics">Diagnostics</string>
-    <string name="diagnostics_what">The app keeps the last few hours of its log on the phone, so a problem you noticed before opening this sheet is already in the report: the app version, the phone, your hosts, and what the connection did. If it only shows up while you use the app, start a recording and reproduce it - that goes into the report too. Addresses and host names become &lt;hidden&gt;; tab titles and what a pane printed are never written.</string>
+    <string name="diagnostics_what">The app already keeps the last few hours of its log on this phone, so a problem you noticed earlier is in the report. Addresses and host names are hidden; tab titles and what a pane printed are never written.</string>
     <string name="diagnostics_recording_what">Recording · %1$s · %2$d lines. Use the app as usual until the problem shows, then stop and share.</string>
     <string name="diagnostics_start">Start recording</string>
     <string name="diagnostics_stop_share">Stop and share</string>
@@ -174,6 +178,11 @@
     <string name="diagnostics_issue">Open an issue</string>
     <string name="diagnostics_copied">Report copied</string>
     <string name="diagnostics_report_failed">Could not make the report</string>
+    <string name="diagnostics_group_report">Report</string>
+    <string name="diagnostics_group_recording">Recording</string>
+    <string name="diagnostics_review">Review report</string>
+    <string name="diagnostics_started">Recording started</string>
+    <string name="diagnostics_preview_hint">The end of the report, as it will be sent: the newest lines are last.</string>
     <string name="search_hint">Search hosts, sessions and tabs</string>
     <string name="search_none">Nothing matches</string>
     <string name="session_cached">Cached</string>

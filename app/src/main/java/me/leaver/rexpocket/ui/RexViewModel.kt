@@ -28,9 +28,13 @@ import me.leaver.rexpocket.core.SshCredentials
 import me.leaver.rexpocket.core.SshSettings
 import me.leaver.rexpocket.core.SshTunnel
 import me.leaver.rexpocket.core.TailnetPath
+import me.leaver.rexpocket.core.TailnetRoute
+import me.leaver.rexpocket.core.TailscaleMode
 import me.leaver.rexpocket.core.Trouble
+import me.leaver.rexpocket.core.tailnetRoute
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.update
 import me.leaver.rexpocket.core.TerminalFeed
 import me.leaver.rexpocket.core.UpdateChannel
 import me.leaver.rexpocket.core.toProblem
@@ -39,6 +43,11 @@ import me.leaver.rexpocket.data.DesignMode
 import me.leaver.rexpocket.data.HostStore
 import me.leaver.rexpocket.data.FontFiles
 import me.leaver.rexpocket.data.FontCatalog
+import me.leaver.rexpocket.data.FontImportException
+import me.leaver.rexpocket.data.IMPORTED_FONT_PREFIX
+import me.leaver.rexpocket.data.ImportedFonts
+import me.leaver.rexpocket.data.TerminalFontAction
+import me.leaver.rexpocket.data.TerminalFontError
 import me.leaver.rexpocket.data.SYSTEM_FONT
 import me.leaver.rexpocket.data.TerminalFontState
 import me.leaver.rexpocket.data.downloadedTypeface
@@ -113,9 +122,12 @@ class RexViewModel(app: Application) : AndroidViewModel(app) {
     val tailnetPath: StateFlow<TailnetPath?> = _tailnetPath
     private var pathJob: Job? = null
 
-    /** Measures the path to the open host; a no-op unless that host goes through the tailnet. */
+    private fun usesBuiltInTailscale(target: SavedHost?): Boolean =
+        target != null && tailnetRoute(target.viaTailscale, tailscale.value.mode, tailscale.value.enabled) == TailnetRoute.BuiltIn
+
+    /** Measures the path to the open host; a no-op unless that host goes through the built-in tailnet node. */
     fun probeTailnetPath() {
-        val target = host?.takeIf { it.viaTailscale } ?: return
+        val target = host?.takeIf(::usesBuiltInTailscale) ?: return
         pathJob?.cancel()
         pathJob = viewModelScope.launch {
             val path = withContext(Dispatchers.IO) { tailscaleBox.probePath(target.host) }
@@ -129,40 +141,122 @@ class RexViewModel(app: Application) : AndroidViewModel(app) {
     val fontScale = MutableStateFlow(store.fontScale())
     private val fontRoot = File(app.filesDir, "terminal-fonts")
     private val fontFiles = FontCatalog.fonts.associate { it.id to FontFiles(fontRoot, it) }
+    private val importedFonts = ImportedFonts(File(fontRoot, "imported"))
     private val fontFaces = mutableMapOf<String, Typeface>()
     val terminalTypeface = MutableStateFlow(Typeface.MONOSPACE)
     internal val terminalFont = MutableStateFlow(TerminalFontState())
 
+    internal fun clearTerminalFontError() {
+        terminalFont.update { it.copy(error = null) }
+    }
+
     internal fun selectTerminalFont(id: String) {
-        if (terminalFont.value.initializing || terminalFont.value.downloading != null) return
+        val state = terminalFont.value
+        if (state.busy) return
         if (id == SYSTEM_FONT) {
-            terminalTypeface.value = Typeface.MONOSPACE
-            store.setTerminalFont(SYSTEM_FONT)
-            terminalFont.value = terminalFont.value.copy(selected = SYSTEM_FONT, failed = null)
+            applyTerminalFont(SYSTEM_FONT, Typeface.MONOSPACE)
+            terminalFont.update { it.copy(selected = SYSTEM_FONT, error = null) }
             return
         }
-        val font = FontCatalog.find(id) ?: return
-        terminalFont.value = terminalFont.value.copy(downloading = id, failed = null, progress = 0f)
-        viewModelScope.launch {
-            try {
-                val face = fontFaces[id] ?: withContext(Dispatchers.IO) {
+        val font = FontCatalog.find(id)
+        val imported = state.imported.firstOrNull { it.id == id }
+        if (font == null && imported == null) return
+        val failure = if (font != null) TerminalFontError.DownloadFailed else TerminalFontError.Unreadable
+        val downloading = font?.id?.takeIf { it !in state.available }
+        changeTerminalFont(failure, downloading = downloading) {
+            val face = fontFaces[id] ?: withContext(Dispatchers.IO) {
+                if (font == null) {
+                    importedFonts.load(checkNotNull(imported))
+                } else {
                     val files = fontFiles.getValue(id).install(progress = { progress ->
-                        terminalFont.value = terminalFont.value.copy(progress = progress)
+                        // A previously available family may be downloaded again if its files are damaged.
+                        terminalFont.update { it.copy(downloading = font.id, progress = progress) }
                     })
                     downloadedTypeface(files, font)
                 }
-                fontFaces[id] = face
-                terminalTypeface.value = face
-                store.setTerminalFont(id)
-                terminalFont.value = terminalFont.value.copy(
-                    selected = id, available = terminalFont.value.available + id, downloading = null,
-                )
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                terminalFont.value = terminalFont.value.copy(downloading = null, failed = id)
+            }
+            applyTerminalFont(id, face)
+            terminalFont.update { it.copy(selected = id, available = it.available + listOfNotNull(font?.id)) }
+        }
+    }
+
+    internal fun importTerminalFont(uri: Uri) {
+        changeTerminalFont(TerminalFontError.Unreadable, action = TerminalFontAction.Import) {
+            val (font, face) = withContext(Dispatchers.IO) {
+                importedFonts.install(getApplication<Application>().contentResolver, uri)
+            }
+            applyTerminalFont(font.id, face)
+            terminalFont.update { state ->
+                val entries = state.imported.filterNot { it.id == font.id } + font
+                state.copy(selected = font.id, imported = entries.sortedBy { it.name.lowercase() })
             }
         }
+    }
+
+    internal fun removeTerminalFont(id: String) {
+        val state = terminalFont.value
+        if (state.busy) return
+        val imported = state.imported.firstOrNull { it.id == id }
+        val cached = fontFiles[id]?.takeIf { id in state.available }
+        if (imported == null && cached == null) return
+        changeTerminalFont(TerminalFontError.RemoveFailed) {
+            try {
+                withContext(Dispatchers.IO) {
+                    if (imported != null) importedFonts.remove(imported) else checkNotNull(cached).remove()
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // A failed recursive delete may still leave a preset incomplete.
+                if (cached != null && !withContext(Dispatchers.IO) { cached.available() }) {
+                    forgetTerminalFont(id)
+                }
+                throw e
+            }
+            forgetTerminalFont(id)
+        }
+    }
+
+    private fun changeTerminalFont(
+        failure: TerminalFontError,
+        action: TerminalFontAction = TerminalFontAction.Change,
+        downloading: String? = null,
+        change: suspend () -> Unit,
+    ) {
+        viewModelScope.launch {
+            // Results may arrive while a recreated activity is still restoring its fonts.
+            if (action == TerminalFontAction.Import) terminalFont.first { !it.busy }
+            if (terminalFont.value.busy) return@launch
+            terminalFont.update { it.copy(action = action, downloading = downloading, progress = 0f, error = null) }
+            try {
+                change()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                terminalFont.update { it.copy(error = (e as? FontImportException)?.reason ?: failure) }
+            } finally {
+                terminalFont.update { it.copy(action = null, downloading = null) }
+            }
+        }
+    }
+
+    private fun forgetTerminalFont(id: String) {
+        fontFaces.remove(id)
+        val resetToSystem = terminalFont.value.selected == id
+        if (resetToSystem) applyTerminalFont(SYSTEM_FONT, Typeface.MONOSPACE)
+        terminalFont.update {
+            it.copy(
+                selected = if (resetToSystem) SYSTEM_FONT else it.selected,
+                available = it.available - id,
+                imported = it.imported.filterNot { font -> font.id == id },
+            )
+        }
+    }
+
+    private fun applyTerminalFont(id: String, face: Typeface) {
+        fontFaces[id] = face
+        terminalTypeface.value = face
+        store.setTerminalFont(id)
     }
 
     /** The file going to the shown pane right now, if any: the terminal shows it in a pill. */
@@ -216,24 +310,31 @@ class RexViewModel(app: Application) : AndroidViewModel(app) {
     init {
         viewModelScope.launch {
             val saved = store.terminalFont()
-            val (available, face) = withContext(Dispatchers.IO) {
+            val (restored, face) = withContext(Dispatchers.IO) {
                 val available = fontFiles.filterValues { it.available() }.keys.toSet()
+                val imported = importedFonts.list()
+                val savedImport = imported.firstOrNull { it.id == saved }
                 val font = FontCatalog.find(saved)
-                val face = if (saved in available && font != null) runCatching {
-                    downloadedTypeface(fontFiles.getValue(saved).directory, font)
-                }.getOrNull() else null
-                available to face
+                val face = runCatching {
+                    when {
+                        savedImport != null -> importedFonts.load(savedImport)
+                        font != null && saved in available -> downloadedTypeface(fontFiles.getValue(saved).directory, font)
+                        else -> null
+                    }
+                }.getOrNull()
+                val error = when {
+                    saved == SYSTEM_FONT || face != null -> null
+                    saved.startsWith(IMPORTED_FONT_PREFIX) -> TerminalFontError.Unreadable
+                    else -> TerminalFontError.DownloadFailed
+                }
+                TerminalFontState(
+                    selected = if (face != null) saved else SYSTEM_FONT,
+                    available = available, initializing = false,
+                    imported = imported, error = error,
+                ) to face
             }
-            val selected = if (face != null) saved else SYSTEM_FONT
-            if (face != null) {
-                fontFaces[saved] = face
-                terminalTypeface.value = face
-            }
-            store.setTerminalFont(selected)
-            terminalFont.value = TerminalFontState(
-                selected = selected, available = available, initializing = false,
-                failed = saved.takeIf { it != SYSTEM_FONT && face == null },
-            )
+            applyTerminalFont(restored.selected, face ?: Typeface.MONOSPACE)
+            terminalFont.value = restored
         }
         // The watch notification's Stop turns alerts off from outside the app; the setting follows.
         viewModelScope.launch {
@@ -245,16 +346,29 @@ class RexViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
         // The report a bug report needs follows the connection: which phase it reached, and why it
-        // stopped. Recorded here rather than at each call, so no path can forget to say so.
+        // stopped. Recorded here rather than at each call, so no path can forget to say so. Each
+        // flow gets its own coroutine: collecting one never ends, so a second collect after it in
+        // the same coroutine would never run.
         viewModelScope.launch {
             pocket.map { it.phase to it.problem }.distinctUntilChanged().collect { (phase, problem) ->
                 Diagnostics.event(CONN_TAG, "phase $phase" + (problem?.let { " · ${it.describe()}" } ?: ""))
+                // How long an app switch costs the person: from the screen coming back to a live link.
+                if (phase == Phase.Live && returnedAt != 0L) {
+                    val took = SystemClock.elapsedRealtime() - returnedAt
+                    lastReturn = "live ${took}ms after coming back"
+                    Diagnostics.event(CONN_TAG, "live ${took}ms after returning")
+                    returnedAt = 0L
+                }
             }
-            // An action that failed while the connection was fine: the pane could not be renamed, a
-            // file did not go - the sort of thing that is invisible in a report otherwise.
+        }
+        // An action that failed while the connection was fine: the pane could not be renamed, a
+        // file did not go - the sort of thing that is invisible in a report otherwise.
+        viewModelScope.launch {
             pocket.mapNotNull { it.notice }.distinctUntilChanged().collect { notice ->
                 Diagnostics.event(CONN_TAG, "action failed: ${notice.problem.describe()}")
             }
+        }
+        viewModelScope.launch {
             upload.map { it?.let { file -> "${file.phase} ${file.sent}/${file.total}" } }
                 .distinctUntilChanged()
                 .collect { state -> Diagnostics.event(CONN_TAG, "upload ${state ?: "done"}") }
@@ -302,12 +416,36 @@ class RexViewModel(app: Application) : AndroidViewModel(app) {
      */
     fun joinTailnet(hostname: String) {
         Diagnostics.event(CONN_TAG, "joining the tailnet as ${hostname.trim().ifBlank { "default" }}")
-        store.setTailscale(TailscaleSettings(enabled = true, hostname = hostname.trim()))
+        val previous = tailscale.value
+        store.setTailscale(TailscaleSettings(mode = TailscaleMode.BuiltIn, enabled = true, hostname = hostname.trim()))
         val next = store.tailscale()
-        val changed = next != tailscale.value
+        val changed = next != previous
         tailscale.value = next
-        if (changed) tailscaleBox.stopAsync()
         startTailnet(next)
+        val open = host
+        if (open != null && open.viaTailscale && (changed || _pocket.value.problem?.trouble == Trouble.TailnetNotJoined)) {
+            connect(open, resume = route.value == Route.Term)
+        }
+    }
+
+    /**
+     * Switches to the phone's own Tailscale app: stops the built-in node and dials tailnet hosts
+     * over the system network instead. Reconnects the open host when it is on a tailnet.
+     */
+    fun useExternalTailscale() {
+        Diagnostics.event(CONN_TAG, "switching to external Tailscale")
+        val previous = tailscale.value
+        store.setTailscale(TailscaleSettings(mode = TailscaleMode.External, enabled = false, hostname = previous.hostname))
+        tailscale.value = store.tailscale()
+        tailnetJob?.cancel()
+        _tailnetError.value = null
+        pathJob?.cancel()
+        _tailnetPath.value = null
+        tailscaleBox.stopAsync()
+        val open = host
+        if (open != null && open.viaTailscale && previous.mode != TailscaleMode.External) {
+            connect(open, resume = route.value == Route.Term)
+        }
     }
 
     /** Brings the node up for [settings]; the login it already has makes this a plain restart. */
@@ -326,9 +464,12 @@ class RexViewModel(app: Application) : AndroidViewModel(app) {
     fun leaveTailnet() {
         Diagnostics.event(CONN_TAG, "leaving the tailnet")
         // The name is kept: rejoining later should not ask for it again.
-        store.setTailscale(TailscaleSettings(enabled = false, hostname = tailscale.value.hostname))
+        store.setTailscale(TailscaleSettings(mode = TailscaleMode.BuiltIn, enabled = false, hostname = tailscale.value.hostname))
         tailscale.value = store.tailscale()
         tailnetJob?.cancel()
+        _tailnetError.value = null
+        pathJob?.cancel()
+        _tailnetPath.value = null
         tailscaleBox.stopAsync()
     }
 
@@ -368,8 +509,9 @@ class RexViewModel(app: Application) : AndroidViewModel(app) {
         route.value = Route.Home
         val settings = store.tailscale()
         val endpoint = target.endpoint()
-        if (target.viaTailscale && !settings.enabled) {
-            // The host is saved either way; without a joined node there is no route to it.
+        val tailnet = tailnetRoute(target.viaTailscale, settings.mode, settings.enabled)
+        if (tailnet == TailnetRoute.NeedsBuiltInJoin) {
+            // The host is saved either way; in built-in mode there is no route until the node joins.
             Diagnostics.event(CONN_TAG, "${target.label}: the tailnet is not joined")
             _pocket.value = PocketState(
                 phase = Phase.Failed,
@@ -378,8 +520,11 @@ class RexViewModel(app: Application) : AndroidViewModel(app) {
             )
             return
         }
-        val viaTailscale = target.viaTailscale
-        Diagnostics.event(CONN_TAG, "connect ${endpoint.label()} tailnet=$viaTailscale ssh=${target.viaSsh} plaintext=${target.plaintext} resume=$resume")
+        val useBuiltInTailscale = tailnet == TailnetRoute.BuiltIn
+        Diagnostics.event(
+            CONN_TAG,
+            "connect ${endpoint.label()} tailnet=${if (target.viaTailscale) settings.mode.name.lowercase() else "off"} ssh=${target.viaSsh} plaintext=${target.plaintext} resume=$resume",
+        )
         // Draw the list the host had last time straight away; the live one replaces it below.
         val cached = if (resume) emptyList() else store.cachedSessions(target.id)
         _pocket.value = PocketState(
@@ -389,12 +534,11 @@ class RexViewModel(app: Application) : AndroidViewModel(app) {
         )
         if (Alerts.enabled.value) Alerts.watch(getApplication(), target.label)
         connectJob = viewModelScope.launch {
-            // A host on the phone's own network is dialed directly, and the tailnet node stays as it
-            // is: the home screen says the phone is in a tailnet, so that must not depend on which
-            // host happens to be open.
-            // The node has to be up before Rex is dialed, because the Rex connection itself is
-            // what goes through it. Joining the tailnet takes a moment on the first connect.
-            val socksPort = if (viaTailscale) {
+            // A host on the phone's own network (or routed through an external Tailscale app) is
+            // dialed directly, and the built-in node stays as it is.
+            // The built-in node has to be up before Rex is dialed, because the Rex connection
+            // itself is what goes through it. Joining the tailnet takes a moment on the first connect.
+            val socksPort = if (useBuiltInTailscale) {
                 val port = try {
                     withContext(Dispatchers.IO) {
                         tailscaleBox.start(TailscaleConfig(authKey = "", hostname = settings.hostname))
@@ -672,9 +816,9 @@ class RexViewModel(app: Application) : AndroidViewModel(app) {
      * screen. The Rex server keeps the session, so this is a reconnect rather than a new one.
      */
     fun restore() {
-        // A phone that has joined a tailnet keeps the node up: the Tailscale row is the honest
-        // answer to "am I in the tailnet", and a host on a tailnet can then be dialed at once.
-        if (tailscale.value.enabled) startTailnet(tailscale.value)
+        // A phone that has joined a tailnet keeps the built-in node up: the Tailscale row is the
+        // honest answer to "am I in the tailnet", and a tailnet host can then be dialed at once.
+        if (tailscale.value.mode == TailscaleMode.BuiltIn && tailscale.value.enabled) startTailnet(tailscale.value)
         if (openedFromAlert || route.value != Route.Home || session != null) return
         val target = store.lastHost()?.let { store.find(it) } ?: return
         connect(target, resume = true)
@@ -727,24 +871,64 @@ class RexViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /**
-     * Polling a screen nobody sees only drains the battery. Coming back, the node is told to find its
-     * paths again and the session checks its connection, because Android may have cut both while
-     * the app was away.
+     * Polling a screen nobody sees only drains the battery. Coming back, the session checks its
+     * connection, because Android may have cut it while the app was away. The node's own paths are
+     * redone only if the network changed in the meantime: they are not what Android cuts, and
+     * redoing them on every return made each app switch wait for them to be found again.
      */
     fun setForeground(visible: Boolean) {
         val returning = visible && !foreground
+        val leaving = !visible && foreground
         foreground = visible
-        if (returning && host?.viaTailscale == true) viewModelScope.launch(Dispatchers.IO) { tailscaleBox.resetNetwork() }
+        val builtInTailnet = usesBuiltInTailscale(host)
+        if (leaving && builtInTailnet) tailscaleBox.leave()
+        if (returning) {
+            returnedAt = SystemClock.elapsedRealtime()
+            val pathKind = when {
+                builtInTailnet -> "tailnet"
+                host?.viaTailscale == true -> "tailnet(external)"
+                else -> "direct"
+            }
+            Diagnostics.event(CONN_TAG, "returned: phase ${pocket.value.phase}, $pathKind")
+            if (builtInTailnet) viewModelScope.launch(Dispatchers.IO) { tailscaleBox.returned() }
+        }
         session?.setActive(visible)
     }
 
+    /** When the app last came back to the screen, until the connection is live again. */
+    private var returnedAt = 0L
+
+    /** How the last return to the screen went, for the report's header. */
+    private var lastReturn = ""
+
     /**
-     * The report the diagnostics sheet hands out: the phone, the hosts it knows, what the
-     * connection was doing, and the log of how it got there. The addresses and the names the person
-     * gave their hosts are replaced on the way out, and tab titles and terminal contents never
-     * enter it at all.
+     * Builds the report the diagnostics sheet hands out and passes it to [use] on the main thread,
+     * or null when it could not be made. What the app knows now is read here, on the caller's
+     * thread; the log file and the masking, which can be megabytes, are not.
      */
-    fun diagnosticReport(limit: Int = Int.MAX_VALUE): String {
+    fun buildDiagnosticReport(limit: Int, use: (String?) -> Unit) {
+        val inputs = diagnosticInputs()
+        viewModelScope.launch {
+            val text = withContext(Dispatchers.Default) {
+                try {
+                    Diagnostics.report(getApplication(), inputs.facts, inputs.secrets, limit)
+                } catch (e: Exception) {
+                    Diagnostics.event(CONN_TAG, "report failed: ${e.message}")
+                    null
+                }
+            }
+            use(text)
+        }
+    }
+
+    private class DiagnosticInputs(val facts: List<ReportedFact>, val secrets: List<String>)
+
+    /**
+     * What goes into a report besides the log: the phone, the hosts it knows, what the connection
+     * was doing. The addresses and the names the person gave their hosts are replaced on the way
+     * out, and tab titles and terminal contents never enter it at all.
+     */
+    private fun diagnosticInputs(): DiagnosticInputs {
         val state = pocket.value
         val open = host
         val facts = buildList {
@@ -756,8 +940,9 @@ class RexViewModel(app: Application) : AndroidViewModel(app) {
                             when {
                                 open == null -> "idle"
                                 open.viaSsh -> "ssh"
-                                open.viaTailscale -> "tailnet"
-                                else -> "local"
+                                !open.viaTailscale -> "local"
+                                tailscale.value.mode == TailscaleMode.External -> "tailnet (external)"
+                                else -> "tailnet"
                             },
                         )
                         append(" · ").append(state.phase)
@@ -797,6 +982,7 @@ class RexViewModel(app: Application) : AndroidViewModel(app) {
                 ReportedFact(
                     "tailnet",
                     when {
+                        node.mode == TailscaleMode.External -> "external"
                         !node.enabled -> "off"
                         tailnetError.value != null -> "failed · ${tailnetError.value}"
                         else -> "${tailscaleStatus.value.backendState.ifBlank { "starting" }} · node ${node.hostname.ifBlank { "default" }}"
@@ -806,6 +992,7 @@ class RexViewModel(app: Application) : AndroidViewModel(app) {
             tailnetPath.value?.let { add(ReportedFact("tailnet path", it.toString())) }
             add(ReportedFact("alerts", if (alerts.value) "on" else "off"))
             add(ReportedFact("foreground", if (foreground) "yes" else "no"))
+            if (lastReturn.isNotEmpty()) add(ReportedFact("last return", lastReturn))
             add(ReportedFact("font", "${(fontScale.value * 100).toInt()}%"))
             upload.value?.let { file ->
                 add(ReportedFact("upload", "${file.phase} ${file.sent}/${file.total}${file.error?.let { " · $it" }.orEmpty()}"))
@@ -825,7 +1012,7 @@ class RexViewModel(app: Application) : AndroidViewModel(app) {
             }
             add(tailscale.value.hostname)
         }
-        return Diagnostics.report(getApplication(), facts, secrets, limit)
+        return DiagnosticInputs(facts, secrets)
     }
 
     fun disconnect() {

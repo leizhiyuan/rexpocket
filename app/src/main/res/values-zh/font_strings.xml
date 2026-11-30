@@ -1,12 +1,23 @@
 <resources>
     <string name="terminal_font_title">终端字体</string>
-    <string name="terminal_font_hint">选择终端输出使用的字体。如果字符间距过大，可尝试 JetBrains Mono。</string>
+    <string name="terminal_font_preview_text">中文终端预览</string>
+    <string name="terminal_font_section_custom">自定义字体</string>
+    <string name="terminal_font_section_catalog">字体目录</string>
     <string name="terminal_font_system">系统等宽字体</string>
     <string name="terminal_font_system_detail">使用设备提供的字体</string>
-    <string name="terminal_font_download">首次下载 · 约 1 MB · 来自 GitHub</string>
+    <string name="terminal_font_download">约 %1$d MB · 来自 GitHub</string>
     <string name="terminal_font_saved">已下载 · 可离线使用</string>
     <string name="terminal_font_loading">正在加载已保存字体…</string>
     <string name="terminal_font_downloading">正在下载… %1$d%%</string>
-    <string name="terminal_font_failed">字体下载或加载失败，当前字体未改变。点击 JetBrains Mono 重试。</string>
+    <string name="terminal_font_download_failed">字体下载或加载失败。点击该字体重试。</string>
     <string name="terminal_font_credit">JetBrains Mono · SIL 开放字体许可证 1.1</string>
+    <string name="terminal_font_import">导入字体文件…</string>
+    <string name="terminal_font_importing">正在导入字体…</string>
+    <string name="terminal_font_imported">已导入 · 可离线使用</string>
+    <string name="terminal_font_import_size">请选择不超过 64 MB 的字体文件。</string>
+    <string name="terminal_font_import_proportional">请选择等宽字体作为终端字体。</string>
+    <string name="terminal_font_import_unreadable">无法读取该字体，请选择有效的 .ttf 或 .otf 字体文件。</string>
+    <string name="terminal_font_remove">从 RexPocket 移除字体 %1$s</string>
+    <string name="terminal_font_delete_download">删除 %1$s 的下载副本</string>
+    <string name="terminal_font_remove_failed">无法移除该字体，请重试。</string>
 </resources>

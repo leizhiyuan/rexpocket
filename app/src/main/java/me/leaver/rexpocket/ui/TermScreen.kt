@@ -57,12 +57,16 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.semantics.text
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
@@ -423,7 +427,7 @@ internal fun TermScreen(
             Group(stringResource(R.string.level_tab)) {
                 SheetItem(stringResource(R.string.menu_new_tab), icon = R.drawable.ic_add) { onAct { newWindow() } }
                 if (view != null && tab != null) {
-                    val title = tabTitle(view, tab, state)
+                    val title = tabTitle(view, tab, state).text
                     SheetItem(stringResource(R.string.menu_rename_tab), icon = R.drawable.ic_edit) { rename = Rename(Level.Tab, tab.id, tab.label) }
                     SheetItem(stringResource(R.string.menu_close_tab), Colors.danger, icon = R.drawable.ic_close) { confirm = Confirm(Level.Tab, tab.id, title) }
                 }
@@ -449,10 +453,12 @@ internal fun TermScreen(
                 }
                 Group(label = stringResource(R.string.group_tabs), icons = false) {
                     view.windows.forEach { window ->
+                        val title = tabTitle(view, window, state)
                         SheetItem(
-                            label = tabTitle(view, window, state),
+                            label = title.text,
                             detail = window.blocks.size.takeIf { it > 1 }?.let { pluralStringResource(R.plurals.pane_count, it, it) },
                             marked = window.id == tab?.id,
+                            keepPathEnd = title.fromDirectory,
                         ) {
                             if (window.id != view.activeWindowId) onAct { focusWindow(window.id) }
                         }
@@ -482,7 +488,7 @@ internal fun TermScreen(
             // The tab may close on the desktop while its sheet is open; then the sheet goes too.
             val window = view?.windows?.firstOrNull { it.id == open.windowId }
             if (view != null && window != null) {
-                val title = tabTitle(view, window, state)
+                val title = tabTitle(view, window, state).text
                 ActionSheet(onDismiss = { sheet = null }, title = title) {
                     Group {
                         SheetItem(stringResource(R.string.menu_rename_tab), icon = R.drawable.ic_edit) { rename = Rename(Level.Tab, window.id, window.label) }
@@ -615,12 +621,14 @@ private fun SessionTopBar(
     onHolder: () -> Unit,
     onMore: () -> Unit,
 ) {
-    val title = when {
-        view == null -> state.endpointLabel.ifBlank { stringResource(R.string.app_name) }
-        tab != null -> tabTitle(view, tab, state)
-        else -> view.label
+    val program = tab?.let { tabProgram(it, state) }
+    val path = state.workingDirectory?.displayPath
+    val name = tab?.let { namedTabTitle(it, state) }
+    val title = if (view == null) {
+        state.endpointLabel.ifBlank { stringResource(R.string.app_name) }
+    } else {
+        name ?: path ?: program
     }
-    val path = state.pwd?.takeIf { it.isNotBlank() }?.let { shortPath(it) }
     Row(
         Modifier.fillMaxWidth().height(64.dp).padding(horizontal = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -636,22 +644,26 @@ private fun SessionTopBar(
                 .padding(horizontal = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            ProgramTile(tab?.focusedBlock()?.id?.let { state.programs[it] }, size = 36.dp)
+            ProgramTile(program, size = 36.dp)
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
+                // Keep the session row in place while the pane's title is loading.
                 Row(verticalAlignment = Alignment.Bottom) {
-                    Text(
-                        title,
+                    SingleLineLabel(
+                        title.orEmpty(),
                         color = Colors.ink,
-                        fontSize = TextStyles.body,
                         fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false),
+                        keepPathEnd = name == null && path != null,
                     )
-                    if (path != null) {
+                    if (path != null && path != title) {
                         Spacer(Modifier.width(6.dp))
-                        Text(path, color = Colors.muted, fontSize = TextStyles.subhead, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        SingleLineLabel(
+                            path,
+                            color = Colors.muted,
+                            fontSize = TextStyles.subhead,
+                            keepPathEnd = true,
+                            modifier = Modifier.weight(1f, fill = false),
+                        )
                     }
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -848,17 +860,26 @@ private fun imeShown(): Boolean = WindowInsets.isImeVisible
 /**
  * A tab's name, as the desktop's sidebar writes it. A tab someone named keeps its name; one left at
  * Rex's generated "Window" label takes the title its focused pane's program set, such as
- * `π - rexpocket`, then the program's own name, and only then its position.
+ * `π - rexpocket`. Shell titles include the full working directory for display and search.
  */
 @Composable
-internal fun tabTitle(view: SessionView, window: WindowInfo, state: PocketState? = null): String {
+internal fun tabTitle(view: SessionView, window: WindowInfo, state: PocketState): TabTitle {
+    namedTabTitle(window, state)?.let { return TabTitle(it) }
+    val path = window.focusedBlock()?.id?.let { state.directories[it]?.displayPath }
+    if (path != null) {
+        val program = tabProgram(window, state)?.let { "$it " }.orEmpty()
+        return TabTitle(program + path, fromDirectory = true)
+    }
+    return TabTitle(stringResource(R.string.tab_number, view.windows.indexOf(window) + 1))
+}
+
+internal data class TabTitle(val text: String, val fromDirectory: Boolean = false)
+
+/** A custom title or program name that identifies the tab on its own. */
+private fun namedTabTitle(window: WindowInfo, state: PocketState): String? {
     if (!GENERATED_WINDOW_LABEL.matches(window.label)) return window.label
-    val pane = window.focusedBlock()?.id
-    val named = pane?.let { state?.titles?.get(it) }
-    if (named != null) return named
-    val program = pane?.let { state?.programs?.get(it) }
-    if (program != null && programMark(program) != ProgramMark.Shell) return program
-    return stringResource(R.string.tab_number, view.windows.indexOf(window) + 1)
+    val pane = window.focusedBlock()?.id ?: return null
+    return state.titles[pane] ?: state.programs[pane]?.takeUnless { programMark(it) == ProgramMark.Shell }
 }
 
 /** What a tab's tile shows: the program in its focused pane. */
@@ -906,29 +927,29 @@ internal fun phaseTint(phase: Phase): Color = when (phase) {
     else -> Colors.muted
 }
 
-/**
- * A path as a phone can show it: the home directory as `~`, and a long path cut to its last
- * segments, because the directory being worked in is the end of it.
- */
-internal fun shortPath(path: String): String {
-    var p = path.trim().trimEnd('/')
-    if (p.isEmpty()) return path
-    // Rex reports a directory as a file URI, sometimes with the machine as its authority
-    // (`file://host/Users/me`). The header wants the path inside it, not the URI.
-    p = p.removePrefix("file:")
-    p = when {
-        p.startsWith("///") -> "/" + p.trimStart('/')
-        p.startsWith("//") -> "/" + p.trimStart('/').substringAfter('/', "")
-        p.startsWith("/") -> p
-        else -> "/" + p.substringAfter('/', "")
+/** Reserves room for the last directory in a path before fitting its prefix to the available width. */
+@Composable
+internal fun SingleLineLabel(
+    label: String,
+    color: Color,
+    modifier: Modifier = Modifier,
+    fontSize: TextUnit = TextStyles.body,
+    fontWeight: FontWeight? = null,
+    keepPathEnd: Boolean = false,
+) {
+    val slash = if (keepPathEnd) label.trimEnd('/').lastIndexOf('/') else -1
+    if (slash <= 0) {
+        Text(label, modifier, color = color, fontSize = fontSize, fontWeight = fontWeight,
+            maxLines = 1, overflow = TextOverflow.Ellipsis)
+        return
     }
-    if (p == "/") return "/"
-    val home = Regex("^/(Users|home)/[^/]+").find(p)?.value
-    val short = if (home != null) "~" + p.removePrefix(home) else p
-    if (short.length <= 24) return short
-    // The last directory is the one being worked in; the ones above it only cost width.
-    val segments = short.split('/').filter { it.isNotEmpty() }
-    return "…/" + segments.last()
+    val endStart = if (label[slash - 1] == ' ') slash - 1 else slash
+    Row(modifier.clearAndSetSemantics { text = AnnotatedString(label) }, verticalAlignment = Alignment.CenterVertically) {
+        Text(label.take(endStart), Modifier.weight(1f, fill = false), color = color, fontSize = fontSize,
+            fontWeight = fontWeight, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(label.substring(endStart), color = color, fontSize = fontSize, fontWeight = fontWeight,
+            maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
 }
 
 /** How long a failed action stays on the terminal screen. */

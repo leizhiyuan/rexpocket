@@ -81,8 +81,8 @@ internal fun Modifier.floating(shape: androidx.compose.ui.graphics.Shape = Circl
         .border(1.dp, Colors.edge, shape)
 
 /**
- * The terminal tile: a dark rounded square with a prompt on it, the one mark the app shares with a
- * desk terminal. The prompt is drawn, so it sits optically centred at every size.
+ * A terminal prompt on a rounded plate that follows the current appearance. The prompt is drawn
+ * so it sits optically centred at every size.
  */
 @Composable
 internal fun TerminalTile(modifier: Modifier = Modifier, size: Dp = 36.dp) {
