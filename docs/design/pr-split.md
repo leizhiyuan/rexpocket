@@ -18,6 +18,7 @@ so the split can be made again after more commits land. Nothing is pushed by the
 tools/split/split-prs.sh                 # split HEAD against origin/master
 tools/split/split-prs.sh --tip origin/ccr-30ee0e05-w78lcg
 tools/split/split-prs.sh --aar my.aar    # use this Tailscale-only tailnet.aar instead of building one
+tools/split/split-prs.sh --build         # also compile split/ui (app and tests): PR A must build alone
 tools/split/split-prs.sh --keep          # keep the temporary worktree for a look
 tools/split/split-prs.sh --refresh-patch # rewrite netbird.patch from split/ui, see below
 ```

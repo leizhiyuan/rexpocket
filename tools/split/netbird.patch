@@ -91,7 +91,7 @@ index fbcba6d9093823dfe0bbf6f6902ebddd53266771..38586813d921e898318a37764b23c293
        - name: Sizes
          run: |
 diff --git a/.github/workflows/device-test.yml b/.github/workflows/device-test.yml
-index 276200ed35e6174975947c407a0ced2decb9ed07..5b6b0a6cab8c8e3f593a9c80ea634e6c2261dfe4 100644
+index 39ba5f1aff863596ec24e8d81795134721909872..22aafbb0637a60d5cb829b2b12065aeab491d63f 100644
 --- a/.github/workflows/device-test.yml
 +++ b/.github/workflows/device-test.yml
 @@ -3,7 +3,7 @@ name: device-test
@@ -136,7 +136,7 @@ index 276200ed35e6174975947c407a0ced2decb9ed07..5b6b0a6cab8c8e3f593a9c80ea634e6c
  
        - name: Build libghostty for x86_64
          run: |
-@@ -258,6 +266,21 @@ jobs:
+@@ -282,6 +290,21 @@ jobs:
            # broadcast (as root, the only sender Android takes it from), and the process is killed;
            # the watch must come back in the foreground on its own (START_STICKY).
            sh "$RUNNER_TEMP/background.sh" || status=1
@@ -505,7 +505,7 @@ index b111b2af4bfcadbb80245ba4b8930f14f7d0657c..9a8aac46b95b5d3f02c0103f596e3540
    [eddsa](https://github.com/str4d/ed25519-java)，Str4d 與貢獻者，CC0——Android 自帶的安全提供者
    沒有給 JSch 的 Ed25519 實作。
 diff --git a/app/build.gradle.kts b/app/build.gradle.kts
-index 2d33a3d6da9097e6220e35875c2847445eecc772..2f1e630a811c7981bbd97fbd7d4256be1729517d 100644
+index 2111235b5dea7dc22f18bb2db2b473ad71b596f7..49a1685e53eaed10a1e0fcfcc4c9d13ec020ad48 100644
 --- a/app/build.gradle.kts
 +++ b/app/build.gradle.kts
 @@ -200,6 +200,24 @@ gradle.taskGraph.whenReady {
@@ -533,7 +533,7 @@ index 2d33a3d6da9097e6220e35875c2847445eecc772..2f1e630a811c7981bbd97fbd7d4256be
  dependencies {
      testImplementation("junit:junit:4.13.2")
      // Screens driven and captured on the JVM: see docs/design/testing.md.
-@@ -239,6 +257,10 @@ dependencies {
+@@ -244,8 +262,12 @@ dependencies {
      implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.7")
      implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
      implementation("com.squareup.okhttp3:okhttp:4.12.0")
@@ -546,6 +546,8 @@ index 2d33a3d6da9097e6220e35875c2847445eecc772..2f1e630a811c7981bbd97fbd7d4256be
 +    implementation(files(tailnetLibrary))
 +    if (withAddon) implementation(project(":netbirdaddon-api"))
  }
+ 
+ // The instrumented tests run on Android's org.json too (see the :core dependency above).
 diff --git a/app/proguard-rules.pro b/app/proguard-rules.pro
 index 1aafe5b3f6aa7cd2a2f1e4639c5048da4f81fec4..1acda588ba99ee3d5cd909e886e4ab8c23248919 100644
 --- a/app/proguard-rules.pro
@@ -858,7 +860,7 @@ index 9910d027f8536f3882d2e3b9c1b8318dfdce867f..79ed616a65a8bc216c7f9b2c2650ba82
                      dialer.setVia(route, RouteVia())
                  }
 diff --git a/app/src/main/java/me/leaver/rexpocket/ui/HomeScreen.kt b/app/src/main/java/me/leaver/rexpocket/ui/HomeScreen.kt
-index e048992ef2b2283dba613c999894ed7d749fc07c..688dbe89043ccfbe74c8cc4e471171e4a79a2fdc 100644
+index 6ffccbd85ea5615002e2565256688a6441b49465..a072dc365bb7ac39c690d65636dae57f5f3fb466 100644
 --- a/app/src/main/java/me/leaver/rexpocket/ui/HomeScreen.kt
 +++ b/app/src/main/java/me/leaver/rexpocket/ui/HomeScreen.kt
 @@ -1536,15 +1536,21 @@ internal fun TailnetDialog(
@@ -930,10 +932,10 @@ index e048992ef2b2283dba613c999894ed7d749fc07c..688dbe89043ccfbe74c8cc4e471171e4
                      stringResource(if (joinedHere) R.string.action_save else R.string.tailscale_join),
                      color = Colors.accent,
 diff --git a/app/src/main/java/me/leaver/rexpocket/ui/RexApp.kt b/app/src/main/java/me/leaver/rexpocket/ui/RexApp.kt
-index e31a806468fa4f72c3fe79e8d6e4daa2d536bde2..c06652efde5c069687703b62593dc5cfe40ae6f2 100644
+index 83d4a3600fede20f5282f7bf77246342577f7f9b..d3c03441ae4dd5cb070a42211e0101fc416f40d1 100644
 --- a/app/src/main/java/me/leaver/rexpocket/ui/RexApp.kt
 +++ b/app/src/main/java/me/leaver/rexpocket/ui/RexApp.kt
-@@ -442,9 +442,9 @@ internal fun RexPocketApp(
+@@ -445,9 +445,9 @@ internal fun RexPocketApp(
                  status = tailnetStatus,
                  error = tailnetError,
                  onDismiss = { tailnetOpen = false },
@@ -946,7 +948,7 @@ index e31a806468fa4f72c3fe79e8d6e4daa2d536bde2..c06652efde5c069687703b62593dc5cf
                  },
                  onLeave = {
 diff --git a/app/src/main/java/me/leaver/rexpocket/ui/RexViewModel.kt b/app/src/main/java/me/leaver/rexpocket/ui/RexViewModel.kt
-index 17410f713e44b3e9dfc1b1a664fffdbeda872aa5..d37d9453b1357adbe26384d734b23bc291135a96 100644
+index bf6e27dbd7b364c451d128b5b2ffa07b13b94ae0..0f458397239092807808d321866c7cc7cfe91651 100644
 --- a/app/src/main/java/me/leaver/rexpocket/ui/RexViewModel.kt
 +++ b/app/src/main/java/me/leaver/rexpocket/ui/RexViewModel.kt
 @@ -80,6 +80,7 @@ import me.leaver.rexpocket.core.ConnectStep
@@ -957,7 +959,7 @@ index 17410f713e44b3e9dfc1b1a664fffdbeda872aa5..d37d9453b1357adbe26384d734b23bc2
  import me.leaver.rexpocket.net.TailnetConfig
  import me.leaver.rexpocket.net.TailnetNode
  import me.leaver.rexpocket.net.TailnetStatus
-@@ -878,21 +879,22 @@ class RexViewModel @JvmOverloads constructor(
+@@ -889,21 +890,22 @@ class RexViewModel @JvmOverloads constructor(
      /**
       * Joins the tailnet of [backend] under [hostname] (blank means the device's own name). The node
       * starts here, not on the first connect, so the app can hand out the login link while the user is
@@ -986,7 +988,16 @@ index 17410f713e44b3e9dfc1b1a664fffdbeda872aa5..d37d9453b1357adbe26384d734b23bc2
          control.begin()
      }
  
-@@ -1610,6 +1612,7 @@ class RexViewModel @JvmOverloads constructor(
+@@ -1009,7 +1011,7 @@ class RexViewModel @JvmOverloads constructor(
+     /** The left tailnet's Rejoin: joined again with the settings it had, and its hosts back. */
+     fun rejoinTailnet(left: HomeNotice.LeftTailnet) {
+         val s = left.settings
+-        joinTailnet(s.backend, s.hostname)
++        joinTailnet(s.backend, s.hostname, s.managementUrl)
+         left.hosts.forEach { connections.ensure(it) }
+     }
+ 
+@@ -1630,6 +1632,7 @@ class RexViewModel @JvmOverloads constructor(
                  if (it.sshUser.isNotBlank()) add(it.sshUser)
              }
              add(tailnet.value.hostname)
@@ -1275,10 +1286,10 @@ index a0659e8aff7500a78e01d011c8b7a4d596857c4c..df86f56efe905ba4c5ccaf3bf8ffc602
      /** A Rex client for the address in use, with its time limit for the hello. */
      fun client(apiRevision: Int = 7): RexClient {
 diff --git a/core/src/main/kotlin/me/leaver/rexpocket/core/PocketSession.kt b/core/src/main/kotlin/me/leaver/rexpocket/core/PocketSession.kt
-index 6b1d58b6cedb77af6b7b30bd8cb735feecce13f9..5ab2d58c22c0dea6f7fe871932f72117f21b9ea7 100644
+index d62f29d42bb379ca4676e60e0d1a2da122c1b5f5..5045ffe7d9af3a9e7541568032027a0b793bd3b4 100644
 --- a/core/src/main/kotlin/me/leaver/rexpocket/core/PocketSession.kt
 +++ b/core/src/main/kotlin/me/leaver/rexpocket/core/PocketSession.kt
-@@ -456,7 +456,7 @@ class PocketSession(
+@@ -475,7 +475,7 @@ class PocketSession(
  
      /**
       * The phone's network changed. A connection on it is redialed at once, as its socket died with
@@ -1288,10 +1299,10 @@ index 6b1d58b6cedb77af6b7b30bd8cb735feecce13f9..5ab2d58c22c0dea6f7fe871932f72117
       * asked first and kept when it answers, so a roam costs no new connection, no re-read of every
       * pane and no new snapshot.
 diff --git a/core/src/main/kotlin/me/leaver/rexpocket/core/RexClient.kt b/core/src/main/kotlin/me/leaver/rexpocket/core/RexClient.kt
-index b5cad75cd38e548bafca3729fe2a3dee74f8b4a4..8344ea845e23624e8d4e8aaa7a1a6fe82625e667 100644
+index 7a41a5ea129cdb344221f620f5434ddb6693e364..91beffc9cd11f7d592e9e2578e97b3c1fb40fab8 100644
 --- a/core/src/main/kotlin/me/leaver/rexpocket/core/RexClient.kt
 +++ b/core/src/main/kotlin/me/leaver/rexpocket/core/RexClient.kt
-@@ -272,10 +272,13 @@ class RexClient(
+@@ -280,10 +280,13 @@ class RexClient(
           * idle connection left by an earlier attempt, perhaps dead with the network it was on, is
           * never what a new attempt dials on.
           */

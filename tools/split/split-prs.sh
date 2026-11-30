@@ -17,6 +17,8 @@
 #   --aar FILE         the Tailscale-only tailnet.aar to put on split/ui, instead of building it
 #   --refresh-patch    write tools/split/netbird.patch from the existing split/ui and the tip,
 #                      after split/ui was fixed by hand (see the doc), and stop
+#   --build            compile split/ui's tree (app, unit and device tests) before committing it,
+#                      so PR A is known to build without Netbird; needs ANDROID_HOME
 #   --keep             keep the temporary worktree, for a look at a failure
 #
 # Building the aar needs what tools/build-tailnet.sh needs (Go, ANDROID_HOME, ANDROID_NDK_HOME,
@@ -27,6 +29,7 @@ set -euo pipefail
 set -f
 
 TIP_REF=HEAD
+BUILD=0
 BASE_REF=origin/master
 AAR=
 REFRESH=0
@@ -37,6 +40,7 @@ while [ $# -gt 0 ]; do
         --base) BASE_REF=$2; shift 2 ;;
         --aar) AAR=$(realpath "$2"); shift 2 ;;
         --refresh-patch) REFRESH=1; shift ;;
+        --build) BUILD=1; shift ;;
         --keep) KEEP=1; shift ;;
         -h|--help) sed -n '2,24p' "$0"; exit 0 ;;
         *) echo "unknown option: $1" >&2; exit 2 ;;
@@ -166,6 +170,19 @@ if hits=$(git grep -I -i -l netbird "$TREE_A" -- . "${ALLOW_SPECS[@]}"); then
     say "'When the patch stops applying' in docs/design/pr-split.md."
     KEEP=1
     exit 1
+fi
+
+# --- PR A must build on its own: a Netbird-only argument left in a shared file compiles on the tip
+# and nowhere else.
+if [ "$BUILD" = 1 ]; then
+    say "compiling split/ui's tree"
+    mkdir -p "$WT/native/.build/host"
+    if ! (cd "$WT" && ./gradlew -q --no-daemon :core:compileTestKotlin :app:compileDebugUnitTestKotlin \
+            :app:compileDebugAndroidTestKotlin -x :app:buildGhostty -x :app:buildGhosttyHost); then
+        say "split/ui does not build; fix it in $WT (kept) as for a patch that stops applying"
+        KEEP=1
+        exit 1
+    fi
 fi
 
 # --- The commits: one per topic, each with the files of its pathspecs not taken by an earlier one.
