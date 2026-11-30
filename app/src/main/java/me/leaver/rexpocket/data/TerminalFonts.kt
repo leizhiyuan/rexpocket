@@ -18,11 +18,20 @@ internal fun downloadedTypeface(files: File, font: TerminalFont): Typeface {
     return Typeface.CustomFallbackBuilder(family.build()).setSystemFallback("sans-serif").build()
 }
 
+internal enum class TerminalFontAction { Change, Import }
+
+internal enum class TerminalFontError { TooLarge, Proportional, Unreadable, DownloadFailed, RemoveFailed }
+
 internal data class TerminalFontState(
     val selected: String = SYSTEM_FONT,
     val available: Set<String> = emptySet(),
     val initializing: Boolean = true,
     val downloading: String? = null,
     val progress: Float = 0f,
-    val failed: String? = null,
-)
+    val imported: List<ImportedFont> = emptyList(),
+    val action: TerminalFontAction? = null,
+    val error: TerminalFontError? = null,
+) {
+    val busy: Boolean get() = initializing || action != null
+    val importing: Boolean get() = action == TerminalFontAction.Import
+}

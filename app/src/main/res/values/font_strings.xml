@@ -1,12 +1,23 @@
 <resources>
     <string name="terminal_font_title">Terminal font</string>
-    <string name="terminal_font_hint">Choose the font used for terminal output. If characters appear too far apart, try JetBrains Mono.</string>
+    <string name="terminal_font_preview_text">Terminal preview</string>
+    <string name="terminal_font_section_custom">Custom</string>
+    <string name="terminal_font_section_catalog">Font catalog</string>
     <string name="terminal_font_system">System monospace</string>
     <string name="terminal_font_system_detail">Uses your device’s font</string>
-    <string name="terminal_font_download">Download once · about 1 MB · GitHub</string>
+    <string name="terminal_font_download">About %1$d MB · GitHub</string>
     <string name="terminal_font_saved">Downloaded · available offline</string>
     <string name="terminal_font_loading">Loading saved fonts…</string>
     <string name="terminal_font_downloading">Downloading… %1$d%%</string>
-    <string name="terminal_font_failed">Could not download or load the font. Your font has not changed. Tap JetBrains Mono to retry.</string>
+    <string name="terminal_font_download_failed">Couldn’t download or load the font. Tap the font to retry.</string>
     <string name="terminal_font_credit">JetBrains Mono · SIL Open Font License 1.1</string>
+    <string name="terminal_font_import">Import font file…</string>
+    <string name="terminal_font_importing">Importing font…</string>
+    <string name="terminal_font_imported">Imported · available offline</string>
+    <string name="terminal_font_import_size">Choose a font file of 64 MB or less.</string>
+    <string name="terminal_font_import_proportional">Choose a monospace font for the terminal.</string>
+    <string name="terminal_font_import_unreadable">Couldn’t read the font. Choose a valid .ttf or .otf file.</string>
+    <string name="terminal_font_remove">Remove font %1$s from RexPocket</string>
+    <string name="terminal_font_delete_download">Delete download of %1$s</string>
+    <string name="terminal_font_remove_failed">Couldn’t remove the font. Try again.</string>
 </resources>

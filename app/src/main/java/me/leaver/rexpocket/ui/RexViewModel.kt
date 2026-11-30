@@ -34,6 +34,7 @@ import me.leaver.rexpocket.core.Trouble
 import me.leaver.rexpocket.core.tailnetRoute
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.update
 import me.leaver.rexpocket.core.TerminalFeed
 import me.leaver.rexpocket.core.UpdateChannel
 import me.leaver.rexpocket.core.toProblem
@@ -42,6 +43,11 @@ import me.leaver.rexpocket.data.DesignMode
 import me.leaver.rexpocket.data.HostStore
 import me.leaver.rexpocket.data.FontFiles
 import me.leaver.rexpocket.data.FontCatalog
+import me.leaver.rexpocket.data.FontImportException
+import me.leaver.rexpocket.data.IMPORTED_FONT_PREFIX
+import me.leaver.rexpocket.data.ImportedFonts
+import me.leaver.rexpocket.data.TerminalFontAction
+import me.leaver.rexpocket.data.TerminalFontError
 import me.leaver.rexpocket.data.SYSTEM_FONT
 import me.leaver.rexpocket.data.TerminalFontState
 import me.leaver.rexpocket.data.downloadedTypeface
@@ -135,40 +141,122 @@ class RexViewModel(app: Application) : AndroidViewModel(app) {
     val fontScale = MutableStateFlow(store.fontScale())
     private val fontRoot = File(app.filesDir, "terminal-fonts")
     private val fontFiles = FontCatalog.fonts.associate { it.id to FontFiles(fontRoot, it) }
+    private val importedFonts = ImportedFonts(File(fontRoot, "imported"))
     private val fontFaces = mutableMapOf<String, Typeface>()
     val terminalTypeface = MutableStateFlow(Typeface.MONOSPACE)
     internal val terminalFont = MutableStateFlow(TerminalFontState())
 
+    internal fun clearTerminalFontError() {
+        terminalFont.update { it.copy(error = null) }
+    }
+
     internal fun selectTerminalFont(id: String) {
-        if (terminalFont.value.initializing || terminalFont.value.downloading != null) return
+        val state = terminalFont.value
+        if (state.busy) return
         if (id == SYSTEM_FONT) {
-            terminalTypeface.value = Typeface.MONOSPACE
-            store.setTerminalFont(SYSTEM_FONT)
-            terminalFont.value = terminalFont.value.copy(selected = SYSTEM_FONT, failed = null)
+            applyTerminalFont(SYSTEM_FONT, Typeface.MONOSPACE)
+            terminalFont.update { it.copy(selected = SYSTEM_FONT, error = null) }
             return
         }
-        val font = FontCatalog.find(id) ?: return
-        terminalFont.value = terminalFont.value.copy(downloading = id, failed = null, progress = 0f)
-        viewModelScope.launch {
-            try {
-                val face = fontFaces[id] ?: withContext(Dispatchers.IO) {
+        val font = FontCatalog.find(id)
+        val imported = state.imported.firstOrNull { it.id == id }
+        if (font == null && imported == null) return
+        val failure = if (font != null) TerminalFontError.DownloadFailed else TerminalFontError.Unreadable
+        val downloading = font?.id?.takeIf { it !in state.available }
+        changeTerminalFont(failure, downloading = downloading) {
+            val face = fontFaces[id] ?: withContext(Dispatchers.IO) {
+                if (font == null) {
+                    importedFonts.load(checkNotNull(imported))
+                } else {
                     val files = fontFiles.getValue(id).install(progress = { progress ->
-                        terminalFont.value = terminalFont.value.copy(progress = progress)
+                        // A previously available family may be downloaded again if its files are damaged.
+                        terminalFont.update { it.copy(downloading = font.id, progress = progress) }
                     })
                     downloadedTypeface(files, font)
                 }
-                fontFaces[id] = face
-                terminalTypeface.value = face
-                store.setTerminalFont(id)
-                terminalFont.value = terminalFont.value.copy(
-                    selected = id, available = terminalFont.value.available + id, downloading = null,
-                )
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                terminalFont.value = terminalFont.value.copy(downloading = null, failed = id)
+            }
+            applyTerminalFont(id, face)
+            terminalFont.update { it.copy(selected = id, available = it.available + listOfNotNull(font?.id)) }
+        }
+    }
+
+    internal fun importTerminalFont(uri: Uri) {
+        changeTerminalFont(TerminalFontError.Unreadable, action = TerminalFontAction.Import) {
+            val (font, face) = withContext(Dispatchers.IO) {
+                importedFonts.install(getApplication<Application>().contentResolver, uri)
+            }
+            applyTerminalFont(font.id, face)
+            terminalFont.update { state ->
+                val entries = state.imported.filterNot { it.id == font.id } + font
+                state.copy(selected = font.id, imported = entries.sortedBy { it.name.lowercase() })
             }
         }
+    }
+
+    internal fun removeTerminalFont(id: String) {
+        val state = terminalFont.value
+        if (state.busy) return
+        val imported = state.imported.firstOrNull { it.id == id }
+        val cached = fontFiles[id]?.takeIf { id in state.available }
+        if (imported == null && cached == null) return
+        changeTerminalFont(TerminalFontError.RemoveFailed) {
+            try {
+                withContext(Dispatchers.IO) {
+                    if (imported != null) importedFonts.remove(imported) else checkNotNull(cached).remove()
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // A failed recursive delete may still leave a preset incomplete.
+                if (cached != null && !withContext(Dispatchers.IO) { cached.available() }) {
+                    forgetTerminalFont(id)
+                }
+                throw e
+            }
+            forgetTerminalFont(id)
+        }
+    }
+
+    private fun changeTerminalFont(
+        failure: TerminalFontError,
+        action: TerminalFontAction = TerminalFontAction.Change,
+        downloading: String? = null,
+        change: suspend () -> Unit,
+    ) {
+        viewModelScope.launch {
+            // Results may arrive while a recreated activity is still restoring its fonts.
+            if (action == TerminalFontAction.Import) terminalFont.first { !it.busy }
+            if (terminalFont.value.busy) return@launch
+            terminalFont.update { it.copy(action = action, downloading = downloading, progress = 0f, error = null) }
+            try {
+                change()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                terminalFont.update { it.copy(error = (e as? FontImportException)?.reason ?: failure) }
+            } finally {
+                terminalFont.update { it.copy(action = null, downloading = null) }
+            }
+        }
+    }
+
+    private fun forgetTerminalFont(id: String) {
+        fontFaces.remove(id)
+        val resetToSystem = terminalFont.value.selected == id
+        if (resetToSystem) applyTerminalFont(SYSTEM_FONT, Typeface.MONOSPACE)
+        terminalFont.update {
+            it.copy(
+                selected = if (resetToSystem) SYSTEM_FONT else it.selected,
+                available = it.available - id,
+                imported = it.imported.filterNot { font -> font.id == id },
+            )
+        }
+    }
+
+    private fun applyTerminalFont(id: String, face: Typeface) {
+        fontFaces[id] = face
+        terminalTypeface.value = face
+        store.setTerminalFont(id)
     }
 
     /** The file going to the shown pane right now, if any: the terminal shows it in a pill. */
@@ -222,24 +310,31 @@ class RexViewModel(app: Application) : AndroidViewModel(app) {
     init {
         viewModelScope.launch {
             val saved = store.terminalFont()
-            val (available, face) = withContext(Dispatchers.IO) {
+            val (restored, face) = withContext(Dispatchers.IO) {
                 val available = fontFiles.filterValues { it.available() }.keys.toSet()
+                val imported = importedFonts.list()
+                val savedImport = imported.firstOrNull { it.id == saved }
                 val font = FontCatalog.find(saved)
-                val face = if (saved in available && font != null) runCatching {
-                    downloadedTypeface(fontFiles.getValue(saved).directory, font)
-                }.getOrNull() else null
-                available to face
+                val face = runCatching {
+                    when {
+                        savedImport != null -> importedFonts.load(savedImport)
+                        font != null && saved in available -> downloadedTypeface(fontFiles.getValue(saved).directory, font)
+                        else -> null
+                    }
+                }.getOrNull()
+                val error = when {
+                    saved == SYSTEM_FONT || face != null -> null
+                    saved.startsWith(IMPORTED_FONT_PREFIX) -> TerminalFontError.Unreadable
+                    else -> TerminalFontError.DownloadFailed
+                }
+                TerminalFontState(
+                    selected = if (face != null) saved else SYSTEM_FONT,
+                    available = available, initializing = false,
+                    imported = imported, error = error,
+                ) to face
             }
-            val selected = if (face != null) saved else SYSTEM_FONT
-            if (face != null) {
-                fontFaces[saved] = face
-                terminalTypeface.value = face
-            }
-            store.setTerminalFont(selected)
-            terminalFont.value = TerminalFontState(
-                selected = selected, available = available, initializing = false,
-                failed = saved.takeIf { it != SYSTEM_FONT && face == null },
-            )
+            applyTerminalFont(restored.selected, face ?: Typeface.MONOSPACE)
+            terminalFont.value = restored
         }
         // The watch notification's Stop turns alerts off from outside the app; the setting follows.
         viewModelScope.launch {
