@@ -10,6 +10,7 @@ import okhttp3.Request
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
+import okio.utf8Size
 import org.json.JSONObject
 import java.net.InetSocketAddress
 import java.net.Proxy
@@ -17,6 +18,27 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
+
+internal const val TERMINAL_WRITE = "com.superlogical.terminal.write"
+private const val CALL_TIMEOUT_MS = 20_000L
+
+private fun terminalChunkEnd(text: String, start: Int, budget: Int): Int {
+    require(budget > 0) { "Rex's message limit is too small for a terminal write" }
+    var high = start + minOf(budget, text.length - start)
+    // Even a JSON Unicode escape takes at most six bytes per UTF-16 unit. Small writes need no scan.
+    fun fits(end: Int) = end - start <= budget / 6 ||
+        JSONObject.quote(text.substring(start, end)).utf8Size() - 2 <= budget
+    if (!fits(high)) {
+        var low = start
+        while (low < high) {
+            val mid = high - (high - low) / 2
+            if (fits(mid)) low = mid else high = mid - 1
+        }
+    }
+    if (high < text.length && high > start && Character.isSurrogatePair(text[high - 1], text[high])) high--
+    require(high > start) { "Rex's message limit is too small for the next terminal character" }
+    return high
+}
 
 /**
  * One Rex control connection: WebSocket `GET /api/control`, subprotocol `rex.control.v1`.
@@ -65,7 +87,34 @@ class RexClient(
         }
     }
 
-    suspend fun call(method: String, payload: JSONObject? = null, timeoutMs: Long = 20_000): JSONObject {
+    suspend fun call(method: String, payload: JSONObject? = null, timeoutMs: Long = CALL_TIMEOUT_MS): JSONObject {
+        val id = ids.incrementAndGet().toString()
+        return awaitReply(id, method, request(id, method, payload), timeoutMs)
+    }
+
+    private fun request(id: String, method: String, payload: JSONObject?): JSONObject =
+        JSONObject().put("type", "request").put("id", id).put("method", method).apply {
+            if (payload != null) put("payload", payload)
+        }
+
+    /** The receiver limits the complete UTF-8 JSON message, including escaping and the request ID. */
+    internal suspend fun writeTerminal(payload: JSONObject, text: String) {
+        val limit = checkNotNull(welcome).maxMessageBytes
+        val args = payload.getJSONObject("args")
+        var start = 0
+        while (start < text.length) {
+            val id = ids.incrementAndGet().toString()
+            args.put("data", "")
+            val message = request(id, TERMINAL_WRITE, payload)
+            val budget = limit - message.toString().utf8Size().toInt()
+            val end = terminalChunkEnd(text, start, budget)
+            args.put("data", text.substring(start, end))
+            awaitReply(id, TERMINAL_WRITE, message, CALL_TIMEOUT_MS)
+            start = end
+        }
+    }
+
+    private suspend fun awaitReply(id: String, method: String, msg: JSONObject, timeoutMs: Long): JSONObject {
         val ws = socket ?: throw IllegalStateException("Not connected to Rex")
         // Rex closes a connection whose first message is not the hello, so nothing else goes out
         // before its welcome. A connection that never opens fails this call the way it failed.
@@ -73,11 +122,8 @@ class RexClient(
             withTimeoutOrNull(timeoutMs) { opened.await() }
                 ?: throw RexTimeoutException("$method got no answer within ${timeoutMs / 1000}s")
         }
-        val id = ids.incrementAndGet().toString()
         val waiter = CompletableDeferred<JSONObject>()
         pending[id] = waiter
-        val msg = JSONObject().put("type", "request").put("id", id).put("method", method)
-        if (payload != null) msg.put("payload", payload)
         if (!ws.send(msg.toString())) {
             pending.remove(id)
             // A connection that went away under a call is a drop, which the app says in its own
@@ -111,9 +157,7 @@ class RexClient(
         // Ahead of the welcome this would be sent before the hello, which ends the connection.
         if (!opened.isCompleted || opened.isCancelled) return false
         val id = ids.incrementAndGet().toString()
-        val msg = JSONObject().put("type", "request").put("id", id).put("method", method)
-        if (payload != null) msg.put("payload", payload)
-        return ws.send(msg.toString())
+        return ws.send(request(id, method, payload).toString())
     }
 
     fun close() {
@@ -156,7 +200,7 @@ class RexClient(
                         reconnectToken = client?.optNullableString("reconnect_token"),
                         resumed = client?.optBoolean("resumed") ?: false,
                         apiRevision = obj.optInt("api_revision"),
-                        maxMessageBytes = obj.optJSONObject("limits")?.optInt("max_message_bytes") ?: 65536,
+                        maxMessageBytes = obj.optJSONObject("limits")?.optInt("max_message_bytes", 65_536) ?: 65_536,
                     )
                     welcome = w
                     if (!opened.isCompleted) opened.complete(w)

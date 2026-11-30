@@ -37,6 +37,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
@@ -178,6 +179,7 @@ internal fun TermScreen(
     var termSession by remember { mutableStateOf<TerminalSession?>(null) }
     // The pane's editor: what the keyboard key raises, and what Back and the session list drop.
     var keyboard by remember { mutableStateOf<TerminalImeView?>(null) }
+    SideEffect { keyboard?.setKeyModifiers(mods.any) }
     val view = state.view
     val tab = view?.activeWindow()
     val focused = view?.focusedBlock()
@@ -190,15 +192,21 @@ internal fun TermScreen(
         if (text.isNullOrEmpty()) {
             toast(context, context.getString(R.string.toast_clipboard_empty))
         } else {
+            keyboard?.finishInput()
             onAct { paste(text) }
         }
     }
 
     /** Sends a key with the modifiers the key row holds; the ones on for one key are then used up. */
-    fun press(key: KeyPress, own: String = "") {
+    fun sendKeyPress(key: KeyPress, own: String = "") {
         val e = mods.event(key, own)
         onAct { sendKey(e.code, mods = e.mods, text = e.text, codepoint = e.codepoint, consumedMods = e.consumedMods) }
         mods = mods.consume()
+    }
+
+    fun press(key: KeyPress, own: String = "") {
+        keyboard?.finishInput()
+        sendKeyPress(key, own)
     }
 
     /**
@@ -207,13 +215,14 @@ internal fun TermScreen(
      */
     fun typed(bytes: ByteArray, flushFirst: () -> Unit): Boolean {
         if (!mods.any) return false
-        val key = keyPressFor(String(bytes, Charsets.UTF_8)) ?: run {
+        val text = String(bytes, Charsets.UTF_8)
+        val key = keyPressFor(text) ?: run {
             // An IME commit is still the next input, even when it is not a single key.
-            mods = mods.afterTextCommit(String(bytes, Charsets.UTF_8))
+            mods = mods.afterTextCommit(text)
             return false
         }
         flushFirst()
-        press(key)
+        sendKeyPress(key)
         return true
     }
 
@@ -285,14 +294,16 @@ internal fun TermScreen(
             // The pane sits on its own paper: white in the day, the page at night, edge to edge, the
             // way a terminal fills the screen.
             Box(Modifier.weight(1f).fillMaxWidth().background(Colors.terminal).clipToBounds()) {
-                key(shown) {
+                key(view?.sessionId, shown) {
                     TerminalPane(
                         blockId = shown.orEmpty(),
                         feeds = watchPane,
                         fontScale = fontScale,
                         terminalTypeface = terminalTypeface,
                         onFont = onFont,
-                        onInput = { bytes -> onAct { writeBytes(bytes) } },
+                        onInput = { bytes ->
+                            if (view != null && shown != null) onAct { writeBytesTo(view.sessionId, shown, bytes) }
+                        },
                         onTyped = ::typed,
                         onLink = { link = it },
                         onResize = { cols, rows, cw, ch -> onAct { setSize(cols, rows, cw, ch) } },
@@ -367,7 +378,10 @@ internal fun TermScreen(
                             mods = mods,
                             busy = status?.state == "working" || status?.state == "blocked",
                             imeUp = imeShown(),
-                            onMod = { mods = mods.tap(it, SystemClock.uptimeMillis()) },
+                            onMod = {
+                                keyboard?.finishInput()
+                                mods = mods.tap(it, SystemClock.uptimeMillis())
+                            },
                             onKey = { key, own -> press(key, own) },
                             showShift = keyBarShift,
                             showAlt = keyBarAlt,

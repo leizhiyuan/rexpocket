@@ -525,6 +525,11 @@ class PocketSession(
         input(write(String(data, Charsets.UTF_8)))
     }
 
+    /** A view may flush its last bytes after the phone has already selected another pane. */
+    fun writeBytesTo(sessionId: String, blockId: String, data: ByteArray) {
+        if (data.isNotEmpty()) input(write(String(data, Charsets.UTF_8), sessionId to blockId))
+    }
+
     /** [writeBytes], with a way to wait until Rex has the bytes; for tests. */
     internal fun writeBytesAwaitable(data: ByteArray): CompletableDeferred<Unit> = input(write(String(data, Charsets.UTF_8)))
 
@@ -597,10 +602,10 @@ class PocketSession(
         ).await()
     }
 
-    private fun write(text: String): InputCall {
-        val (sid, block) = requireBlock()
+    private fun write(text: String, target: Pair<String, String> = requireBlock()): InputCall {
+        val (sid, block) = target
         return InputCall(
-            WRITE_METHOD,
+            TERMINAL_WRITE,
             JSONObject().put("session_id", sid).put("block_id", block).put("args", JSONObject().put("data", text)),
         )
     }
@@ -619,16 +624,19 @@ class PocketSession(
      * over a tailnet. The bytes keep their order, so this changes nothing the program sees.
      */
     private suspend fun inputLoop(client: RexClient) {
+        val limit = checkNotNull(client.welcome).maxMessageBytes
         var held: InputCall? = null
         while (true) {
             val first = held ?: input.receive()
             held = null
             val batch = arrayListOf(first)
             if (first.isWrite()) {
-                while (true) {
+                var length = first.data().length.toLong()
+                while (length < limit) {
                     val next = input.tryReceive().getOrNull() ?: break
-                    if (next.isWrite() && next.target() == first.target() && batch.dataLength() < MAX_WRITE_BATCH) {
+                    if (next.isWrite() && next.target() == first.target()) {
                         batch += next
+                        length += next.data().length
                     } else {
                         // A key or a paste, or another pane: it goes after this batch, in its turn.
                         held = next
@@ -636,9 +644,13 @@ class PocketSession(
                     }
                 }
             }
-            val payload = if (batch.size == 1) first.payload else first.withData(batch.joinToString("") { it.data() })
             try {
-                client.call(first.method, payload)
+                if (first.isWrite()) {
+                    val text = if (batch.size == 1) first.data() else batch.joinToString("") { it.data() }
+                    client.writeTerminal(first.payload, text)
+                } else {
+                    client.call(first.method, first.payload)
+                }
                 batch.forEach { it.done.complete(Unit) }
             } catch (e: CancellationException) {
                 batch.forEach { it.done.completeExceptionally(e) }
@@ -650,16 +662,11 @@ class PocketSession(
         }
     }
 
-    private fun InputCall.isWrite() = method == WRITE_METHOD
+    private fun InputCall.isWrite() = method == TERMINAL_WRITE
 
     private fun InputCall.target() = payload.optString("session_id") to payload.optString("block_id")
 
     private fun InputCall.data(): String = payload.optJSONObject("args")?.optString("data").orEmpty()
-
-    private fun InputCall.withData(data: String): JSONObject =
-        JSONObject(payload.toString()).put("args", JSONObject().put("data", data))
-
-    private fun List<InputCall>.dataLength() = sumOf { it.data().length }
 
     private suspend fun runConnection() {
         val client = clientFactory()
@@ -694,7 +701,8 @@ class PocketSession(
                 // calls taken. Panes that came back meanwhile start watching at once.
                 attached.value = true
                 streams.forEach { it.retryNow() }
-                launch { inputLoop(client) }
+                // Framing a long transcript includes JSON escaping and UTF-8 sizing.
+                launch(Dispatchers.Default) { inputLoop(client) }
                 launch { loadSessionViews(_state.value.sessions.map { it.id }, skip = _state.value.activeSessionId) }
                 launch { statusLoop() }
                 val cause = client.awaitClosed()
@@ -1435,14 +1443,6 @@ private const val PANE_RETRY_MAX_MS = 5_000L
  * half-minute a dead socket takes to be noticed otherwise.
  */
 private const val LIVENESS_MS = 4_000L
-
-private const val WRITE_METHOD = "com.superlogical.terminal.write"
-
-/**
- * Most characters one combined write carries. Rex takes a control message of up to 64 KiB, and a
- * character can take a few bytes of UTF-8 and JSON escaping, so this stays well under it.
- */
-private const val MAX_WRITE_BATCH = 8_000
 
 private fun String.firstCodePoint(): Int =
     if (isEmpty()) 0 else codePointAt(0)

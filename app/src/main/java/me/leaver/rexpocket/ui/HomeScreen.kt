@@ -887,7 +887,7 @@ private fun SettingsSheet(
             )
             SheetItem(stringResource(R.string.terminal_font_title), icon = R.drawable.ic_settings, onClick = onFontSettings)
         }
-        Group(stringResource(R.string.settings_group_version)) {
+        if (BuildConfig.SELF_UPDATE) Group(stringResource(R.string.settings_group_version)) {
             // The channel first: it is what the row under it looks on.
             SheetItem(
                 label = stringResource(R.string.update_channel),

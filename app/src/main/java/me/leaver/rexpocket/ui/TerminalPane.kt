@@ -134,7 +134,12 @@ internal fun TerminalPane(
     val theme = remember(Colors.isDark) { terminalTheme() }
     // The keyboard types into this, not into the pane: see TerminalImeView for why the pane cannot
     // hold it itself. It sits under the terminal, so every gesture still lands on the pane.
-    val keyboard = remember(context) { TerminalImeView(context) }
+    val keyboard = remember(context) {
+        TerminalImeView(context) { pending ->
+            if (pending.isNotEmpty()) input.post(pending.toByteArray(Charsets.UTF_8))
+            input.flush()
+        }
+    }
     val pane = remember(context) {
         TerminalView(context).also { view ->
             view.onFontSizeChanged = { currentFont.value(it / 12f) }
@@ -159,6 +164,7 @@ internal fun TerminalPane(
     // itself - it is no text editor, and its input connection would answer with no text type at all.
     SideEffect {
         keyboard.pane = pane
+        keyboard.onModifiedCommit = { text -> currentTyped.value(text.toByteArray(Charsets.UTF_8), input::flush) }
         pane.onTap = { keyboard.showIme() }
     }
     // Published before the terminal view exists, so the key row can raise the keyboard at once.
@@ -186,6 +192,7 @@ internal fun TerminalPane(
 
     androidx.compose.runtime.DisposableEffect(Unit) {
         onDispose {
+            keyboard.pane = null
             input.flush()
             onSession(null)
             onKeyboard(null)

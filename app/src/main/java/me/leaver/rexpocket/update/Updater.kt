@@ -104,6 +104,7 @@ class Updater(context: Context) {
      * so starting the app often does not hammer the feed; the settings row always asks.
      */
     suspend fun check(force: Boolean = false) = withContext(Dispatchers.IO) {
+        if (!BuildConfig.SELF_UPDATE) return@withContext
         val running = current
         if (running == null) {
             Diagnostics.event(TAG, "running version is not a version: ${BuildConfig.VERSION_NAME}")

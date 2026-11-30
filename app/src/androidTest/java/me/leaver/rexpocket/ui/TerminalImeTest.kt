@@ -6,10 +6,13 @@ import android.graphics.Canvas
 import android.text.InputType
 import android.view.KeyEvent
 import android.view.View
+import android.view.inputmethod.CorrectionInfo
 import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.ExtractedTextRequest
 import android.view.inputmethod.InputConnection
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.filters.SdkSuppress
 import androidx.test.platform.app.InstrumentationRegistry
 import me.leaver.rexpocket.terminal.TerminalSession
 import me.leaver.rexpocket.terminal.TerminalView
@@ -83,6 +86,9 @@ class TerminalImeTest {
                 attrs.inputType and InputType.TYPE_MASK_VARIATION,
             )
         }
+        assertEquals(0, attrs.inputType and InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS)
+        assertTrue(attrs.inputType and InputType.TYPE_TEXT_FLAG_AUTO_CORRECT != 0)
+        assertTrue(attrs.imeOptions and EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING != 0)
     }
 
     /** The Zhuyin flow: bopomofo composes, the chosen Han characters are committed and only they are sent. */
@@ -98,6 +104,218 @@ class TerminalImeTest {
             assertEquals("我們", sent.toString())
             assertEquals("e68891e58091", sent.toString().toByteArray(Charsets.UTF_8).toHex())
         }
+    }
+
+    @Test
+    fun autocorrectReplacesTheWordThatAlreadyReachedTheTerminal() = onMain {
+        val ic = connect()
+        ic.commitText("teh", 1)
+        ic.setComposingRegion(0, 3)
+        ic.commitText("The ", 1)
+
+        assertEquals("teh\u007f\u007f\u007fThe ", sent.toString())
+        assertEquals("The ", ic.getTextBeforeCursor(20, 0).toString())
+    }
+
+    @Test
+    fun finishingDictationSendsTheLastTranscriptOnce() = onMain {
+        val ic = connect()
+        ic.setComposingText("show the branch", 1)
+        ic.setComposingText("show the branches", 1)
+        assertEquals("", sent.toString())
+        ic.finishComposingText()
+        ic.finishComposingText()
+
+        assertEquals("show the branches", sent.toString())
+    }
+
+    @Test
+    fun firstSnapshotDeliversPendingInputAndAReplacementStartsFresh() = onMain {
+        pane.session = null
+        val ic = connect()
+        ic.commitText("teh", 1)
+        ic.setComposingRegion(0, 3)
+        ic.commitText("The ", 1)
+        assertEquals("", sent.toString())
+        pane.session = session
+        assertEquals("The ", sent.toString())
+        pane.session = null
+        pane.session = session
+        assertEquals("", ic.getTextBeforeCursor(10, 0).toString())
+        assertEquals("The ", sent.toString())
+    }
+
+    @Test
+    fun submitBeforeTheFirstSnapshotKeepsTheTextAheadOfReturn() = onMain {
+        pane.session = null
+        val ic = connect()
+        ic.setComposingText("pwd", 1)
+        ic.performEditorAction(EditorInfo.IME_ACTION_NONE)
+        ic.commitText("next", 1)
+        pane.session = session
+        assertEquals("pwd\rnext", sent.toString())
+        assertEquals("next", ic.getTextBeforeCursor(10, 0).toString())
+    }
+
+    @Test
+    fun committedNewlinesStartANewEditableLine() = onMain {
+        val ic = connect()
+        ic.commitText("pwd\r\nnow", 1)
+        assertEquals("now", ic.getTextBeforeCursor(20, 0).toString())
+        ic.setComposingRegion(0, 3)
+        ic.commitText("later", 1)
+        assertEquals("pwd\r\nnow" + "\u007f".repeat(3) + "later", sent.toString())
+        ic.setSelection(2, 2)
+        ic.commitText("\n", 1)
+        assertEquals("", ic.getTextAfterCursor(20, 0).toString())
+    }
+
+    @Test
+    fun narrowingDictationSendsTheFinishedPrefixImmediately() = onMain {
+        val ic = connect()
+        ic.setComposingText("hello world", 1)
+        ic.setComposingRegion(6, 11)
+        assertEquals("hello ", sent.toString())
+        ic.commitText("everyone", 1)
+        assertEquals("hello everyone", sent.toString())
+    }
+
+    @Test
+    fun clippedUnicodeIsProtectedFromBulkCorrectionsAndSingleBackspaceStillWorks() = onMain {
+        val ic = connect()
+        ic.commitText("xe\u0301", 1)
+        assertEquals("", ic.getTextBeforeCursor(10, 0).toString())
+        ic.deleteSurroundingText(2, 0)
+        assertEquals("xe\u0301", sent.toString())
+        ic.deleteSurroundingText(1, 0)
+        assertEquals("xe\u0301\u007f", sent.toString())
+        ic.commitText("😀", 1)
+        ic.setSelection(1, 1)
+        ic.deleteSurroundingTextInCodePoints(1, 0)
+        assertEquals("xe\u0301\u007f😀", sent.toString())
+    }
+
+    @Test
+    fun compositionSurvivesSubmittingThePrecedingLineInTheSameBatch() = onMain {
+        val ic = connect()
+        ic.beginBatchEdit()
+        ic.commitText("first\n", 1)
+        ic.setComposingText("second", 1)
+        ic.endBatchEdit()
+        assertEquals("first\n", sent.toString())
+        assertEquals("second", ic.getTextBeforeCursor(20, 0).toString())
+        ic.setComposingText("second line", 1)
+        ic.finishComposingText()
+        assertEquals("first\nsecond line", sent.toString())
+    }
+
+    @Test
+    fun deletionAroundSelectionPreservesItAndHistoryStillAcceptsDeletes() = onMain {
+        val ic = connect()
+        ic.commitText("abc", 1)
+        ic.setSelection(0, 3)
+        ic.deleteSurroundingText(1, 1)
+        assertEquals("abc", ic.getSelectedText(0).toString())
+        assertEquals("abc", sent.toString())
+        keyboard.finishInput()
+        ic.deleteSurroundingText(3, 0)
+        assertEquals("abc" + "\u007f".repeat(3), sent.toString())
+    }
+
+    @Test
+    fun modifierPreservesIndividualCommitsInsideABatch() = onMain {
+        val writes = mutableListOf<String>()
+        session.transport = object : TerminalSession.Transport {
+            override fun sendInput(data: ByteArray) { writes += data.toString(Charsets.UTF_8) }
+            override fun sendResize(columns: Int, rows: Int, widthPixels: Int, heightPixels: Int) = Unit
+        }
+        var ctrl = true
+        keyboard.onModifiedCommit = { commit ->
+            (ctrl && commit == "c").also { handled ->
+                if (handled) {
+                    writes += "Ctrl+C"
+                    ctrl = false
+                }
+            }
+        }
+        keyboard.setKeyModifiers(true)
+        val ic = connect()
+        ic.beginBatchEdit()
+        ic.commitText("c", 1)
+        ic.commitText(" ", 1)
+        ic.endBatchEdit()
+        assertEquals(listOf("Ctrl+C", " "), writes)
+    }
+
+    @Test
+    fun longDictationCanCommitParagraphsAndUnicodeIntact() = onMain {
+        val ic = connect()
+        val phrase = "Fünf Häuser 🌍.\n".repeat(400)
+        ic.setComposingText("Fünf", 1)
+        ic.commitText(phrase, 1)
+        ic.finishComposingText()
+        assertEquals(phrase, sent.toString())
+    }
+
+    @Test
+    fun keyboardCanReadAndCorrectAComposingWordInABatch() = onMain {
+        val ic = connect()
+        ic.setComposingText("teh", 1)
+        val extracted = requireNotNull(ic.getExtractedText(ExtractedTextRequest(), InputConnection.GET_EXTRACTED_TEXT_MONITOR))
+        assertEquals("teh", extracted.text.toString())
+        assertEquals(3, extracted.selectionEnd)
+
+        ic.beginBatchEdit()
+        ic.finishComposingText()
+        ic.deleteSurroundingText(3, 0)
+        ic.commitText("the", 1)
+        ic.commitCorrection(CorrectionInfo(0, "teh", "the"))
+        ic.commitText(" ", 1)
+        ic.setComposingText("n", 1)
+        ic.endBatchEdit()
+        assertEquals("the ", sent.toString())
+        assertEquals("the n", ic.getTextBeforeCursor(10, 0).toString())
+    }
+
+    @Test
+    @SdkSuppress(minSdkVersion = 34)
+    fun dictationCanReplaceAnEarlierPhraseWithoutResendingTheFollowingText() = onMain {
+        val ic = connect()
+        ic.commitText("try 🌒 now", 1)
+        ic.replaceText(4, 6, "again", 1, null)
+
+        assertEquals("try 🌒 now" + "\u001b[D".repeat(4) + "\u007fagain", sent.toString())
+        assertEquals("try again", ic.getTextBeforeCursor(20, 0).toString())
+        assertEquals(" now", ic.getTextAfterCursor(20, 0).toString())
+    }
+
+    @Test
+    fun enterSubmitsPendingTextAndStartsFreshKeyboardContext() = onMain {
+        val ic = connect()
+        ic.setComposingText("git status", 1)
+        ic.performEditorAction(EditorInfo.IME_ACTION_NONE)
+        assertEquals("git status\r", sent.toString())
+        assertEquals("", ic.getTextBeforeCursor(20, 0).toString())
+    }
+
+    @Test
+    fun dockFinishesCompositionBeforeFlushingAndSwitchingToAKeyChord() = onMain {
+        val flushed = mutableListOf<String>()
+        keyboard = TerminalImeView(context) { flushed += sent.toString() }.also { it.pane = pane }
+        val ic = connect()
+        ic.setComposingText("git", 1)
+        keyboard.finishInput()
+        assertEquals(listOf("git"), flushed)
+        assertEquals("", ic.getTextBeforeCursor(20, 0).toString())
+
+        val attrs = EditorInfo()
+        keyboard.setKeyModifiers(true)
+        keyboard.onCreateInputConnection(attrs)
+        assertTrue(attrs.inputType and InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS != 0)
+        keyboard.setKeyModifiers(false)
+        keyboard.onCreateInputConnection(attrs)
+        assertTrue(attrs.inputType and InputType.TYPE_TEXT_FLAG_AUTO_CORRECT != 0)
+        assertEquals("git", sent.toString())
     }
 
     /**
@@ -148,7 +366,7 @@ class TerminalImeTest {
 
             ic.finishComposingText()
             ic.deleteSurroundingText(1, 0)
-            assertEquals("abc\u007f", sent.toString())
+            assertEquals("abcㄨ\u007f", sent.toString())
         }
     }
 
@@ -178,7 +396,9 @@ class TerminalImeTest {
     }
 
     private fun onMain(block: () -> Unit) {
-        InstrumentationRegistry.getInstrumentation().runOnMainSync(block)
+        var failure: Throwable? = null
+        InstrumentationRegistry.getInstrumentation().runOnMainSync { failure = runCatching(block).exceptionOrNull() }
+        failure?.let { throw it }
     }
 
     private fun ByteArray.toHex(): String = joinToString("") { "%02x".format(it) }
