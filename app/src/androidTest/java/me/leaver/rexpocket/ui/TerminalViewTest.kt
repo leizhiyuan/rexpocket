@@ -6,6 +6,7 @@ import android.graphics.Canvas
 import android.os.SystemClock
 import android.view.MotionEvent
 import android.view.View
+import android.view.inputmethod.EditorInfo
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -147,6 +148,20 @@ class TerminalViewTest {
         tap(40f, 40f)
         assertEquals(2, tapped)
         assertTrue("an SGR press and release: $sent", sent.toString().matches(Regex("\u001b\\[<0;\\d+;\\d+M\u001b\\[<0;\\d+;\\d+m")))
+    }
+
+    @Test
+    fun aMouseClickFinishesKeyboardInputAtTheOldCursor() {
+        val keyboard = onMainResult { TerminalImeView(context).also { it.pane = view } }
+        val ic = onMainResult { keyboard.onCreateInputConnection(EditorInfo()) }
+        onMain { ic.setComposingText("old position", 1) }
+        tap(40f, 40f)
+        assertEquals("", sent.toString())
+
+        feed("\u001b[?1000h\u001b[?1006h")
+        tap(40f, 40f)
+        assertTrue(sent.toString().startsWith("old position\u001b[<"))
+        assertEquals("", onMainResult { ic.getTextBeforeCursor(20, 0).toString() })
     }
 
     @Test

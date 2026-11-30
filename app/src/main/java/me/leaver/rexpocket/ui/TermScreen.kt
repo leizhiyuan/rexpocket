@@ -211,9 +211,10 @@ internal fun TermScreen(
      */
     fun typed(bytes: ByteArray, flushFirst: () -> Unit): Boolean {
         if (!mods.any) return false
-        val key = keyPressFor(String(bytes, Charsets.UTF_8)) ?: run {
+        val text = String(bytes, Charsets.UTF_8)
+        val key = keyPressFor(text) ?: run {
             // An IME commit is still the next input, even when it is not a single key.
-            mods = mods.afterTextCommit(String(bytes, Charsets.UTF_8))
+            mods = mods.afterTextCommit(text)
             return false
         }
         flushFirst()
@@ -289,14 +290,16 @@ internal fun TermScreen(
             // The pane sits on its own paper: white in the day, the page at night, edge to edge, the
             // way a terminal fills the screen.
             Box(Modifier.weight(1f).fillMaxWidth().background(Colors.terminal).clipToBounds()) {
-                key(shown) {
+                key(view?.sessionId, shown) {
                     TerminalPane(
                         blockId = shown.orEmpty(),
                         feeds = watchPane,
                         fontScale = fontScale,
                         terminalTypeface = terminalTypeface,
                         onFont = onFont,
-                        onInput = { bytes -> onAct { writeBytes(bytes) } },
+                        onInput = { bytes ->
+                            if (view != null && shown != null) onAct { writeBytesTo(view.sessionId, shown, bytes) }
+                        },
                         onTyped = ::typed,
                         onLink = { link = it },
                         onResize = { cols, rows, cw, ch -> onAct { setSize(cols, rows, cw, ch) } },

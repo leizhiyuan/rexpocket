@@ -42,6 +42,7 @@ internal class TerminalView(context: Context) : View(context) {
     var session: TerminalSession? = null
         set(value) {
             if (field === value) return
+            val previous = field
             clearSelection()
             field?.let {
                 it.onChanged = null
@@ -57,7 +58,11 @@ internal class TerminalView(context: Context) : View(context) {
             }
             fitGrid()
             invalidate()
+            onSessionChanged?.invoke(previous)
         }
+
+    var onSessionChanged: ((previous: TerminalSession?) -> Unit)? = null
+    var beforeTerminalGesture: (() -> Unit)? = null
 
     var theme: TerminalTheme = TerminalTheme(0xFF000000.toInt(), 0xFFFFFFFF.toInt(), 0xFF3366FF.toInt(), 0xFFCCCCCC.toInt())
         set(value) {
@@ -178,6 +183,7 @@ internal class TerminalView(context: Context) : View(context) {
                 val active = session
                 if (frame != null && active != null && frame.mouseTracking && frame.atBottom) {
                     val (column, row) = cellAt(e.x, e.y)
+                    beforeTerminalGesture?.invoke()
                     active.sendRaw(active.encodeClick(column, row, cellWidth.roundToInt(), cellHeight.roundToInt()))
                 }
                 onTap?.invoke()
@@ -563,11 +569,15 @@ internal class TerminalView(context: Context) : View(context) {
         val steps = min(abs(lines), MAX_STEPS_PER_MOVE)
         val down = lines > 0
         when {
-            frame.mouseTracking -> repeat(steps) {
-                active.sendRaw(active.encodeWheel(down, column, row, cellWidth.roundToInt(), cellHeight.roundToInt()))
+            frame.mouseTracking -> {
+                beforeTerminalGesture?.invoke()
+                repeat(steps) {
+                    active.sendRaw(active.encodeWheel(down, column, row, cellWidth.roundToInt(), cellHeight.roundToInt()))
+                }
             }
             // The alternate screen has no history; the program takes the wheel as the arrow keys.
             frame.alternateScreen && frame.alternateScroll -> {
+                beforeTerminalGesture?.invoke()
                 val key = if (down) KeyEvent.KEYCODE_DPAD_DOWN else KeyEvent.KEYCODE_DPAD_UP
                 repeat(steps) { active.encodeKey(key, false, 0, null)?.let(active::sendRaw) }
             }

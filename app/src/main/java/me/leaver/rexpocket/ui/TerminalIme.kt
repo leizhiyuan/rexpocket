@@ -2,6 +2,7 @@ package me.leaver.rexpocket.ui
 
 import android.content.Context
 import android.graphics.Rect
+import android.os.Build
 import android.os.SystemClock
 import android.text.InputType
 import android.view.KeyEvent
@@ -10,32 +11,49 @@ import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputConnectionWrapper
 import android.view.inputmethod.InputMethodManager
+import android.view.inputmethod.TextAttribute
 import android.widget.EditText
+import androidx.annotation.RequiresApi
 import me.leaver.rexpocket.terminal.TerminalView
 
 /**
  * The editor behind the pane. Android keeps the IME's surrounding text, selection and composing
  * spans here. Only this keyboard's current input is editable. The remote program owns the screen.
  */
-internal class TerminalImeView(context: Context, private val flushInput: () -> Unit = {}) : EditText(context) {
+internal class TerminalImeView(context: Context, private val flushInput: ((String) -> Unit)? = null) : EditText(context) {
     var pane: TerminalView? = null
+        set(value) {
+            if (value === field) return
+            field?.let {
+                it.onSessionChanged = null
+                it.beforeTerminalGesture = null
+                resetEditor()
+            }
+            field = value
+            value?.onSessionChanged = { previous ->
+                if (previous != null) resetEditor() else if (!inBatch) syncTerminal()
+            }
+            value?.beforeTerminalGesture = ::finishInput
+            if (value?.session != null) syncTerminal()
+        }
+    var onModifiedCommit: (String) -> Boolean = { false }
     private var requestedUntil = 0L
-
-    // The part of the editor already sent, and where its cursor is in UTF-16 units.
-    private var sent = ""
-    private var cursor = 0
+    private var line = TerminalInputLine()
     private var inBatch = false
+    private var rebasing = false
     private var committedInBatch: String? = null
+    private var editor: InputConnection? = null
 
     init {
         inputType = TEXT_INPUT
         // Keep a terminal Return key while allowing dictation beyond EditText's single-line limit.
         filters = emptyArray()
         imeOptions = EditorInfo.IME_ACTION_NONE or EditorInfo.IME_FLAG_NO_EXTRACT_UI or
-            EditorInfo.IME_FLAG_NO_FULLSCREEN
+            EditorInfo.IME_FLAG_NO_FULLSCREEN or EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
         alpha = 0f
         isSaveEnabled = false
         importantForAutofill = IMPORTANT_FOR_AUTOFILL_NO
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) importantForContentCapture = IMPORTANT_FOR_CONTENT_CAPTURE_NO
         importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
         isFocusableInTouchMode = true
     }
@@ -48,10 +66,10 @@ internal class TerminalImeView(context: Context, private val flushInput: () -> U
 
     /** A latched Ctrl/Alt/Shift needs the next letter immediately, even on a composing keyboard. */
     fun setKeyModifiers(active: Boolean) {
-        val type = if (active) InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS else TEXT_INPUT
+        val type = if (active) KEY_INPUT else TEXT_INPUT
         if (inputType == type) return
+        if (active && editableText.isNotEmpty()) finishInput()
         setRawInputType(type)
-        finishInput()
         if (isFocused) context.getSystemService(InputMethodManager::class.java)?.restartInput(this)
     }
 
@@ -72,8 +90,24 @@ internal class TerminalImeView(context: Context, private val flushInput: () -> U
     }
 
     override fun onCreateInputConnection(outAttrs: EditorInfo): InputConnection {
-        val editor = requireNotNull(super.onCreateInputConnection(outAttrs))
-        return object : InputConnectionWrapper(editor, false) {
+        val connection = requireNotNull(super.onCreateInputConnection(outAttrs))
+        editor = connection
+        return object : InputConnectionWrapper(connection, false) {
+            override fun commitText(text: CharSequence?, newCursorPosition: Int): Boolean =
+                modifiedKey(text) || super.commitText(text, newCursorPosition)
+
+            @RequiresApi(33)
+            override fun commitText(text: CharSequence, newCursorPosition: Int, textAttribute: TextAttribute?): Boolean =
+                modifiedKey(text) || super.commitText(text, newCursorPosition, textAttribute)
+
+            override fun finishComposingText(): Boolean {
+                val buffer = editableText
+                val start = BaseInputConnection.getComposingSpanStart(buffer)
+                val end = BaseInputConnection.getComposingSpanEnd(buffer)
+                if (start >= 0 && end > start && modifiedKey(buffer.subSequence(start, end))) return true
+                return super.finishComposingText()
+            }
+
             override fun setSelection(start: Int, end: Int): Boolean =
                 super.setSelection(start, end).also { if (!inBatch) syncTerminal() }
 
@@ -92,11 +126,17 @@ internal class TerminalImeView(context: Context, private val flushInput: () -> U
             }
 
             override fun performEditorAction(actionCode: Int): Boolean {
-                finishInput()
-                key(KeyEvent.KEYCODE_ENTER)
+                submit()
                 return true
             }
         }
+    }
+
+    private fun modifiedKey(text: CharSequence?): Boolean {
+        if (inputType != KEY_INPUT || text.isNullOrEmpty() || pane?.session == null) return false
+        if (!onModifiedCommit(text.toString())) return false
+        resetEditor()
+        return true
     }
 
     override fun onBeginBatchEdit() {
@@ -107,7 +147,7 @@ internal class TerminalImeView(context: Context, private val flushInput: () -> U
     // Gboard can finish a typo, delete it and commit the correction in one batch. Keep the last
     // commit in case it also starts composing the next word before the outer batch ends.
     override fun endBatchEdit() {
-        if (BaseInputConnection.getComposingSpanStart(editableText) < 0) {
+        if (!rebasing && BaseInputConnection.getComposingSpanStart(editableText) < 0) {
             committedInBatch = editableText.toString()
         }
         super.endBatchEdit()
@@ -116,48 +156,35 @@ internal class TerminalImeView(context: Context, private val flushInput: () -> U
     override fun onEndBatchEdit() {
         super.onEndBatchEdit()
         inBatch = false
-        syncTerminal()
+        if (!rebasing) syncTerminal()
     }
 
     private fun syncTerminal() {
-        val target = pane ?: return
+        val target = pane?.takeIf { it.session != null } ?: return
+        if (rebasing) return
         val buffer = editableText
         val start = BaseInputConnection.getComposingSpanStart(buffer)
         val end = BaseInputConnection.getComposingSpanEnd(buffer)
         val committed = committedInBatch
         committedInBatch = null
-        if (start >= 0 && end > start) {
-            if (committed != null) sendChanges(committed)
-            // Gboard can mark a word that the terminal already has. Marking it alone sends no keys.
-            val changed = !sent.contentEquals(buffer)
-            if (changed && start <= sent.length) moveCursor(start)
-            target.setComposingText(if (changed) buffer.subSequence(start, end).toString() else "")
-            return
+        val edit = if (start >= 0 && end > start) {
+            line.compose(buffer.toString(), start, end, committed)
+        } else {
+            val caret = selectionEnd.takeIf { it >= 0 && selectionStart == it }
+            line.edit(committed ?: buffer.toString(), caret)
         }
-        target.setComposingText("")
-        sendChanges(buffer.toString())
-        if (selectionStart == selectionEnd && selectionEnd >= 0) moveCursor(selectionEnd)
+        move(edit.moveBefore)
+        repeat(edit.backspaces) { key(KeyEvent.KEYCODE_DEL) }
+        if (edit.insert.isNotEmpty()) target.sendText(edit.insert)
+        move(edit.moveAfter)
+        line = edit.line
+        target.setComposingText(edit.preview)
+        if (edit.from != 0 || edit.until != buffer.length) retain(edit.from, edit.until)
     }
 
-    private fun sendChanges(updated: String) {
-        if (updated == sent) return
-        // Preserve the common text on both sides. A correction can target an earlier word, and
-        // a terminal Backspace or arrow moves one character even when UTF-16 needs two units.
-        val prefix = sent.commonPrefixWith(updated).length
-        val suffix = sent.substring(prefix).commonSuffixWith(updated.substring(prefix)).length
-        val oldEnd = sent.length - suffix
-        val newEnd = updated.length - suffix
-        moveCursor(oldEnd)
-        repeat(sent.codePointCount(prefix, oldEnd)) { key(KeyEvent.KEYCODE_DEL) }
-        pane?.sendText(updated.subSequence(prefix, newEnd))
-        sent = updated
-        cursor = newEnd
-    }
-
-    private fun moveCursor(to: Int) {
-        val direction = if (to < cursor) KeyEvent.KEYCODE_DPAD_LEFT else KeyEvent.KEYCODE_DPAD_RIGHT
-        repeat(sent.codePointCount(minOf(cursor, to), maxOf(cursor, to))) { key(direction) }
-        cursor = to
+    private fun move(steps: Int) {
+        val direction = if (steps < 0) KeyEvent.KEYCODE_DPAD_LEFT else KeyEvent.KEYCODE_DPAD_RIGHT
+        repeat(kotlin.math.abs(steps)) { key(direction) }
     }
 
     /** Backspacing edits a pending composition first. At the edge of our input the shell can
@@ -168,6 +195,7 @@ internal class TerminalImeView(context: Context, private val flushInput: () -> U
         val left = minOf(selectionStart, selectionEnd)
         val right = maxOf(selectionStart, selectionEnd)
         if (left < 0) return false
+        if (buffer.splitsSurrogate(left) || buffer.splitsSurrogate(right)) return true
         var from = if (byCodePoint) {
             Character.offsetByCodePoints(buffer, left, -minOf(before, Character.codePointCount(buffer, 0, left)))
         } else {
@@ -180,6 +208,8 @@ internal class TerminalImeView(context: Context, private val flushInput: () -> U
         }
         if (from in 1 until left && Character.isSurrogatePair(buffer[from - 1], buffer[from])) from--
         if (to > right && to < buffer.length && Character.isSurrogatePair(buffer[to - 1], buffer[to])) to++
+        val removedBefore = if (byCodePoint) Character.codePointCount(buffer, from, left) else left - from
+        val removedAfter = if (byCodePoint) Character.codePointCount(buffer, right, to) else to - right
         beginBatchEdit()
         try {
             buffer.delete(right, to)
@@ -187,27 +217,74 @@ internal class TerminalImeView(context: Context, private val flushInput: () -> U
         } finally {
             endBatchEdit()
         }
-        if (before == 1 && left == 0) key(KeyEvent.KEYCODE_DEL)
-        if (after == 1 && right == to) key(KeyEvent.KEYCODE_FORWARD_DEL)
+        if (left == right && (before > removedBefore || after > removedAfter)) {
+            if (inBatch) syncTerminal()
+            // IMEs use huge lengths to clear the field. Bound synthetic keys outside the editor to
+            // Android's initial surrounding-text size and stop bulk corrections at a clipped edge.
+            val singleKey = (before == 1 && after == 0) || (before == 0 && after == 1)
+            if (!line.clipped || singleKey) {
+                if (before in 1..MAX_SURROUNDING_TEXT) repeat(maxOf(0, before - removedBefore)) { key(KeyEvent.KEYCODE_DEL) }
+                if (after in 1..MAX_SURROUNDING_TEXT) repeat(maxOf(0, after - removedAfter)) { key(KeyEvent.KEYCODE_FORWARD_DEL) }
+            }
+        }
         return true
     }
 
     /** Submit any preedit before a terminal key or paste, then start the keyboard with fresh context. */
     fun finishInput() {
-        val buffer = editableText
-        if (buffer.isNotEmpty() || sent.isNotEmpty()) {
-            BaseInputConnection.removeComposingSpans(buffer)
+        BaseInputConnection.removeComposingSpans(editableText)
+        committedInBatch = null
+        val pending = if (pane?.session == null) editableText.toString() else {
             syncTerminal()
-            sent = ""
-            cursor = 0
-            // A new editor buffer also drops undo history and refreshes the IME's surrounding text.
-            setText("")
-            setSelection(0)
+            ""
         }
-        flushInput()
+        // A dock action can arrive before the first snapshot. Hand its preceding literal text to
+        // the same input queue. Without a transport the editor keeps it until the pane attaches.
+        if (pending.isEmpty() || flushInput != null) resetEditor()
+        flushInput?.invoke(pending)
+    }
+
+    private fun submit() {
+        if (pane?.session == null) {
+            BaseInputConnection.removeComposingSpans(editableText)
+            editor?.commitText("\r", 1)
+            finishInput()
+        } else {
+            finishInput()
+            key(KeyEvent.KEYCODE_ENTER)
+        }
+    }
+
+    private fun resetEditor() {
+        line = TerminalInputLine()
+        committedInBatch = null
+        pane?.setComposingText("")
+        if (editableText.isNotEmpty()) retain(0, 0)
+    }
+
+    /** Replacing the Editable also removes undo records belonging to the submitted command. */
+    private fun retain(from: Int, until: Int) {
+        val buffer = editableText
+        fun relative(offset: Int) = (offset - from).coerceIn(0, until - from)
+        val anchor = relative(selectionStart)
+        val caret = relative(selectionEnd)
+        val start = relative(BaseInputConnection.getComposingSpanStart(buffer))
+        val end = relative(BaseInputConnection.getComposingSpanEnd(buffer))
+        rebasing = true
+        try {
+            setText(buffer.subSequence(from, until).toString())
+            setSelection(anchor, caret)
+            if (start < end) editor?.setComposingRegion(start, end)
+        } finally {
+            rebasing = false
+        }
     }
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
+        if (keyCode == KeyEvent.KEYCODE_ENTER && event.hasNoModifiers() && pane?.session == null) {
+            submit()
+            return true
+        }
         if (event.hasNoModifiers() && (keyCode == KeyEvent.KEYCODE_DEL || keyCode == KeyEvent.KEYCODE_FORWARD_DEL)) {
             if (selectionStart != selectionEnd) {
                 beginBatchEdit()
@@ -235,6 +312,8 @@ internal class TerminalImeView(context: Context, private val flushInput: () -> U
 
     private companion object {
         const val IME_REQUEST_TIMEOUT_MS = 1_000L
+        const val MAX_SURROUNDING_TEXT = 2048
         const val TEXT_INPUT = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_AUTO_CORRECT
+        const val KEY_INPUT = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
     }
 }
