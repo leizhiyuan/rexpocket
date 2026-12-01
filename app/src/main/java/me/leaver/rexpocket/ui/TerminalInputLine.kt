@@ -1,7 +1,10 @@
 package me.leaver.rexpocket.ui
 
-import java.text.BreakIterator
-import java.util.Locale
+import java.util.regex.Pattern
+
+// Java 17's character BreakIterator may split emoji ZWJ sequences and regional indicators.
+// Pattern's extended grapheme matcher is available on both Java 17 and Android.
+private val GRAPHEME = Pattern.compile("\\X")
 
 /** The contiguous text this keyboard can still address in the running program. Offsets are UTF-16. */
 internal data class TerminalInputLine(val text: String = "", val cursor: Int = 0, val clipped: Boolean = false) {
@@ -35,10 +38,10 @@ internal data class TerminalInputLine(val text: String = "", val cursor: Int = 0
         // Readline can remove an entire grapheme with one Backspace while another program removes
         // one scalar. Preserve the literal input and expose only the unambiguous run around the caret.
         if (changed && from < until && updated.any { it.code >= 128 }) {
-            val boundaries = BreakIterator.getCharacterInstance(Locale.ROOT).apply { setText(updated) }
-            var left = boundaries.first()
-            var right = boundaries.next()
-            while (right != BreakIterator.DONE && left < until) {
+            val boundaries = GRAPHEME.matcher(updated)
+            while (boundaries.find() && boundaries.start() < until) {
+                val left = boundaries.start()
+                val right = boundaries.end()
                 val point = updated.codePointAt(left)
                 if (right - left > Character.charCount(point) || ambiguousScalar(point)) {
                     if (right <= at) from = maxOf(from, right)
@@ -48,8 +51,6 @@ internal data class TerminalInputLine(val text: String = "", val cursor: Int = 0
                         break
                     }
                 }
-                left = right
-                right = boundaries.next()
             }
         }
         val caret = selection?.coerceIn(from, until)?.takeUnless { updated.splitsSurrogate(it) } ?: at
