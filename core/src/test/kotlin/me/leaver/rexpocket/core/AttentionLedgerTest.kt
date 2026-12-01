@@ -47,6 +47,25 @@ class AttentionLedgerTest {
     }
 
     @Test
+    fun partialStatusRefreshDoesNotSettleOrRaiseTheSameRequestAgain() {
+        val ledger = AttentionLedger()
+        ledger.observe(mapOf("a" to record("blocked")))
+        assertEquals(emptyList<String>(), ledger.observe(emptyMap(), emptySet()).settled)
+        assertEquals(emptyList<String>(), ledger.observe(mapOf("a" to record("blocked")), setOf("a")).raised)
+        assertEquals(listOf("a"), ledger.observe(emptyMap(), setOf("a")).settled)
+    }
+
+    @Test
+    fun revocationOnlyInvalidatesTheAffectedHost() {
+        val tokens = AlertTokens<Pair<String, String>>()
+        val a = tokens.issue("a" to "same-block")
+        val b = tokens.issue("b" to "same-block")
+        tokens.revokeWhere { it.first == "a" }
+        assertEquals(null, tokens.consume(a))
+        assertEquals("b" to "same-block", tokens.consume(b))
+    }
+
+    @Test
     fun anAlertTokenOpensItsTargetOnce() {
         val tokens = AlertTokens<String>(limit = 2)
         val first = tokens.issue("pane a")

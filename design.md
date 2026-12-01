@@ -100,7 +100,7 @@ centre line.
 
 - A host is a 64 dp section line: a 24 dp monitor, its name at title size with the connection's
   dot, and a line that says what it is doing and how many sessions it has. The line folds the
-  section, or connects the host when it is not the one open; the vertical `more` opens its menu.
+  section, or reconnects a manually disconnected host; the vertical `more` opens its menu.
 - A session is a quiet group label under the host: its name in
   `muted` subhead, a blue dot while something in it works, its tab count or *Cached*, then a
   `add_circle` that makes a tab and the fold, a chevron that turns from down to right. A session
@@ -120,8 +120,9 @@ centre line.
   with activity right now - a pane whose program is working or waiting, from Rex's program status;
   while it is on, the eye is filled and sits on an `keyOn` plate. Search opens the platform's search
   bar at the top - a 56 dp pill with back and clear - and Back closes it first.
-- A host that is not connected shows the sessions it had last time; their tabs load when the host
-  connects. The first run has one card: no hosts, the `rex server` line, and **Add host**.
+- All saved hosts are monitored by default; each keeps its own control connection and session state.
+  A manually disconnected host shows cached sessions until reconnected. Selecting a terminal does not
+  disconnect other hosts; only the displayed terminal has a data stream and may own its pane. The first run has one card: no hosts, the `rex server` line, and **Add host**.
 
 ## The session screen
 

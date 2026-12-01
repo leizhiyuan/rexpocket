@@ -15,7 +15,8 @@ data class AttentionChanges(val raised: List<String>, val settled: List<String>)
 class AttentionLedger {
     private val stamps = HashMap<String, String>()
 
-    fun observe(statuses: Map<String, ProgramRecord>): AttentionChanges {
+    /** A partial refresh is not proof that an absent pane has settled. */
+    fun observe(statuses: Map<String, ProgramRecord>, knownAbsent: Set<String>? = null): AttentionChanges {
         val raised = ArrayList<String>()
         val settled = ArrayList<String>()
         for ((block, record) in statuses) {
@@ -29,13 +30,15 @@ class AttentionLedger {
             }
         }
         // A pane that is gone, or stopped reporting, waits on no one.
-        val gone = stamps.keys.filter { it !in statuses }
+        val gone = stamps.keys.filter { it !in statuses && (knownAbsent == null || it in knownAbsent) }
         for (block in gone) {
             stamps.remove(block)
             settled += block
         }
         return AttentionChanges(raised, settled)
     }
+
+    fun pendingBlocks(): Set<String> = stamps.keys.toSet()
 
     private fun stampOf(record: ProgramRecord): String? = when (record.state) {
         "blocked", "error" -> listOf(record.state, record.kind.orEmpty(), record.msg.orEmpty()).joinToString("\u0000")
@@ -61,4 +64,9 @@ class AlertTokens<T>(private val limit: Int = 64) {
 
     @Synchronized
     fun consume(token: String?): T? = token?.let { issued.remove(it) }
+
+    @Synchronized
+    fun revokeWhere(predicate: (T) -> Boolean) {
+        issued.entries.removeAll { predicate(it.value) }
+    }
 }

@@ -143,14 +143,14 @@ private val StringSetSaver = Saver<Set<String>, List<String>>(
 @Composable
 internal fun HomeScreen(
     hosts: List<SavedHost>,
-    connected: SavedHost?,
-    state: PocketState,
+    selectedHostId: String?,
+    hostStates: Map<String, PocketState>,
     /** True while the open pane stands beside this list, so the tab on the right carries a mark. */
     detail: Boolean = false,
     tailscale: TailscaleSettings,
     tailscaleStatus: TailscaleStatus,
     tailnetError: String?,
-    tailnetPath: TailnetPath?,
+    tailnetPaths: Map<String, TailnetPath>,
     opening: Opening?,
     cachedSessions: (String) -> List<ListedSession>,
     onConnect: (SavedHost) -> Unit,
@@ -158,9 +158,10 @@ internal fun HomeScreen(
     onOpenTab: (SavedHost, String, String) -> Unit,
     onNewSession: (SavedHost) -> Unit,
     onNewTab: (SavedHost, String) -> Unit,
-    onDisconnect: () -> Unit,
-    onRetry: () -> Unit,
-    onProbePath: () -> Unit,
+    onDisconnect: (String) -> Unit,
+    onRetry: (String) -> Unit,
+    onProbePath: (String) -> Unit,
+    onDismissHostNotice: (String, Long) -> Unit,
     onSave: (SavedHost) -> Unit,
     onDelete: (String) -> Unit,
     onTailscale: () -> Unit,
@@ -237,8 +238,9 @@ internal fun HomeScreen(
     } else {
         val q = query.trim().lowercase()
         val rows = hosts.mapNotNull { host ->
-            val live = connected?.id == host.id
-            val allSessions = if (live && state.phase == Phase.Live) state.sessions else cachedSessions(host.id)
+            val state = hostStates[host.id] ?: PocketState()
+            val live = state.phase == Phase.Live
+            val allSessions = if (live) state.sessions else cachedSessions(host.id)
             val hostMatch = q.isEmpty() || host.label.lowercase().contains(q) || host.host.contains(q)
             val sessions = allSessions.mapNotNull { session ->
                 val view = if (live) state.views[session.id] else null
@@ -272,19 +274,21 @@ internal fun HomeScreen(
                     ),
                 ) {
                     rows.forEachIndexed { index, (host, sessions) ->
-                        val live = connected?.id == host.id
+                        val state = hostStates[host.id] ?: PocketState()
+                        val connected = host.id in hostStates
+                        val live = state.phase == Phase.Live
                         val hostExpanded = host.id !in collapsedHosts || searchOpen
                         item(key = "host-${host.id}") {
                             if (index > 0) Spacer(Modifier.height(12.dp))
                             HostHeader(
                                 host = host,
-                                live = live,
-                                status = if (live) phaseText(state) else null,
-                                phase = if (live) state.phase else null,
+                                live = connected,
+                                status = if (connected) phaseText(state) else null,
+                                phase = if (connected) state.phase else null,
                                 sessionCount = sessions.size,
                                 expanded = hostExpanded,
                                 onToggle = {
-                                    if (live) {
+                                    if (connected) {
                                         collapsedHosts = if (hostExpanded) collapsedHosts + host.id else collapsedHosts - host.id
                                     } else {
                                         onConnect(host)
@@ -292,12 +296,14 @@ internal fun HomeScreen(
                                 },
                                 onMenu = { menuHost = host },
                             )
-                            if (live) HostStatus(state, tailnetPath, onRetry, onProbePath)
+                            if (connected) HostStatus(state, tailnetPaths[host.id],
+                                { onRetry(host.id) }, { onProbePath(host.id) }, { onDismissHostNotice(host.id, it) })
                         }
                         if (hostExpanded) {
                             sessions.forEach { row ->
-                                val sessionExpanded = row.session.id !in collapsedSessions || searchOpen
-                                val openingThis = opening == Opening.Existing(row.session.id)
+                                val sessionKey = sessionRowKey(host.id, row.session.id)
+                                val sessionExpanded = sessionKey !in collapsedSessions || searchOpen
+                                val openingThis = opening == Opening.Existing(host.id, row.session.id)
                                 item(key = sessionRowKey(host.id, row.session.id)) {
                                     SessionHeader(
                                         row = row,
@@ -308,7 +314,7 @@ internal fun HomeScreen(
                                             if (row.view == null) {
                                                 onOpenSession(host, row.session.id)
                                             } else {
-                                                collapsedSessions = if (sessionExpanded) collapsedSessions + row.session.id else collapsedSessions - row.session.id
+                                                collapsedSessions = if (sessionExpanded) collapsedSessions + sessionKey else collapsedSessions - sessionKey
                                             }
                                         },
                                         onNewTab = { onNewTab(host, row.session.id) },
@@ -332,7 +338,7 @@ internal fun HomeScreen(
                                                 row = row,
                                                 state = state,
                                                 opening = openingThis,
-                                                open = detail && live && state.activeSessionId == row.session.id,
+                                                open = detail && live && selectedHostId == host.id && state.activeSessionId == row.session.id,
                                                 onOpen = { windowId -> onOpenTab(host, row.session.id, windowId) },
                                             )
                                         }
@@ -397,10 +403,10 @@ internal fun HomeScreen(
                     menuHost = null
                     editing = host
                 }
-                if (connected?.id == host.id) {
+                if (host.id in hostStates) {
                     SheetItem(stringResource(R.string.action_disconnect), Colors.danger, icon = R.drawable.ic_disconnect) {
                         menuHost = null
-                        onDisconnect()
+                        onDisconnect(host.id)
                     }
                 }
             }
@@ -518,7 +524,7 @@ private fun HostHeader(
 
 /** The line under a connected host: why it is not live, and how the tailnet carries it. */
 @Composable
-private fun HostStatus(state: PocketState, path: TailnetPath?, onRetry: () -> Unit, onProbe: () -> Unit) {
+private fun HostStatus(state: PocketState, path: TailnetPath?, onRetry: () -> Unit, onProbe: () -> Unit, onDismiss: (Long) -> Unit) {
     val problem = rememberSettledProblem(state.phase, state.problem.takeIf { state.phase != Phase.Live })
     if (problem != null) {
         Row(
@@ -529,6 +535,18 @@ private fun HostStatus(state: PocketState, path: TailnetPath?, onRetry: () -> Un
             Text(problemText(problem, state.endpointLabel), color = Colors.danger, fontSize = TextStyles.label, modifier = Modifier.weight(1f))
             Spacer(Modifier.width(12.dp))
             Text(stringResource(R.string.action_retry_now), color = Colors.accent, fontSize = TextStyles.label, fontWeight = FontWeight.Medium)
+        }
+    }
+    if (problem == null) state.notice?.let { notice ->
+        Row(
+            Modifier.fillMaxWidth().heightIn(min = 40.dp).clip(RoundedCornerShape(Radius.chip))
+                .clickable { onDismiss(notice.id) }.padding(start = KEY_TEXT, end = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(problemText(notice.problem, state.endpointLabel), color = Colors.danger,
+                fontSize = TextStyles.label, modifier = Modifier.weight(1f))
+            Spacer(Modifier.width(12.dp))
+            Text(stringResource(R.string.action_dismiss), color = Colors.accent, fontSize = TextStyles.label)
         }
     }
     if (path != null) {

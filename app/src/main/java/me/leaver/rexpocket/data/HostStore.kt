@@ -72,6 +72,7 @@ class HostStore(context: Context) {
     fun delete(id: String) {
         write(list().filter { it.id != id })
         prefs.edit().remove(lastKey(id)).remove(panesKey(id)).remove(sessionsKey(id)).apply()
+        setMonitoringEnabled(id, true)
     }
 
     /**
@@ -114,6 +115,15 @@ class HostStore(context: Context) {
     }
 
     fun find(id: String): SavedHost? = list().firstOrNull { it.id == id }
+
+    /** All saved hosts are monitored by default. A manual disconnect survives restarts. */
+    fun monitoringEnabled(id: String): Boolean = id !in prefs.getStringSet("monitoring_disabled", emptySet()).orEmpty()
+
+    fun setMonitoringEnabled(id: String, enabled: Boolean) {
+        val disabled = prefs.getStringSet("monitoring_disabled", emptySet()).orEmpty().toMutableSet()
+        if (enabled) disabled.remove(id) else disabled.add(id)
+        prefs.edit().putStringSet("monitoring_disabled", disabled).apply()
+    }
 
     /** The pane the phone last showed in [sessionId], so reopening the session goes back to it. */
     fun lastPane(hostId: String, sessionId: String): String? =
