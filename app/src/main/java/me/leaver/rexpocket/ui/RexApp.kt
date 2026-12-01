@@ -126,6 +126,7 @@ fun RexPocketApp(model: RexViewModel = viewModel()) {
                         tailnetPath = tailnetPath,
                         opening = opening,
                         cachedSessions = model::cachedSessions,
+                        onBrowse = model::browseHome,
                         onConnect = { model.connect(it) },
                         onOpenSession = model::openSessionOn,
                         onOpenTab = model::openTabOn,

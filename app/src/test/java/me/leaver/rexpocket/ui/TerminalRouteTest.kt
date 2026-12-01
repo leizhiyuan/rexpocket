@@ -15,6 +15,24 @@ import org.junit.Test
  * that transition must keep the terminal open rather than bouncing the user back to Home.
  */
 class TerminalRouteTest {
+    @Test
+    fun `a pending open yields to a different tab session or host`() {
+        val pending = Opening.Existing("session-a", "tab-a")
+        assertTrue(pending.blocks(pending.copy()))
+        assertFalse(pending.blocks(pending.copy(windowId = "tab-b")))
+        assertFalse(pending.blocks(Opening.Existing("session-b")))
+        assertFalse(pending.blocks(pending.copy(), sameHost = false))
+    }
+
+    @Test
+    fun `creating a session or tab cannot be superseded by another tap`() {
+        for (pending in listOf(Opening.New, Opening.NewTab("session-a"))) {
+            assertTrue(pending.blocks(pending))
+            assertTrue(pending.blocks(Opening.Existing("session-b")))
+            assertTrue(pending.blocks(Opening.NewTab("session-b"), sameHost = false))
+        }
+    }
+
     private fun view(sessionId: String, blocks: List<String>): SessionView = SessionView(
         revision = 1,
         sessionId = sessionId,
