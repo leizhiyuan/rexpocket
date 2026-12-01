@@ -23,6 +23,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -110,46 +111,50 @@ fun RexPocketApp(model: RexViewModel = viewModel()) {
             // A tablet or a desk window keeps the list beside the pane: a session or a tab is
             // switched without leaving the terminal it was showing. With nothing open, the pane
             // side says so and waits for a pick.
+            // Keep the list's saveable state while a compact window shows only the terminal.
+            val homeState = rememberSaveableStateHolder()
             val home: @Composable (Boolean) -> Unit = { detail ->
-                HomeScreen(
-                    detail = detail,
-                    hosts = hosts,
-                    connected = model.host,
-                    state = pocket,
-                    tailscale = tailscale,
-                    tailscaleStatus = tailscaleStatus,
-                    tailnetError = tailnetError,
-                    tailnetPath = tailnetPath,
-                    opening = opening,
-                    cachedSessions = model::cachedSessions,
-                    onConnect = { model.connect(it) },
-                    onOpenSession = model::openSessionOn,
-                    onOpenTab = model::openTabOn,
-                    onNewSession = model::createSessionOn,
-                    onNewTab = model::newTabOn,
-                    onDisconnect = model::disconnect,
-                    onRetry = model::retryNow,
-                    onProbePath = model::probeTailnetPath,
-                    onSave = model::saveHost,
-                    onDelete = model::deleteHost,
-                    onTailscale = { tailscaleOpen = true },
-                    alerts = alerts,
-                    onAlerts = model::setAlerts,
-                    designMode = designMode,
-                    onDesignMode = model::setDesignMode,
-                    keyBarShift = keyBarShift,
-                    keyBarAlt = keyBarAlt,
-                    onKeyBarShift = model::setKeyBarShift,
-                    onKeyBarAlt = model::setKeyBarAlt,
-                    keyBar = keyBar,
-                    onKeyBar = model::setKeyBar,
-                    onFontSettings = { fontSettingsOpen = true },
-                    onDiagnosticsReport = model::buildDiagnosticReport,
-                    update = update,
-                    onUpdate = { updateTapped(update) },
-                    updateChannel = updateChannel,
-                    onUpdateChannel = model::setUpdateChannel,
-                )
+                homeState.SaveableStateProvider("home") {
+                    HomeScreen(
+                        detail = detail,
+                        hosts = hosts,
+                        connected = model.host,
+                        state = pocket,
+                        tailscale = tailscale,
+                        tailscaleStatus = tailscaleStatus,
+                        tailnetError = tailnetError,
+                        tailnetPath = tailnetPath,
+                        opening = opening,
+                        cachedSessions = model::cachedSessions,
+                        onConnect = { model.connect(it) },
+                        onOpenSession = model::openSessionOn,
+                        onOpenTab = model::openTabOn,
+                        onNewSession = model::createSessionOn,
+                        onNewTab = model::newTabOn,
+                        onDisconnect = model::disconnect,
+                        onRetry = model::retryNow,
+                        onProbePath = model::probeTailnetPath,
+                        onSave = model::saveHost,
+                        onDelete = model::deleteHost,
+                        onTailscale = { tailscaleOpen = true },
+                        alerts = alerts,
+                        onAlerts = model::setAlerts,
+                        designMode = designMode,
+                        onDesignMode = model::setDesignMode,
+                        keyBarShift = keyBarShift,
+                        keyBarAlt = keyBarAlt,
+                        onKeyBarShift = model::setKeyBarShift,
+                        onKeyBarAlt = model::setKeyBarAlt,
+                        keyBar = keyBar,
+                        onKeyBar = model::setKeyBar,
+                        onFontSettings = { fontSettingsOpen = true },
+                        onDiagnosticsReport = model::buildDiagnosticReport,
+                        update = update,
+                        onUpdate = { updateTapped(update) },
+                        updateChannel = updateChannel,
+                        onUpdateChannel = model::setUpdateChannel,
+                    )
+                }
             }
             val term: @Composable (Boolean) -> Unit = { embedded ->
                 TermScreen(
