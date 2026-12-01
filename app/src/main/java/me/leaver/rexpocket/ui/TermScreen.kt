@@ -644,7 +644,11 @@ private fun SessionTopBar(
                 .padding(horizontal = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            ProgramTile(program, size = 36.dp)
+            ProgramTile(
+                program,
+                size = 36.dp,
+                reportedApp = tab?.focusedBlock()?.let { state.blockStatus[it.id]?.app },
+            )
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
                 // Keep the session row in place while the pane's title is loading.
@@ -754,7 +758,7 @@ private fun PaneBar(
                         .padding(start = 6.dp, end = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    ProgramTile(programs[block.id], size = 24.dp)
+                    ProgramTile(programs[block.id], size = 24.dp, reportedApp = record?.app)
                     Spacer(Modifier.width(8.dp))
                     Text(
                         paneTitle(block, record, programs[block.id]),

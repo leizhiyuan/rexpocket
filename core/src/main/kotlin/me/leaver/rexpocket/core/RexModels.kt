@@ -257,33 +257,63 @@ fun paneProgram(status: ProgramRecord?, foreground: String?): String? =
  * The marks the app draws for a pane. A program the app knows gets its own; a shell, or nothing at
  * all, gets the terminal prompt; anything else gets its initial on the tile.
  */
-enum class ProgramMark { Shell, Pi, Claude, Codex, Gemini, Cursor, OpenCode, Copilot, Vim, Emacs, Docker, Node, Python, Git, Ssh, Top, Other }
+enum class ProgramMark {
+    Shell, Pi, Claude, Codex, Gemini, Cursor, OpenCode, Copilot,
+    Antigravity, Devin, Droid, OhMyPi, Crush, Grok,
+    Amp, Cline, Qoder, Qwen, Kimi, Muse, CodeBuddy, Trae, MiniMax, Fx,
+    Vim, Emacs, Docker, Node, Python, Git, Ssh, Top, Other,
+}
 
 private val SHELLS = setOf("sh", "bash", "zsh", "fish", "nu", "nushell", "dash", "ksh", "tcsh", "csh", "login", "shell")
+private val WHITESPACE = Regex("\\s+")
 
-/** The mark for a program name, matched by its leading word so `Claude Code` and `claude` agree. */
-fun programMark(program: String?): ProgramMark {
-    val name = program?.trim()?.removePrefix("-")?.substringAfterLast('/')?.lowercase()
-        ?.substringBefore(' ')?.takeIf { it.isNotEmpty() } ?: return ProgramMark.Shell
-    return when (name) {
-        in SHELLS -> ProgramMark.Shell
-        "pi" -> ProgramMark.Pi
-        "claude" -> ProgramMark.Claude
-        "codex" -> ProgramMark.Codex
-        "gemini" -> ProgramMark.Gemini
-        "cursor", "cursor-agent" -> ProgramMark.Cursor
-        "opencode" -> ProgramMark.OpenCode
-        "copilot", "gh-copilot" -> ProgramMark.Copilot
-        "vim", "nvim", "vi", "hx", "helix" -> ProgramMark.Vim
-        "emacs" -> ProgramMark.Emacs
-        "docker", "podman" -> ProgramMark.Docker
-        "node", "bun", "deno", "npm", "pnpm", "yarn" -> ProgramMark.Node
-        "python", "python3", "ipython", "uv" -> ProgramMark.Python
-        "git", "lazygit", "tig", "jj" -> ProgramMark.Git
-        "ssh", "mosh", "et" -> ProgramMark.Ssh
-        "top", "htop", "btop" -> ProgramMark.Top
-        else -> ProgramMark.Other
-    }
+/** The mark for a program name, matching full display names and leading executable words alike. */
+fun programMark(program: String?, reportedApp: String? = null): ProgramMark {
+    val raw = program?.trim()?.removePrefix("-")?.substringAfterLast('/')?.substringAfterLast('\\')
+        ?.lowercase()?.removeSuffix(".exe")?.takeIf { it.isNotEmpty() }
+        ?: return ProgramMark.Shell
+    val full = raw.replace(WHITESPACE, "-")
+    val head = raw.substringBefore(' ').removeSuffix(".exe")
+    return markForName(full, reportedApp)
+        ?: head.takeIf { it != full }?.let { markForName(it, reportedApp) }
+        ?: ProgramMark.Other
+}
+
+private fun markForName(name: String, reportedApp: String?): ProgramMark? = when (name) {
+    in SHELLS -> ProgramMark.Shell
+    "pi" -> ProgramMark.Pi
+    "claude", "claude-code" -> ProgramMark.Claude
+    "codex" -> ProgramMark.Codex
+    "gemini" -> ProgramMark.Gemini
+    "cursor", "cursor-agent" -> ProgramMark.Cursor
+    "opencode" -> ProgramMark.OpenCode
+    "copilot", "gh-copilot", "github-copilot" -> ProgramMark.Copilot
+    "agy", "antigravity", "antigravity-cli" -> ProgramMark.Antigravity
+    "devin", "devin-cli" -> ProgramMark.Devin
+    "droid", "factory-droid" -> ProgramMark.Droid
+    "omp", "oh-my-pi" -> ProgramMark.OhMyPi
+    "crush" -> ProgramMark.Crush
+    "grok", "grok-build" -> ProgramMark.Grok
+    "amp" -> ProgramMark.Amp
+    "cline" -> ProgramMark.Cline
+    "qoder", "qodercli", "qoder-cli", "qodercn", "qoderclicn" -> ProgramMark.Qoder
+    "qwen", "qwen-code" -> ProgramMark.Qwen
+    "kimi", "kimi-code" -> ProgramMark.Kimi
+    "muse", "muse-code" -> ProgramMark.Muse
+    "codebuddy" -> ProgramMark.CodeBuddy
+    "traecli", "trae-cli", "trae-agent", "trae" -> ProgramMark.Trae
+    "mcode", "minimax-code" -> ProgramMark.MiniMax
+    // The JSON viewer has the same executable name. The agent reports its own identity.
+    "fx" -> if (reportedApp?.trim().equals("fx", ignoreCase = true)) ProgramMark.Fx else null
+    "vim", "nvim", "vi", "hx", "helix" -> ProgramMark.Vim
+    "emacs" -> ProgramMark.Emacs
+    "docker", "podman" -> ProgramMark.Docker
+    "node", "bun", "deno", "npm", "pnpm", "yarn" -> ProgramMark.Node
+    "python", "python3", "ipython", "uv" -> ProgramMark.Python
+    "git", "lazygit", "tig", "jj" -> ProgramMark.Git
+    "ssh", "mosh", "et" -> ProgramMark.Ssh
+    "top", "htop", "btop" -> ProgramMark.Top
+    else -> null
 }
 
 fun shortId(id: String): String {

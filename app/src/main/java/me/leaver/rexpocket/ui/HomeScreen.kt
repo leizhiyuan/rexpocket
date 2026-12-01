@@ -625,6 +625,7 @@ private fun TabCard(
             TabRow(
                 title = row.view?.let { tabTitle(it, window, state) } ?: TabTitle(window.label),
                 program = tabProgram(window, state),
+                reportedApp = window.focusedBlock()?.let { state.blockStatus[it.id]?.app },
                 detail = detailFor(window, activity),
                 busy = activity != null,
                 opening = opening,
@@ -650,6 +651,7 @@ private fun detailFor(window: WindowInfo, activity: ProgramRecord?): String {
 private fun TabRow(
     title: TabTitle,
     program: String?,
+    reportedApp: String?,
     detail: String,
     busy: Boolean,
     opening: Boolean,
@@ -667,7 +669,7 @@ private fun TabRow(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box {
-            ProgramTile(program, size = TILE)
+            ProgramTile(program, size = TILE, reportedApp = reportedApp)
             if (busy) Dot(Colors.accent, 8.dp, Modifier.align(Alignment.TopEnd).offset(4.dp, (-4).dp), ring = Colors.surface)
         }
         Spacer(Modifier.width(KEY_TEXT - KEY_MARK - TILE))
