@@ -451,7 +451,8 @@ internal fun TermScreen(
                         sheet = Sheet.Sessions
                     }
                 }
-                Group(label = stringResource(R.string.group_tabs), icons = false) {
+                val tabIconSize = 30.dp
+                Group(label = stringResource(R.string.group_tabs), iconWidth = tabIconSize) {
                     view.windows.forEach { window ->
                         val title = tabTitle(view, window, state)
                         SheetItem(
@@ -459,6 +460,7 @@ internal fun TermScreen(
                             detail = window.blocks.size.takeIf { it > 1 }?.let { pluralStringResource(R.plurals.pane_count, it, it) },
                             marked = window.id == tab?.id,
                             keepPathEnd = title.fromDirectory,
+                            leading = { TabPaneIcons(window, state, size = tabIconSize) },
                         ) {
                             if (window.id != view.activeWindowId) onAct { focusWindow(window.id) }
                         }
@@ -644,11 +646,7 @@ private fun SessionTopBar(
                 .padding(horizontal = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            ProgramTile(
-                program,
-                size = 36.dp,
-                reportedApp = tab?.focusedBlock()?.let { state.blockStatus[it.id]?.app },
-            )
+            TabPaneIcons(tab, state, outline = Colors.terminal)
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
                 // Keep the session row in place while the pane's title is loading.

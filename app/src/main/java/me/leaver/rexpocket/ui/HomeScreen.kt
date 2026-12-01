@@ -624,8 +624,8 @@ private fun TabCard(
             val activity = window.blocks.firstNotNullOfOrNull { state.activityOf(it) }
             TabRow(
                 title = row.view?.let { tabTitle(it, window, state) } ?: TabTitle(window.label),
-                program = tabProgram(window, state),
-                reportedApp = window.focusedBlock()?.let { state.blockStatus[it.id]?.app },
+                window = window,
+                state = state,
                 detail = detailFor(window, activity),
                 busy = activity != null,
                 opening = opening,
@@ -644,14 +644,13 @@ private fun detailFor(window: WindowInfo, activity: ProgramRecord?): String {
 }
 
 /**
- * One tab: the tile of what runs in it - an agent's mark, or the terminal for a shell - badged blue
- * while a pane in it works, its name, its panes, a chevron.
+ * One tab with its panes' icons, a title, and a chevron. The stack gets a blue badge while a pane works.
  */
 @Composable
 private fun TabRow(
     title: TabTitle,
-    program: String?,
-    reportedApp: String?,
+    window: WindowInfo,
+    state: PocketState,
     detail: String,
     busy: Boolean,
     opening: Boolean,
@@ -669,8 +668,9 @@ private fun TabRow(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box {
-            ProgramTile(program, size = TILE, reportedApp = reportedApp)
-            if (busy) Dot(Colors.accent, 8.dp, Modifier.align(Alignment.TopEnd).offset(4.dp, (-4).dp), ring = Colors.surface)
+            val surface = if (open) Colors.keyOn else Colors.surface
+            TabPaneIcons(window, state, size = TILE, outline = surface)
+            if (busy) Dot(Colors.accent, 8.dp, Modifier.align(Alignment.TopEnd).offset(4.dp, (-4).dp), ring = surface)
         }
         Spacer(Modifier.width(KEY_TEXT - KEY_MARK - TILE))
         Column(Modifier.weight(1f).padding(vertical = 10.dp)) {

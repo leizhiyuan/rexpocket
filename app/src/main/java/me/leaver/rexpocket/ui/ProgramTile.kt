@@ -5,6 +5,8 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
@@ -27,7 +29,9 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import me.leaver.rexpocket.R
+import me.leaver.rexpocket.core.PocketState
 import me.leaver.rexpocket.core.ProgramMark
+import me.leaver.rexpocket.core.WindowInfo
 import me.leaver.rexpocket.core.programMark
 import kotlin.math.PI
 import kotlin.math.cos
@@ -72,6 +76,52 @@ internal fun ProgramTile(
                         Canvas(Modifier.size(size * 0.62f)) { drawToolMark(art.kind, ink, accent) }
                     }
                 }
+            }
+        }
+    }
+}
+
+/** The pane icons on a tab, staying within [size] so single- and multi-pane tabs share one keyline. */
+@Composable
+internal fun TabPaneIcons(
+    window: WindowInfo?,
+    state: PocketState,
+    size: Dp = 36.dp,
+    outline: Color = Colors.surface,
+) {
+    @Composable
+    fun paneTile(blockId: String?, tileSize: Dp) {
+        ProgramTile(
+            blockId?.let(state.programs::get),
+            size = tileSize,
+            reportedApp = blockId?.let { state.blockStatus[it]?.app },
+        )
+    }
+
+    val focus = window?.focusedBlock()
+    val others = window?.blocks.orEmpty().filter { it.id != focus?.id }.take(2)
+    val panes = listOfNotNull(focus) + others
+    if (panes.size < 2) {
+        paneTile(focus?.id, size)
+        return
+    }
+
+    // Fan back panes up-right inside the same square so the focused pane stays unobstructed at front-left,
+    // and wrap each tile in a surface halo instead of painting over its own border rim.
+    val halo = 1.dp
+    val tileSize = size * if (panes.size == 2) 0.75f else 0.67f
+    val step = (size - tileSize) / (panes.size - 1)
+    val innerSize = tileSize - halo * 2
+    val haloShape = RoundedCornerShape(innerSize * 0.27f + halo)
+    Box(Modifier.size(size)) {
+        for (index in panes.indices.reversed()) {
+            Box(
+                Modifier
+                    .offset(x = step * index, y = (size - tileSize) - step * index)
+                    .background(outline, haloShape)
+                    .padding(halo),
+            ) {
+                paneTile(panes[index].id, innerSize)
             }
         }
     }
