@@ -33,7 +33,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -77,6 +79,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.flow.filterIsInstance
 import me.leaver.rexpocket.BuildConfig
 import me.leaver.rexpocket.R
 import me.leaver.rexpocket.core.BlockInfo
@@ -153,6 +156,7 @@ internal fun HomeScreen(
     tailnetPath: TailnetPath?,
     opening: Opening?,
     cachedSessions: (String) -> List<ListedSession>,
+    onBrowse: () -> Unit,
     onConnect: (SavedHost) -> Unit,
     onOpenSession: (SavedHost, String) -> Unit,
     onOpenTab: (SavedHost, String, String) -> Unit,
@@ -235,6 +239,14 @@ internal fun HomeScreen(
     if (hosts.isEmpty()) {
         EmptyHome(onAdd = { creating = true })
     } else {
+        val listState = rememberLazyListState()
+        // A user's drag supersedes automatic restore. Restoring the list position or
+        // scrolling after an explicit open must not cancel that open.
+        if (opening == null) {
+            LaunchedEffect(listState, onBrowse) {
+                listState.interactionSource.interactions.filterIsInstance<DragInteraction.Start>().collect { onBrowse() }
+            }
+        }
         val q = query.trim().lowercase()
         val rows = hosts.mapNotNull { host ->
             val live = connected?.id == host.id
@@ -263,6 +275,7 @@ internal fun HomeScreen(
             Box(Modifier.weight(1f)) {
                 LazyColumn(
                     Modifier.fillMaxSize(),
+                    state = listState,
                     contentPadding = PaddingValues(
                         start = PAGE,
                         end = PAGE,
@@ -285,19 +298,20 @@ internal fun HomeScreen(
                                 expanded = hostExpanded,
                                 onToggle = {
                                     if (live) {
+                                        onBrowse()
                                         collapsedHosts = if (hostExpanded) collapsedHosts + host.id else collapsedHosts - host.id
                                     } else {
                                         onConnect(host)
                                     }
                                 },
-                                onMenu = { menuHost = host },
+                                onMenu = { onBrowse(); menuHost = host },
                             )
                             if (live) HostStatus(state, tailnetPath, onRetry, onProbePath)
                         }
                         if (hostExpanded) {
                             sessions.forEach { row ->
                                 val sessionExpanded = row.session.id !in collapsedSessions || searchOpen
-                                val openingThis = opening == Opening.Existing(row.session.id)
+                                val openingThis = live && opening?.sessionId == row.session.id
                                 item(key = sessionRowKey(host.id, row.session.id)) {
                                     SessionHeader(
                                         row = row,
@@ -308,6 +322,7 @@ internal fun HomeScreen(
                                             if (row.view == null) {
                                                 onOpenSession(host, row.session.id)
                                             } else {
+                                                onBrowse()
                                                 collapsedSessions = if (sessionExpanded) collapsedSessions + row.session.id else collapsedSessions - row.session.id
                                             }
                                         },
@@ -331,7 +346,7 @@ internal fun HomeScreen(
                                             TabCard(
                                                 row = row,
                                                 state = state,
-                                                opening = openingThis,
+                                                opening = opening,
                                                 open = detail && live && state.activeSessionId == row.session.id,
                                                 onOpen = { windowId -> onOpenTab(host, row.session.id, windowId) },
                                             )
@@ -350,16 +365,16 @@ internal fun HomeScreen(
                     if (!searchOpen && hosts.isNotEmpty()) {
                         item(key = "add-host") {
                             Spacer(Modifier.height(12.dp))
-                            AddHostRow(onClick = { creating = true })
+                            AddHostRow(onClick = { onBrowse(); creating = true })
                         }
                     }
                 }
                 if (!searchOpen) {
                     FloatingControls(
                         activeOnly = activeOnly,
-                        onSettings = { settings = true },
-                        onEye = { activeOnly = !activeOnly },
-                        onSearch = { searchOpen = true },
+                        onSettings = { onBrowse(); settings = true },
+                        onEye = { onBrowse(); activeOnly = !activeOnly },
+                        onSearch = { onBrowse(); searchOpen = true },
                         modifier = Modifier.align(Alignment.BottomCenter),
                     )
                 }
@@ -611,7 +626,7 @@ private fun SessionHeader(
 private fun TabCard(
     row: HomeSession,
     state: PocketState,
-    opening: Boolean,
+    opening: Opening?,
     /** True for the session whose tab the pane beside the list is showing. */
     open: Boolean,
     onOpen: (String) -> Unit,
@@ -627,7 +642,7 @@ private fun TabCard(
                 program = tabProgram(window, state),
                 detail = detailFor(window, activity),
                 busy = activity != null,
-                opening = opening,
+                opening = opening?.blocks(Opening.Existing(row.session.id, window.id)) == true,
                 open = open && window.id == state.view?.activeWindowId,
                 onOpen = { onOpen(window.id) },
             )

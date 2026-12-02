@@ -69,6 +69,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -89,8 +90,15 @@ import java.io.File
 
 /** What the session list is waiting on: one of its rows, or a session still being created. */
 sealed interface Opening {
-    data class Existing(val id: String) : Opening
+    val sessionId: String? get() = null
+
+    data class Existing(override val sessionId: String, val windowId: String? = null) : Opening
+    data class NewTab(override val sessionId: String) : Opening
     data object New : Opening
+
+    // Once a create request has reached Rex, cancelling its caller cannot undo it.
+    fun blocks(next: Opening, sameHost: Boolean = true): Boolean =
+        this !is Existing || (sameHost && this == next)
 }
 
 /** One pane of the session the user opened, offered before the terminal appears. */
@@ -291,6 +299,7 @@ class RexViewModel(app: Application) : AndroidViewModel(app) {
     private var sessionJob: Job? = null
     private var watch: Job? = null
     private var connectJob: Job? = null
+    private var navigationJob: Job? = null
     private var tailnetJob: Job? = null
     private val _tailnetError = MutableStateFlow<String?>(null)
     val tailnetError: StateFlow<String?> = _tailnetError
@@ -494,7 +503,7 @@ class RexViewModel(app: Application) : AndroidViewModel(app) {
         saveHost(updated)
         host = updated
         Diagnostics.event(CONN_TAG, "ssh host key confirmed for ${current.host}")
-        connect(updated, resume = true)
+        connect(updated, resume = store.terminalWasOpen())
     }
 
     /**
@@ -504,8 +513,8 @@ class RexViewModel(app: Application) : AndroidViewModel(app) {
     fun connect(target: SavedHost, resume: Boolean = false) {
         disconnectQuiet()
         host = target
-        store.setLastHost(target.id)
         val previousSession = store.lastSession(target.id)
+        store.setLastHost(target.id, terminalOpen = resume && previousSession != null)
         route.value = Route.Home
         val settings = store.tailscale()
         val endpoint = target.endpoint()
@@ -546,6 +555,8 @@ class RexViewModel(app: Application) : AndroidViewModel(app) {
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
+                    // No session will arrive to wake a tap or a restore waiting on this connection.
+                    cancelNavigation()
                     _pocket.value = PocketState(
                         phase = Phase.Failed,
                         endpointLabel = endpoint.label(),
@@ -611,7 +622,16 @@ class RexViewModel(app: Application) : AndroidViewModel(app) {
             s.setActive(foreground)
             s.setWatching(Alerts.enabled.value)
             sessionJob = s.start(viewModelScope, previousSession)
-            watch = viewModelScope.launch { follow(s, target.id, if (resume) previousSession else null) }
+            watch = viewModelScope.launch { follow(s, target.id) }
+        }
+        // Register the navigation job while the host is still connecting, so a tap on the
+        // home screen can cancel it even before the tailnet has supplied a session.
+        if (resume && previousSession != null) {
+            navigationJob = viewModelScope.launch {
+                val s = sessionReady.await()
+                s.state.first { it.phase == Phase.Live }
+                resumeInto(s, previousSession)
+            }
         }
     }
 
@@ -619,7 +639,7 @@ class RexViewModel(app: Application) : AndroidViewModel(app) {
      * Everything that follows the connection's state, one flow per job: the screen shows every
      * state, and the store only hears about what changed. Ends with the connection.
      */
-    private suspend fun follow(s: PocketSession, hostId: String, resumeTo: String?) = coroutineScope {
+    private suspend fun follow(s: PocketSession, hostId: String) = coroutineScope {
         launch { s.state.collect { _pocket.value = it } }
         launch {
             s.state.mapNotNull { it.activeSessionId }.distinctUntilChanged()
@@ -643,7 +663,7 @@ class RexViewModel(app: Application) : AndroidViewModel(app) {
                 .map(::shouldLeaveTerminal)
                 .distinctUntilChanged()
                 .collect { leave ->
-                    if (leave && route.value == Route.Term) route.value = Route.Home
+                    if (leave && route.value == Route.Term) showHome()
                 }
         }
         // Measured once the connection is up, which is when Tailscale has had a chance to find a
@@ -652,12 +672,6 @@ class RexViewModel(app: Application) : AndroidViewModel(app) {
             s.state.first { it.phase == Phase.Live }
             delay(PATH_SETTLE_MS)
             probeTailnetPath()
-        }
-        if (resumeTo != null) {
-            launch {
-                s.state.first { it.phase == Phase.Live && it.sessions.isNotEmpty() }
-                resumeInto(s, resumeTo)
-            }
         }
         if (BuildConfig.DEBUG) launch { logConnection(s) }
         launch { raiseAlerts(s, hostId) }
@@ -689,13 +703,10 @@ class RexViewModel(app: Application) : AndroidViewModel(app) {
         return Alert(AlertTarget(hostId, view.sessionId, block), "$name · ${view.label}", text, host?.label.orEmpty())
     }
 
-    /** Set once an alert has opened a pane, so the start-up resume does not replace it. */
-    private var openedFromAlert = false
-
     /** Opens the pane an alert names, connecting to its host first when another one is open. */
     fun openAlert(target: AlertTarget) {
         val saved = store.find(target.hostId) ?: return
-        openedFromAlert = true
+        cancelNavigation()
         if (host?.id != saved.id || session == null) connect(saved)
         enterSession(Opening.Existing(target.sessionId)) { openSession(target.sessionId, target.blockId) }
     }
@@ -720,16 +731,22 @@ class RexViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** Reopens the remembered session on its remembered pane; stays on the list if it is gone. */
-    private suspend fun resumeInto(s: PocketSession, sessionId: String?) {
-        val target = sessionId?.takeIf { id -> s.state.value.sessions.any { it.id == id } } ?: return
-        try {
-            s.openSession(target, rememberedPane(target))
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Exception) {
+    private suspend fun resumeInto(s: PocketSession, sessionId: String) {
+        if (s.state.value.sessions.none { it.id == sessionId }) {
+            showHome()
             return
         }
-        route.value = Route.Term
+        try {
+            s.openSession(sessionId, rememberedPane(sessionId))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // A live connection's Retry does not replay a failed session.attach.
+            s.note(e.toProblem())
+            showHome()
+            return
+        }
+        if (shouldLeaveTerminal(s.state.value)) showHome() else showTerminal()
     }
 
     private fun rememberedPane(sessionId: String): String? = host?.let { store.lastPane(it.id, sessionId) }
@@ -746,28 +763,24 @@ class RexViewModel(app: Application) : AndroidViewModel(app) {
      * the one on screen. The row and the terminal both say *Opening* while it waits.
      */
     fun openSessionOn(target: SavedHost, id: String) {
-        if (host?.id != target.id) connect(target)
-        openSession(id)
+        enterSession(Opening.Existing(id), target) { openSession(id, rememberedPane(id)) }
     }
 
     /** Makes a session on [target], connecting to it first when it is not the host on screen. */
     fun createSessionOn(target: SavedHost) {
-        if (host?.id != target.id) connect(target)
-        createSession()
+        createSession(target = target)
     }
 
     /** Opens one tab of [target]'s session, connecting to the host first when it is not on screen. */
     fun openTabOn(target: SavedHost, sessionId: String, windowId: String) {
-        if (host?.id != target.id) connect(target)
         // One open on the chosen tab, rather than opening the session and then switching tabs: each
         // step is a round trip, and the second one used to flash the session's other tab first.
-        enterSession(Opening.Existing(sessionId)) { openSession(sessionId, rememberedPane(sessionId), windowId) }
+        enterSession(Opening.Existing(sessionId, windowId), target) { openSession(sessionId, rememberedPane(sessionId), windowId) }
     }
 
     /** Adds a tab to [target]'s session and shows it; connects to the host first when needed. */
     fun newTabOn(target: SavedHost, sessionId: String) {
-        if (host?.id != target.id) connect(target)
-        enterSession(Opening.Existing(sessionId)) {
+        enterSession(Opening.NewTab(sessionId), target) {
             openSession(sessionId, rememberedPane(sessionId))
             newWindow()
         }
@@ -776,37 +789,42 @@ class RexViewModel(app: Application) : AndroidViewModel(app) {
     /** The sessions this host had last time, for a host that is not the one on screen. */
     fun cachedSessions(hostId: String): List<ListedSession> = store.cachedSessions(hostId)
 
-    /** Creates a shell session and shows it once Rex has made it, never the session before it. */
-    fun createSession(label: String? = null) = enterSession(Opening.New) { createShell(label) }
+    /** Creates a shell session and shows it once Rex has made it. */
+    fun createSession(label: String? = null, target: SavedHost? = host) =
+        enterSession(Opening.New, target) { createShell(label) }
 
     /**
      * Runs [open] once the connection is up, then shows the terminal. A tap on the list from the
      * cache, or while the tailnet is still coming up, waits for the connection instead of being
      * dropped; the terminal only appears for the session that was asked for.
      */
-    private fun enterSession(what: Opening, open: suspend PocketSession.() -> Unit) {
+    private fun enterSession(what: Opening, target: SavedHost? = host, open: suspend PocketSession.() -> Unit) {
         if (BuildConfig.DEBUG) Log.i(CONN_TAG, "open $what (busy=${_opening.value}, phase=${_pocket.value.phase})")
-        if (_opening.value != null) return
+        val sameHost = target?.id == host?.id
+        if (_opening.value?.blocks(what, sameHost) == true) return
+        if (target != null && !sameHost) connect(target)
         // A host that cannot be dialed at all (a tailnet host with no joined node) fails before a
         // connection exists; waiting for one would leave the row saying *Opening* forever.
         if (_pocket.value.phase == Phase.Failed) return
+        navigationJob?.cancel()
         val waiting = sessionReady
         _opening.value = what
         val tappedAt = SystemClock.elapsedRealtime()
-        viewModelScope.launch {
+        navigationJob = viewModelScope.launch {
             try {
                 val s = waiting.await()
                 s.awaitReady()
                 s.open()
                 if (BuildConfig.DEBUG) Log.i(CONN_TAG, "opened $what after ${SystemClock.elapsedRealtime() - tappedAt}ms")
-                if (session === s) route.value = Route.Term
+                if (session === s) showTerminal()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 if (BuildConfig.DEBUG) Log.i(CONN_TAG, "open $what failed: ${e.javaClass.simpleName}: ${e.message}")
                 session?.note(e.toProblem())
             } finally {
-                if (_opening.value == what) _opening.value = null
+                // A cancelled open can finish after another tap on the same row.
+                if (isActive) _opening.value = null
             }
         }
     }
@@ -819,9 +837,9 @@ class RexViewModel(app: Application) : AndroidViewModel(app) {
         // A phone that has joined a tailnet keeps the built-in node up: the Tailscale row is the
         // honest answer to "am I in the tailnet", and a tailnet host can then be dialed at once.
         if (tailscale.value.mode == TailscaleMode.BuiltIn && tailscale.value.enabled) startTailnet(tailscale.value)
-        if (openedFromAlert || route.value != Route.Home || session != null) return
+        if (host != null) return
         val target = store.lastHost()?.let { store.find(it) } ?: return
-        connect(target, resume = true)
+        connect(target, resume = store.terminalWasOpen())
     }
 
     /**
@@ -860,7 +878,7 @@ class RexViewModel(app: Application) : AndroidViewModel(app) {
         // A connection stopped by a wrong key or an unconfirmed host key has no loop left to wake.
         // The retry starts a new one from the host as it is saved now, after an edit.
         if (open != null && finished) {
-            connect(hosts.value.firstOrNull { it.id == open.id } ?: open, resume = true)
+            connect(hosts.value.firstOrNull { it.id == open.id } ?: open, resume = store.terminalWasOpen())
             return
         }
         session?.retryNow()
@@ -1019,15 +1037,32 @@ class RexViewModel(app: Application) : AndroidViewModel(app) {
         Diagnostics.event(CONN_TAG, "disconnect")
         disconnectQuiet()
         Alerts.unwatch(getApplication())
-        store.setLastHost(null)
         // The next tap on the host connects again; a host that is only on screen is not "on".
         host = null
-        route.value = Route.Home
+        showHome()
     }
 
     /** Back from the terminal: the host list stays connected so its live sessions are still there. */
     fun showHome() {
+        cancelNavigation()
+        store.setLastHost(host?.id, terminalOpen = false)
         route.value = Route.Home
+    }
+
+    /** Browsing the home pane on a wide screen leaves the adjacent terminal open. */
+    fun browseHome() {
+        if (route.value == Route.Home && (navigationJob?.isActive == true || store.terminalWasOpen())) showHome()
+    }
+
+    private fun showTerminal() {
+        store.setLastHost(host?.id, terminalOpen = true)
+        route.value = Route.Term
+    }
+
+    private fun cancelNavigation() {
+        navigationJob?.cancel()
+        navigationJob = null
+        _opening.value = null
     }
 
     fun setFont(scale: Float) {
@@ -1154,7 +1189,7 @@ class RexViewModel(app: Application) : AndroidViewModel(app) {
         // A tap waiting for the old connection must not open anything on the next one.
         sessionReady.cancel()
         sessionReady = CompletableDeferred()
-        _opening.value = null
+        cancelNavigation()
         watch?.cancel()
         watch = null
         uploadJob?.cancel()
