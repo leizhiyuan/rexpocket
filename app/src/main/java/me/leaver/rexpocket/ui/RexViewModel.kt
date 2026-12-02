@@ -92,13 +92,16 @@ import java.io.File
 sealed interface Opening {
     val sessionId: String? get() = null
 
+    /** A create is already at Rex, so nothing a caller does can take it back. */
+    val isCreate: Boolean get() = this !is Existing
+
     data class Existing(override val sessionId: String, val windowId: String? = null) : Opening
     data class NewTab(override val sessionId: String) : Opening
     data object New : Opening
 
     // Once a create request has reached Rex, cancelling its caller cannot undo it.
     fun blocks(next: Opening, sameHost: Boolean = true): Boolean =
-        this !is Existing || (sameHost && this == next)
+        isCreate || (sameHost && this == next)
 }
 
 /** One pane of the session the user opened, offered before the terminal appears. */
@@ -707,7 +710,8 @@ class RexViewModel(app: Application) : AndroidViewModel(app) {
     fun openAlert(target: AlertTarget) {
         val saved = store.find(target.hostId) ?: return
         cancelNavigation()
-        if (host?.id != saved.id || session == null) connect(saved)
+        // A connect already under way for this host is kept: restarting it would redial the tailnet.
+        if (host?.id != saved.id || (session == null && connectJob?.isActive != true)) connect(saved)
         enterSession(Opening.Existing(target.sessionId)) { openSession(target.sessionId, target.blockId) }
     }
 
@@ -803,9 +807,10 @@ class RexViewModel(app: Application) : AndroidViewModel(app) {
         val sameHost = target?.id == host?.id
         if (_opening.value?.blocks(what, sameHost) == true) return
         if (target != null && !sameHost) connect(target)
-        // A host that cannot be dialed at all (a tailnet host with no joined node) fails before a
-        // connection exists; waiting for one would leave the row saying *Opening* forever.
-        if (_pocket.value.phase == Phase.Failed) return
+        // Without a host there is no connection to wait for; a host that cannot be dialed at all
+        // (a tailnet host with no joined node) fails before one exists. Waiting would leave the row
+        // saying *Opening* forever.
+        if (host == null || _pocket.value.phase == Phase.Failed) return
         navigationJob?.cancel()
         val waiting = sessionReady
         _opening.value = what
@@ -821,6 +826,10 @@ class RexViewModel(app: Application) : AndroidViewModel(app) {
                 throw e
             } catch (e: Exception) {
                 if (BuildConfig.DEBUG) Log.i(CONN_TAG, "open $what failed: ${e.javaClass.simpleName}: ${e.message}")
+                // A failed open from the list leaves the terminal closed; a later start must not
+                // try to resume the session this tap never reached. A cancelled open belongs to an
+                // older host, whose flag the connect that replaced it already set.
+                if (isActive && route.value == Route.Home) store.setLastHost(host?.id, terminalOpen = false)
                 session?.note(e.toProblem())
             } finally {
                 // A cancelled open can finish after another tap on the same row.
@@ -1051,7 +1060,9 @@ class RexViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Browsing the home pane on a wide screen leaves the adjacent terminal open. */
     fun browseHome() {
-        if (route.value == Route.Home && (navigationJob?.isActive == true || store.terminalWasOpen())) showHome()
+        if (shouldCancelOnBrowse(route.value, _opening.value, navigationJob?.isActive == true, store.terminalWasOpen())) {
+            showHome()
+        }
     }
 
     private fun showTerminal() {
@@ -1236,6 +1247,18 @@ private const val PEER_READY_MS = 10_000L
 
 /** What a failure says in the report: its kind, then whatever the exception carried. */
 private fun Problem.describe(): String = trouble.toString() + (detail?.let { ": $it" } ?: "")
+
+/**
+ * Whether a browse gesture on the home pane may cancel the work it finds there. An open of an
+ * existing session can be dropped; a create has reached Rex and cannot be undone, so cancelling it
+ * would only let the same tap start a duplicate.
+ */
+internal fun shouldCancelOnBrowse(
+    route: Route,
+    opening: Opening?,
+    navigationActive: Boolean,
+    terminalWasOpen: Boolean,
+): Boolean = route == Route.Home && opening?.isCreate != true && (navigationActive || terminalWasOpen)
 
 /**
  * True when the terminal screen has nothing left to show and should return to the session list.

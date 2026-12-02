@@ -269,14 +269,40 @@ private val WHITESPACE = Regex("\\s+")
 
 /** The mark for a program name, matching full display names and leading executable words alike. */
 fun programMark(program: String?, reportedApp: String? = null): ProgramMark {
-    val raw = program?.trim()?.removePrefix("-")?.substringAfterLast('/')?.substringAfterLast('\\')
-        ?.lowercase()?.removeSuffix(".exe")?.takeIf { it.isNotEmpty() }
+    val trimmed = program?.trim()?.removePrefix("-")?.takeIf { it.isNotEmpty() }
         ?: return ProgramMark.Shell
-    val full = raw.replace(WHITESPACE, "-")
-    val head = raw.substringBefore(' ').removeSuffix(".exe")
-    return markForName(full, reportedApp)
-        ?: head.takeIf { it != full }?.let { markForName(it, reportedApp) }
+    // A program name without a path separator is the whole command line: "Claude Code" is a
+    // display name, and "claude --resume" names its program in the first word only.
+    if ('/' !in trimmed && '\\' !in trimmed) {
+        val full = trimmed.lowercase().removeSuffix(".exe").replace(WHITESPACE, "-")
+        val head = trimmed.split(WHITESPACE, limit = 2).first().lowercase().removeSuffix(".exe")
+        if (full.isEmpty() && head.isEmpty()) return ProgramMark.Shell
+        return markForName(full, reportedApp)
+            ?: head.takeIf { it != full }?.let { markForName(it, reportedApp) }
+            ?: ProgramMark.Other
+    }
+    // A path is the executable and everything after its last separator; a command line's first
+    // word is the program, and the rest only matters when the path itself has spaces in it.
+    val firstRaw = trimmed.split(WHITESPACE, limit = 2).first()
+    val firstToken = firstRaw.substringAfterLast('/').substringAfterLast('\\')
+        .lowercase().removeSuffix(".exe")
+    val tailBase = if ('/' in firstRaw || '\\' in firstRaw) {
+        trimmed.substringAfterLast('/').substringAfterLast('\\')
+            .lowercase().removeSuffix(".exe").replace(WHITESPACE, "-")
+    } else {
+        ""
+    }
+    if (firstToken.isEmpty() && tailBase.isEmpty()) return ProgramMark.Shell
+    return firstToken.takeIf { it.isNotEmpty() }?.let { markForName(it, reportedApp) }
+        ?: tailBase.takeIf { it.isNotEmpty() && it != firstToken }?.let { markForName(it, reportedApp) }
         ?: ProgramMark.Other
+}
+
+/** The one fallback letter for a program, ignoring its directory and its arguments. */
+fun programInitial(program: String?): String {
+    val trimmed = program?.trim()?.removePrefix("-")?.takeIf { it.isNotEmpty() } ?: return ""
+    val firstRaw = trimmed.split(WHITESPACE, limit = 2).first()
+    return firstRaw.substringAfterLast('/').substringAfterLast('\\').take(1).uppercase()
 }
 
 private fun markForName(name: String, reportedApp: String?): ProgramMark? = when (name) {

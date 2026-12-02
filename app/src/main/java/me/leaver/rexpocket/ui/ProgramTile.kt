@@ -32,6 +32,7 @@ import me.leaver.rexpocket.R
 import me.leaver.rexpocket.core.PocketState
 import me.leaver.rexpocket.core.ProgramMark
 import me.leaver.rexpocket.core.WindowInfo
+import me.leaver.rexpocket.core.programInitial
 import me.leaver.rexpocket.core.programMark
 import kotlin.math.PI
 import kotlin.math.cos
@@ -64,7 +65,7 @@ internal fun ProgramTile(
                 when (art) {
                     is PlateArt.Icon -> Glyph(art.id, Color.Unspecified, size = if (art.fullBleed) size else size * 0.62f)
                     PlateArt.Initial -> Text(
-                        program.orEmpty().trim().removePrefix("-").take(1).uppercase(),
+                        programInitial(program),
                         color = Colors.tileInk,
                         fontSize = (size.value * 0.42f).sp,
                         fontFamily = FontFamily.Monospace,
