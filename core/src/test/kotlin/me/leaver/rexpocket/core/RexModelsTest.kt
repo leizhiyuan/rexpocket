@@ -174,6 +174,38 @@ class RexModelsTest {
         assertEquals(ProgramMark.Other, programMark("ffmpeg"))
     }
 
+    /** Command lines name their program first; arguments or spaces in a path must not hide it. */
+    @Test
+    fun aCommandLineKeepsTheProgramItRuns() {
+        assertEquals(ProgramMark.Claude, programMark("claude --resume"))
+        assertEquals(ProgramMark.Claude, programMark("claude\t--resume"))
+        assertEquals(ProgramMark.Claude, programMark("claude /Users/me/project"))
+        assertEquals(ProgramMark.Claude, programMark("/usr/bin/claude /tmp/project"))
+        assertEquals(ProgramMark.Vim, programMark("/usr/bin/vim /etc/hosts"))
+        assertEquals(ProgramMark.Python, programMark("python.exe scripts/run.py"))
+        assertEquals(ProgramMark.Qoder, programMark("C:\\Program Files\\Qoder\\qoder.exe"))
+        assertEquals(ProgramMark.Droid, programMark("/Applications/Factory Droid/droid"))
+        // An argument that names another program is not the program that runs.
+        assertEquals(ProgramMark.Other, programMark("cat /bin/zsh"))
+        assertEquals(ProgramMark.Shell, programMark("/bin/zsh"))
+        assertEquals(ProgramMark.Shell, programMark("-/bin/zsh"))
+        // Nothing left once the path and the arguments are gone.
+        assertEquals(ProgramMark.Shell, programMark("/"))
+        assertEquals(ProgramMark.Shell, programMark(".exe"))
+    }
+
+    @Test
+    fun aFallbackInitialComesFromTheExecutableNotItsPath() {
+        assertEquals("F", programInitial("/usr/bin/ffmpeg"))
+        assertEquals("M", programInitial("C:\\tools\\mytool.exe"))
+        assertEquals("F", programInitial("ffmpeg /tmp/video.mp4"))
+        assertEquals("C", programInitial("cat /bin/zsh"))
+        assertEquals("F", programInitial("ffmpeg"))
+        assertEquals("M", programInitial("-mytool"))
+        assertEquals("", programInitial(null))
+        assertEquals("", programInitial("  "))
+    }
+
     @Test
     fun onlyTheFxAgentReportingItsIdentityGetsTheFxMark() {
         assertEquals(ProgramMark.Fx, programMark("fx", reportedApp = "fx"))

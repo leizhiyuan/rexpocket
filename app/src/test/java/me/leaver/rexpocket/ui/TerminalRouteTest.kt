@@ -33,6 +33,41 @@ class TerminalRouteTest {
         }
     }
 
+    @Test
+    fun `browsing home cancels an auto-restore or an open session`() {
+        assertTrue(shouldCancelOnBrowse(Route.Home, opening = null, navigationActive = true, terminalWasOpen = false))
+        assertTrue(shouldCancelOnBrowse(Route.Home, opening = null, navigationActive = false, terminalWasOpen = true))
+        assertTrue(
+            shouldCancelOnBrowse(
+                Route.Home,
+                opening = Opening.Existing("session-a"),
+                navigationActive = true,
+                terminalWasOpen = false,
+            ),
+        )
+    }
+
+    @Test
+    fun `browsing home never cancels a create that already reached rex`() {
+        for (opening in listOf(Opening.New, Opening.NewTab("session-a"))) {
+            assertFalse(shouldCancelOnBrowse(Route.Home, opening, navigationActive = true, terminalWasOpen = false))
+            assertFalse(shouldCancelOnBrowse(Route.Home, opening, navigationActive = false, terminalWasOpen = true))
+        }
+    }
+
+    @Test
+    fun `browsing home does not cancel on the wide-screen terminal route`() {
+        assertFalse(shouldCancelOnBrowse(Route.Term, opening = null, navigationActive = true, terminalWasOpen = true))
+        assertFalse(
+            shouldCancelOnBrowse(
+                Route.Term,
+                opening = Opening.Existing("session-a"),
+                navigationActive = true,
+                terminalWasOpen = false,
+            ),
+        )
+    }
+
     private fun view(sessionId: String, blocks: List<String>): SessionView = SessionView(
         revision = 1,
         sessionId = sessionId,
