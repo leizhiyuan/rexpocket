@@ -1,9 +1,12 @@
 package me.leaver.rexpocket.ui
 
+import androidx.annotation.DrawableRes
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
@@ -25,7 +28,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import me.leaver.rexpocket.R
+import me.leaver.rexpocket.core.PocketState
 import me.leaver.rexpocket.core.ProgramMark
+import me.leaver.rexpocket.core.WindowInfo
 import me.leaver.rexpocket.core.programMark
 import kotlin.math.PI
 import kotlin.math.cos
@@ -33,52 +39,155 @@ import kotlin.math.sin
 
 // The tile that says what runs in a pane, as the desktop's sidebar does: a light plate with the
 // program's own mark for an agent or a tool the app knows, the terminal tile for a shell, and
-// the program's initial for anything else. The marks are the app's own drawings, not the products'
-// logos: one 24-unit grid, one stroke weight, so they read as a family beside the platform icons.
+// the program's initial for anything else. The shared plate keeps artwork legible on both
+// themes without recoloring a product icon.
 
 /** The tile for [program], a name such as `pi` or `zsh`; null is a pane with nothing reported yet. */
 @Composable
-internal fun ProgramTile(program: String?, modifier: Modifier = Modifier, size: Dp = 36.dp) {
-    val mark = programMark(program)
-    if (mark == ProgramMark.Shell) {
-        TerminalTile(modifier, size)
-        return
-    }
-    val shape = RoundedCornerShape(size * 0.27f)
-    Box(
-        modifier.size(size).clip(shape).background(Colors.tile).border(1.dp, Colors.edge, shape),
-        contentAlignment = Alignment.Center,
-    ) {
-        if (mark == ProgramMark.Other) {
-            Text(
-                program.orEmpty().trim().removePrefix("-").take(1).uppercase(),
-                color = Colors.tileInk,
-                fontSize = (size.value * 0.42f).sp,
-                fontFamily = FontFamily.Monospace,
-                fontWeight = FontWeight.Bold,
-            )
-        } else {
-            val ink = Colors.tileInk
-            val accent = markAccent(mark)
-            Canvas(Modifier.size(size * 0.62f)) { drawMark(mark, ink, accent) }
+internal fun ProgramTile(
+    program: String?,
+    modifier: Modifier = Modifier,
+    size: Dp = 36.dp,
+    reportedApp: String? = null,
+) {
+    when (val art = markArt(programMark(program, reportedApp))) {
+        MarkArt.Shell -> TerminalTile(modifier, size)
+        is PlateArt -> {
+            val shape = RoundedCornerShape(size * 0.27f)
+            val fullBleed = art is PlateArt.Icon && art.fullBleed
+            Box(
+                modifier.size(size).clip(shape)
+                    .then(if (fullBleed) Modifier else Modifier.background(Colors.tile))
+                    .border(1.dp, Colors.edge, shape),
+                contentAlignment = Alignment.Center,
+            ) {
+                when (art) {
+                    is PlateArt.Icon -> Glyph(art.id, Color.Unspecified, size = if (art.fullBleed) size else size * 0.62f)
+                    PlateArt.Initial -> Text(
+                        program.orEmpty().trim().removePrefix("-").take(1).uppercase(),
+                        color = Colors.tileInk,
+                        fontSize = (size.value * 0.42f).sp,
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    is PlateArt.Tool -> {
+                        val ink = Colors.tileInk
+                        val accent = markAccent(art.kind)
+                        Canvas(Modifier.size(size * 0.62f)) { drawToolMark(art.kind, ink, accent) }
+                    }
+                }
+            }
         }
     }
 }
 
+/** The pane icons on a tab, staying within [size] so single- and multi-pane tabs share one keyline. */
+@Composable
+internal fun TabPaneIcons(
+    window: WindowInfo?,
+    state: PocketState,
+    size: Dp = 36.dp,
+    outline: Color = Colors.surface,
+) {
+    @Composable
+    fun paneTile(blockId: String?, tileSize: Dp) {
+        ProgramTile(
+            blockId?.let(state.programs::get),
+            size = tileSize,
+            reportedApp = blockId?.let { state.blockStatus[it]?.app },
+        )
+    }
+
+    val focus = window?.focusedBlock()
+    val others = window?.blocks.orEmpty().filter { it.id != focus?.id }.take(2)
+    val panes = listOfNotNull(focus) + others
+    if (panes.size < 2) {
+        paneTile(focus?.id, size)
+        return
+    }
+
+    // Fan back panes up-right inside the same square so the focused pane stays unobstructed at front-left,
+    // and wrap each tile in a surface halo instead of painting over its own border rim.
+    val halo = 1.dp
+    val tileSize = size * if (panes.size == 2) 0.75f else 0.67f
+    val step = (size - tileSize) / (panes.size - 1)
+    val innerSize = tileSize - halo * 2
+    val haloShape = RoundedCornerShape(innerSize * 0.27f + halo)
+    Box(Modifier.size(size)) {
+        for (index in panes.indices.reversed()) {
+            Box(
+                Modifier
+                    .offset(x = step * index, y = (size - tileSize) - step * index)
+                    .background(outline, haloShape)
+                    .padding(halo),
+            ) {
+                paneTile(panes[index].id, innerSize)
+            }
+        }
+    }
+}
+
+private enum class ToolMark { Vim, Emacs, Docker, Node, Python, Git, Ssh, Top }
+
+private sealed interface MarkArt {
+    data object Shell : MarkArt
+}
+
+private sealed interface PlateArt : MarkArt {
+    data object Initial : PlateArt
+    data class Icon(@DrawableRes val id: Int, val fullBleed: Boolean = false) : PlateArt
+    data class Tool(val kind: ToolMark) : PlateArt
+}
+
+// One exhaustive dispatch guarantees every ProgramMark resolves to a valid visual at compile time.
+private fun markArt(mark: ProgramMark): MarkArt = when (mark) {
+    ProgramMark.Shell -> MarkArt.Shell
+    ProgramMark.Other -> PlateArt.Initial
+    ProgramMark.Pi -> PlateArt.Icon(R.drawable.ic_agent_pi)
+    ProgramMark.Claude -> PlateArt.Icon(R.drawable.ic_agent_claude)
+    ProgramMark.Codex -> PlateArt.Icon(R.drawable.ic_agent_codex)
+    ProgramMark.Gemini -> PlateArt.Icon(R.drawable.ic_agent_gemini)
+    ProgramMark.Cursor -> PlateArt.Icon(R.drawable.ic_agent_cursor)
+    ProgramMark.OpenCode -> PlateArt.Icon(R.drawable.ic_agent_opencode)
+    ProgramMark.Copilot -> PlateArt.Icon(R.drawable.ic_agent_copilot)
+    ProgramMark.Antigravity -> PlateArt.Icon(R.drawable.ic_agent_antigravity)
+    ProgramMark.Devin -> PlateArt.Icon(R.drawable.ic_agent_devin)
+    ProgramMark.Droid -> PlateArt.Icon(R.drawable.ic_agent_droid, fullBleed = true)
+    ProgramMark.OhMyPi -> PlateArt.Icon(R.drawable.ic_agent_oh_my_pi)
+    ProgramMark.Crush -> PlateArt.Icon(R.drawable.ic_agent_crush)
+    ProgramMark.Grok -> PlateArt.Icon(R.drawable.ic_agent_grok)
+    ProgramMark.Amp -> PlateArt.Icon(R.drawable.ic_agent_amp)
+    ProgramMark.Cline -> PlateArt.Icon(R.drawable.ic_agent_cline)
+    ProgramMark.Qoder -> PlateArt.Icon(R.drawable.ic_agent_qoder)
+    ProgramMark.Qwen -> PlateArt.Icon(R.drawable.ic_agent_qwen)
+    ProgramMark.Kimi -> PlateArt.Icon(R.drawable.ic_agent_kimi)
+    ProgramMark.Muse -> PlateArt.Icon(R.drawable.ic_agent_muse)
+    ProgramMark.CodeBuddy -> PlateArt.Icon(R.drawable.ic_agent_codebuddy)
+    ProgramMark.Trae -> PlateArt.Icon(R.drawable.ic_agent_trae, fullBleed = true)
+    ProgramMark.MiniMax -> PlateArt.Icon(R.drawable.ic_agent_minimax)
+    ProgramMark.Fx -> PlateArt.Icon(R.drawable.ic_agent_fx)
+    ProgramMark.Vim -> PlateArt.Tool(ToolMark.Vim)
+    ProgramMark.Emacs -> PlateArt.Tool(ToolMark.Emacs)
+    ProgramMark.Docker -> PlateArt.Tool(ToolMark.Docker)
+    ProgramMark.Node -> PlateArt.Tool(ToolMark.Node)
+    ProgramMark.Python -> PlateArt.Tool(ToolMark.Python)
+    ProgramMark.Git -> PlateArt.Tool(ToolMark.Git)
+    ProgramMark.Ssh -> PlateArt.Tool(ToolMark.Ssh)
+    ProgramMark.Top -> PlateArt.Tool(ToolMark.Top)
+}
+
 /** The one colour a mark may carry beside its ink; most carry none. */
-private fun markAccent(mark: ProgramMark): Color = when (mark) {
-    ProgramMark.Claude -> Color(0xFFD97757)
-    ProgramMark.Gemini -> Color(0xFF4285F4)
-    ProgramMark.Node -> Color(0xFF3C873A)
-    ProgramMark.Python -> Color(0xFF3776AB)
-    ProgramMark.Docker -> Color(0xFF1D63ED)
-    ProgramMark.Git -> Color(0xFFF05032)
-    ProgramMark.Vim -> Color(0xFF019733)
-    else -> Color.Unspecified
+private fun markAccent(mark: ToolMark): Color = when (mark) {
+    ToolMark.Node -> Color(0xFF3C873A)
+    ToolMark.Python -> Color(0xFF3776AB)
+    ToolMark.Docker -> Color(0xFF1D63ED)
+    ToolMark.Git -> Color(0xFFF05032)
+    ToolMark.Vim -> Color(0xFF019733)
+    ToolMark.Emacs, ToolMark.Ssh, ToolMark.Top -> Color.Unspecified
 }
 
 /** Draws [mark] in a square canvas, on a 24-unit grid. */
-private fun DrawScope.drawMark(mark: ProgramMark, ink: Color, accent: Color) {
+private fun DrawScope.drawToolMark(mark: ToolMark, ink: Color, accent: Color) {
     val u = size.width / 24f
     val stroke = Stroke(width = 2f * u, cap = StrokeCap.Round, join = StrokeJoin.Round)
     fun p(x: Float, y: Float) = Offset(x * u, y * u)
@@ -87,71 +196,8 @@ private fun DrawScope.drawMark(mark: ProgramMark, ink: Color, accent: Color) {
     fun path(color: Color = ink, build: Path.() -> Unit) = drawPath(Path().apply(build), color, style = stroke)
     val tint = if (accent == Color.Unspecified) ink else accent
     when (mark) {
-        // π, the agent's own letter: a bar and two legs, the right one turned out.
-        ProgramMark.Pi -> {
-            line(4f, 7f, 20f, 7f)
-            line(9f, 7f, 8f, 19f)
-            path {
-                moveTo(15f * u, 7f * u)
-                lineTo(15f * u, 16.5f * u)
-                quadraticTo(15f * u, 19f * u, 18f * u, 19f * u)
-            }
-        }
-        // A burst of rays, in the agent's warm orange.
-        ProgramMark.Claude -> {
-            for (i in 0 until 8) {
-                val a = (i * PI / 4).toFloat()
-                val inner = if (i % 2 == 0) 2.5f else 3.5f
-                line(12f + cos(a) * inner, 12f + sin(a) * inner, 12f + cos(a) * 9f, 12f + sin(a) * 9f, tint)
-            }
-        }
-        // An open ring with a prompt in it.
-        ProgramMark.Codex -> {
-            drawArc(ink, -60f, 300f, false, p(3f, 3f), Size(18f * u, 18f * u), style = stroke)
-            path {
-                moveTo(8.5f * u, 9.5f * u)
-                lineTo(11f * u, 12f * u)
-                lineTo(8.5f * u, 14.5f * u)
-            }
-            line(13f, 14.5f, 16f, 14.5f)
-        }
-        // A four-point star.
-        ProgramMark.Gemini -> path(tint) {
-            moveTo(12f * u, 3f * u)
-            quadraticTo(12.6f * u, 11.4f * u, 21f * u, 12f * u)
-            quadraticTo(12.6f * u, 12.6f * u, 12f * u, 21f * u)
-            quadraticTo(11.4f * u, 12.6f * u, 3f * u, 12f * u)
-            quadraticTo(11.4f * u, 11.4f * u, 12f * u, 3f * u)
-            close()
-        }
-        // A cube seen from its corner.
-        ProgramMark.Cursor -> {
-            path {
-                moveTo(12f * u, 3f * u)
-                lineTo(20f * u, 7.5f * u)
-                lineTo(20f * u, 16.5f * u)
-                lineTo(12f * u, 21f * u)
-                lineTo(4f * u, 16.5f * u)
-                lineTo(4f * u, 7.5f * u)
-                close()
-            }
-            line(4f, 7.5f, 12f, 12f)
-            line(20f, 7.5f, 12f, 12f)
-            line(12f, 12f, 12f, 21f)
-        }
-        // A frame with a filled block in its lower half.
-        ProgramMark.OpenCode -> {
-            drawRoundRect(ink, p(5f, 3f), Size(14f * u, 18f * u), CornerRadius(1.5f * u), style = stroke)
-            drawRect(ink, p(8f, 12f), Size(8f * u, 6f * u))
-        }
-        // A face with two eyes, the pair-programmer.
-        ProgramMark.Copilot -> {
-            drawRoundRect(ink, p(3f, 6f), Size(18f * u, 13f * u), CornerRadius(5f * u), style = stroke)
-            drawCircle(ink, 1.6f * u, p(9f, 12.5f))
-            drawCircle(ink, 1.6f * u, p(15f, 12.5f))
-        }
         // The editor's V, on a green diamond's corner.
-        ProgramMark.Vim -> {
+        ToolMark.Vim -> {
             path(tint) {
                 moveTo(12f * u, 2.5f * u)
                 lineTo(21.5f * u, 12f * u)
@@ -166,7 +212,7 @@ private fun DrawScope.drawMark(mark: ProgramMark, ink: Color, accent: Color) {
             }
         }
         // An E in a ring.
-        ProgramMark.Emacs -> {
+        ToolMark.Emacs -> {
             drawCircle(ink, 9f * u, p(12f, 12f), style = stroke)
             path {
                 moveTo(15f * u, 8f * u)
@@ -177,7 +223,7 @@ private fun DrawScope.drawMark(mark: ProgramMark, ink: Color, accent: Color) {
             line(9f, 12f, 13.5f, 12f)
         }
         // Containers stacked on a hull.
-        ProgramMark.Docker -> {
+        ToolMark.Docker -> {
             for ((x, y) in listOf(5f to 10f, 9f to 10f, 13f to 10f, 9f to 6f)) {
                 drawRoundRect(tint, p(x, y), Size(3.2f * u, 3.2f * u), CornerRadius(0.6f * u))
             }
@@ -191,7 +237,7 @@ private fun DrawScope.drawMark(mark: ProgramMark, ink: Color, accent: Color) {
             }
         }
         // A hexagon.
-        ProgramMark.Node -> path(tint) {
+        ToolMark.Node -> path(tint) {
             for (i in 0..5) {
                 val a = (PI / 6 + i * PI / 3).toFloat()
                 val x = 12f + cos(a) * 9f
@@ -201,7 +247,7 @@ private fun DrawScope.drawMark(mark: ProgramMark, ink: Color, accent: Color) {
             close()
         }
         // Two interlocking hooks.
-        ProgramMark.Python -> {
+        ToolMark.Python -> {
             path(tint) {
                 moveTo(12f * u, 11f * u)
                 lineTo(7f * u, 11f * u)
@@ -227,7 +273,7 @@ private fun DrawScope.drawMark(mark: ProgramMark, ink: Color, accent: Color) {
             }
         }
         // A branch leaving its trunk.
-        ProgramMark.Git -> {
+        ToolMark.Git -> {
             line(7f, 4f, 7f, 20f, tint)
             path(tint) {
                 moveTo(17f * u, 9f * u)
@@ -238,7 +284,7 @@ private fun DrawScope.drawMark(mark: ProgramMark, ink: Color, accent: Color) {
             drawCircle(tint, 2.4f * u, p(7f, 20f))
         }
         // A remote machine: a screen with a prompt and a link.
-        ProgramMark.Ssh -> {
+        ToolMark.Ssh -> {
             drawRoundRect(ink, p(3f, 4f), Size(18f * u, 13f * u), CornerRadius(2f * u), style = stroke)
             path {
                 moveTo(7f * u, 8.5f * u)
@@ -249,12 +295,11 @@ private fun DrawScope.drawMark(mark: ProgramMark, ink: Color, accent: Color) {
             line(8f, 20f, 16f, 20f)
         }
         // Bars of a meter.
-        ProgramMark.Top -> {
+        ToolMark.Top -> {
             line(6f, 19f, 6f, 13f)
             line(10f, 19f, 10f, 7f)
             line(14f, 19f, 14f, 10f)
             line(18f, 19f, 18f, 5f)
         }
-        ProgramMark.Shell, ProgramMark.Other -> Unit
     }
 }
