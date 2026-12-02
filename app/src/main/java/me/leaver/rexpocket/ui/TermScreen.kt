@@ -5,9 +5,12 @@ import android.view.inputmethod.InputMethodManager
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.indication
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -451,7 +454,8 @@ internal fun TermScreen(
                         sheet = Sheet.Sessions
                     }
                 }
-                Group(label = stringResource(R.string.group_tabs), icons = false) {
+                val tabIconSize = 30.dp
+                Group(label = stringResource(R.string.group_tabs), iconWidth = tabIconSize) {
                     view.windows.forEach { window ->
                         val title = tabTitle(view, window, state)
                         SheetItem(
@@ -459,6 +463,7 @@ internal fun TermScreen(
                             detail = window.blocks.size.takeIf { it > 1 }?.let { pluralStringResource(R.plurals.pane_count, it, it) },
                             marked = window.id == tab?.id,
                             keepPathEnd = title.fromDirectory,
+                            leading = { TabPaneIcons(window, state, size = tabIconSize) },
                         ) {
                             if (window.id != view.activeWindowId) onAct { focusWindow(window.id) }
                         }
@@ -644,7 +649,7 @@ private fun SessionTopBar(
                 .padding(horizontal = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            ProgramTile(program, size = 36.dp)
+            TabPaneIcons(tab, state, outline = Colors.terminal)
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
                 // Keep the session row in place while the pane's title is loading.
@@ -737,13 +742,15 @@ private fun PaneBar(
         modifier.floating(RoundedCornerShape(50)).horizontalScroll(scroll).padding(horizontal = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        blocks.forEachIndexed { index, block ->
+        blocks.forEach { block ->
+            val interactions = remember(block.id) { MutableInteractionSource() }
             val on = block.id == focused?.id
             val record = status[block.id]
             val busy = record?.state == "working" || record?.state == "blocked"
             Box(
                 Modifier.height(48.dp)
-                    .clickable(role = Role.Tab) { if (!on) onSelect(block) }
+                    // Keep the full touch target and draw its feedback inside the rounded pane below.
+                    .clickable(interactionSource = interactions, indication = null, role = Role.Tab) { if (!on) onSelect(block) }
                     .semantics { if (on) stateDescription = selected }
                     .padding(vertical = 4.dp),
                 contentAlignment = Alignment.Center,
@@ -751,10 +758,11 @@ private fun PaneBar(
                 Row(
                     Modifier.fillMaxHeight().clip(RoundedCornerShape(50))
                         .then(if (on) Modifier.background(Colors.keyOn) else Modifier)
+                        .indication(interactions, LocalIndication.current)
                         .padding(start = 6.dp, end = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    ProgramTile(programs[block.id], size = 24.dp)
+                    ProgramTile(programs[block.id], size = 24.dp, reportedApp = record?.app)
                     Spacer(Modifier.width(8.dp))
                     Text(
                         paneTitle(block, record, programs[block.id]),

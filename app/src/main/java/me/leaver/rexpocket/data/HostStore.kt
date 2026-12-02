@@ -108,8 +108,12 @@ class HostStore(context: Context) {
     /** Host the app should reconnect to when it starts again after being killed. */
     fun lastHost(): String? = prefs.getString(KEY_LAST_HOST, null)
 
-    fun setLastHost(id: String?) {
+    // Older installs only stored the host and always tried to reopen its terminal.
+    fun terminalWasOpen(): Boolean = prefs.getBoolean(KEY_TERMINAL_OPEN, true)
+
+    fun setLastHost(id: String?, terminalOpen: Boolean) {
         prefs.edit().apply {
+            putBoolean(KEY_TERMINAL_OPEN, terminalOpen)
             if (id.isNullOrBlank()) remove(KEY_LAST_HOST) else putString(KEY_LAST_HOST, id)
         }.apply()
     }
@@ -237,6 +241,7 @@ class HostStore(context: Context) {
     companion object {
         private const val KEY_HOSTS = "hosts"
         private const val KEY_LAST_HOST = "last_host"
+        private const val KEY_TERMINAL_OPEN = "terminal_open"
         private const val KEY_FONT = "font_scale"
         private const val KEY_ALERTS = "background_alerts"
         private const val KEY_DESIGN_MODE = "design_mode"

@@ -29,6 +29,25 @@ connected again. A host failure does not intentionally stop another host.
   foreground service while the Android process remains alive. Android may still
   terminate the process, and force-stop is not supported as a monitoring state.
 
+## Home visibility and navigation
+
+Home offers All Hosts, Online Hosts, and a manual host selection. Online Hosts
+tracks each host's live connection state; manual selection uses saved host IDs.
+The manual selection is retained when switching filter modes. Search and the
+activity filter narrow the visible hosts and sessions further, with an explicit
+way to clear filters when nothing matches.
+
+Filtering only changes Home's displayed rows. It never disconnects a hidden host,
+changes its monitoring preference, or disables its background alerts. An alert
+can still open a terminal on a hidden host. A manual disconnect remains a separate
+action with the existing persisted monitoring opt-out.
+
+Home's filter, search, folds, and scroll position survive opening a full-screen
+terminal and window recreation. Browsing Home cancels an automatic terminal
+restore, while an in-flight session or tab creation remains guarded against
+duplicate requests. Explicit opens and busy indicators are scoped to the host,
+session, and requested tab or notification pane.
+
 ## Verification
 
 Run the Core and Android unit tests and lint before building a debug APK:
@@ -42,6 +61,9 @@ The core regression test starts two independent mock Rex servers using the same
 session and block IDs, checks that non-interactive status updates stay isolated,
 switches terminal ownership, retries a transient disown failure, checks control
 connection counts, and stops one server's client without stopping the other.
+The normal retirement case waits for locally acknowledged ownership. A separate
+fault-injection case withholds that acknowledgement and verifies cancellation
+uses a fresh control client without resuming the uncertain ownership claim.
 
 ## Device acceptance checklist
 
@@ -59,6 +81,17 @@ connection counts, and stops one server's client without stopping the other.
    different hosts, and verify independent notifications and navigation.
 7. Measure the battery, reconnect traffic and memory cost on a real Android
    device with several connected hosts. No device performance claim is made here.
+8. Switch between All Hosts, Online Hosts, and a manual selection, including no
+   selected hosts. Change a host's connection state and confirm Online Hosts
+   updates immediately. Combine filtering with search and the activity filter,
+   then recover from an empty result without leaving Home.
+9. Hide a connected host, trigger an alert there, and open its terminal from the
+   notification. Confirm it remained connected, and returning to Home preserves
+   the filter, search, expanded rows, and scroll position. Repeat after rotation.
+10. During startup or reconnect, browse Home before terminal restore finishes.
+    Confirm it stays on Home. Rapidly open tabs on different hosts with identical
+    session IDs and confirm loading indicators and the opened pane stay scoped
+    to the requested host and tab.
 
 The existing foreground-service lifetime, notification permission and server
 event contract still apply. This is not a promise of monitoring after Android

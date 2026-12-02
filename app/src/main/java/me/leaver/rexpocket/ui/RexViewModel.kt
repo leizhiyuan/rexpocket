@@ -70,6 +70,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.channelFlow
@@ -98,8 +99,23 @@ import java.io.File
 
 /** What the session list is waiting on: one of its rows, or a session still being created. */
 sealed interface Opening {
-    data class Existing(val hostId: String, val id: String) : Opening
-    data class New(val hostId: String) : Opening
+    val hostId: String
+    val sessionId: String? get() = null
+
+    /** A create may already be at Rex; cancelling its caller cannot undo it. */
+    val isCreate: Boolean get() = this !is Existing
+
+    data class Existing(
+        override val hostId: String,
+        override val sessionId: String,
+        val windowId: String? = null,
+        val blockId: String? = null,
+    ) : Opening
+    data class NewTab(override val hostId: String, override val sessionId: String) : Opening
+    data class New(override val hostId: String) : Opening
+
+    // Host IDs are part of the target: identical session/tab IDs on two hosts are distinct opens.
+    fun blocks(next: Opening): Boolean = isCreate || this == next
 }
 
 /** One pane of the session the user opened, offered before the terminal appears. */
@@ -582,7 +598,7 @@ class RexViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun reconnectTailnetHosts() {
         val targets = connections.values.map { it.target }.filter { it.viaTailscale }
-        targets.forEach { stopConnection(it.id); ensureConnected(it) }
+        targets.forEach(::restartConnection)
         updateWatchNotification()
     }
 
@@ -591,13 +607,14 @@ class RexViewModel(app: Application) : AndroidViewModel(app) {
         store.upsert(host)
         hosts.value = store.list()
         if (previous != host) {
-            stopConnection(host.id)
-            if (store.monitoringEnabled(host.id)) ensureConnected(host)
+            if (store.monitoringEnabled(host.id)) restartConnection(host)
+            else stopConnection(host.id)
         }
         updateWatchNotification()
     }
 
     fun deleteHost(id: String) {
+        if (store.lastHost() == id) store.setLastHost(null, terminalOpen = false)
         stopConnection(id)
         store.delete(id)
         hosts.value = store.list()
@@ -799,13 +816,10 @@ class RexViewModel(app: Application) : AndroidViewModel(app) {
         return Alert(AlertTarget(target.id, view.sessionId, block), "$name · ${view.label}", text, target.label)
     }
 
-    private var openedFromAlert = false
-
     fun openAlert(target: AlertTarget) {
         val saved = store.find(target.hostId) ?: return
         if (!store.monitoringEnabled(saved.id)) return
-        openedFromAlert = true
-        enterSession(saved, Opening.Existing(saved.id, target.sessionId)) {
+        enterSession(saved, Opening.Existing(saved.id, target.sessionId, blockId = target.blockId)) {
             openSession(target.sessionId, target.blockId)
             if (shownPane(state.value) != (target.sessionId to target.blockId)) {
                 throw me.leaver.rexpocket.core.NotReadyException("The alert's pane no longer exists")
@@ -873,29 +887,44 @@ class RexViewModel(app: Application) : AndroidViewModel(app) {
         enterSession(target, Opening.New(target.id)) { createShell(null) }
 
     fun openTabOn(target: SavedHost, sessionId: String, windowId: String) =
-        enterSession(target, Opening.Existing(target.id, sessionId)) {
+        enterSession(target, Opening.Existing(target.id, sessionId, windowId)) {
             openSession(sessionId, store.lastPane(target.id, sessionId), windowId)
         }
 
     fun newTabOn(target: SavedHost, sessionId: String) =
-        enterSession(target, Opening.Existing(target.id, sessionId)) {
+        enterSession(target, Opening.NewTab(target.id, sessionId)) {
             openSession(sessionId, store.lastPane(target.id, sessionId))
             newWindow()
         }
 
     fun cachedSessions(hostId: String): List<ListedSession> = store.cachedSessions(hostId)
 
-    private fun enterSession(target: SavedHost, what: Opening, open: suspend PocketSession.() -> Unit) {
+    private fun enterSession(
+        target: SavedHost,
+        what: Opening,
+        resume: Boolean = false,
+        open: suspend PocketSession.() -> Unit,
+    ) {
+        if (_opening.value?.blocks(what) == true) return
         connect(target)
         val c = connections[target.id] ?: return
-        if (c.state.phase == Phase.Failed) return
+        if (c.state.phase == Phase.Failed) {
+            // A tap on an unreachable host still supersedes a pending restore or open.
+            // Browsing keeps an already-visible wide-screen terminal intact.
+            if (!resume) browseHome()
+            return
+        }
         val cleanup = invalidateTerminal()
         _selectedHostId.value = target.id
         _pocket.value = c.state
         syncTerminalUi()
-        store.setLastHost(target.id)
+        // A new tap is remembered only after it opens. An automatic restore keeps the prior
+        // intent if the process dies while connecting; browsing or a failed open clears it.
+        store.setLastHost(target.id, terminalOpen = resume)
         val epoch = _terminalEpoch.value
-        _opening.value = what
+        // Restore is tracked by openingJob, while Home remains browsable. Keeping its row
+        // marker empty lets a user's drag cancel restore, as it does in the single-host UI.
+        _opening.value = if (resume) null else what
         openingJob = viewModelScope.launch {
             try {
                 val s = withTimeout(30_000) {
@@ -914,8 +943,7 @@ class RexViewModel(app: Application) : AndroidViewModel(app) {
                 if (selectedConnection === c && epoch == _terminalEpoch.value) {
                     publish(c, s.state.value)
                     displayedPane = shownPane(s.state.value)
-                    route.value = Route.Term
-                    syncTerminalUi()
+                    if (shouldLeaveTerminal(s.state.value)) showHome() else showTerminal()
                 }
             } catch (e: kotlinx.coroutines.TimeoutCancellationException) {
                 c.session?.note(Problem(Trouble.TimedOut, null))
@@ -924,7 +952,13 @@ class RexViewModel(app: Application) : AndroidViewModel(app) {
             } catch (e: Exception) {
                 c.session?.note(e.toProblem())
             } finally {
-                if (epoch == _terminalEpoch.value) _opening.value = null
+                if (epoch == _terminalEpoch.value) {
+                    // A failed restore must not retry an unattainable session next launch. An
+                    // Activity teardown cancels this job and preserves the prior intent instead.
+                    if (isActive && route.value == Route.Home) store.setLastHost(target.id, terminalOpen = false)
+                    _opening.value = null
+                    openingJob = null
+                }
             }
         }
     }
@@ -937,12 +971,27 @@ class RexViewModel(app: Application) : AndroidViewModel(app) {
         val last = store.lastHost()?.let(store::find)
         hosts.value.filter { store.monitoringEnabled(it.id) }.forEach { ensureConnected(it) }
         updateWatchNotification()
-        if (openedFromAlert || last == null || !store.monitoringEnabled(last.id)) return
-        val sid = store.lastSession(last.id) ?: return
-        enterSession(last, Opening.Existing(last.id, sid)) {
+        // An alert or a user tap may already have selected a terminal before this startup effect.
+        if (_selectedHostId.value != null || !store.terminalWasOpen() ||
+            last == null || !store.monitoringEnabled(last.id)) return
+        resumeTerminal(last)
+    }
+
+    /** The restore is an ordinary cancellable open, registered before its host is ready. */
+    private fun resumeTerminal(target: SavedHost) {
+        val sid = store.lastSession(target.id) ?: return
+        enterSession(target, Opening.Existing(target.id, sid), resume = true) {
             if (state.value.sessions.none { it.id == sid }) throw CancellationException("Remembered session is gone")
-            openSession(sid, store.lastPane(last.id, sid))
+            openSession(sid, store.lastPane(target.id, sid))
         }
+    }
+
+    /** A transport replacement keeps the user's navigation intent, without replaying creates. */
+    private fun restartConnection(target: SavedHost) {
+        val resume = _selectedHostId.value == target.id && route.value == Route.Term && store.terminalWasOpen()
+        stopConnection(target.id)
+        ensureConnected(target)
+        if (resume) resumeTerminal(target)
     }
 
     /**
@@ -1013,8 +1062,7 @@ class RexViewModel(app: Application) : AndroidViewModel(app) {
         if (c.sessionJob?.isActive == true) c.session?.retryNow()
         else {
             val target = store.find(hostId) ?: return
-            stopConnection(hostId)
-            ensureConnected(target)
+            restartConnection(target)
         }
     }
 
@@ -1184,17 +1232,32 @@ class RexViewModel(app: Application) : AndroidViewModel(app) {
     fun disconnect(hostId: String) {
         Diagnostics.event(CONN_TAG, "disconnect $hostId")
         store.setMonitoringEnabled(hostId, false)
+        if (store.lastHost() == hostId) store.setLastHost(null, terminalOpen = false)
         stopConnection(hostId)
         updateWatchNotification()
     }
 
     /** Back to the list keeps every control connection, not the terminal stream or ownership. */
     fun showHome() {
+        store.setLastHost(_selectedHostId.value, terminalOpen = false)
         invalidateTerminal()
     }
 
     fun showHome(epoch: Long) {
         if (isCurrentTerminal(epoch)) showHome()
+    }
+
+    /** Browsing the home pane on a wide screen leaves the adjacent terminal open. */
+    fun browseHome() {
+        if (shouldCancelOnBrowse(route.value, _opening.value, openingJob?.isActive == true, store.terminalWasOpen())) {
+            showHome()
+        }
+    }
+
+    private fun showTerminal() {
+        store.setLastHost(_selectedHostId.value, terminalOpen = true)
+        route.value = Route.Term
+        syncTerminalUi()
     }
 
     fun setFont(scale: Float) {
@@ -1375,6 +1438,17 @@ private const val PEER_READY_MS = 10_000L
 
 /** What a failure says in the report: its kind, then whatever the exception carried. */
 private fun Problem.describe(): String = trouble.toString() + (detail?.let { ": $it" } ?: "")
+
+/**
+ * Browsing may cancel a restore or an existing-session open. A pending create cannot be undone
+ * at Rex, so cancelling it would let a repeated tap create a duplicate session or tab.
+ */
+internal fun shouldCancelOnBrowse(
+    route: Route,
+    opening: Opening?,
+    navigationActive: Boolean,
+    terminalWasOpen: Boolean,
+): Boolean = route == Route.Home && opening?.isCreate != true && (navigationActive || terminalWasOpen)
 
 /**
  * True when the terminal screen has nothing left to show and should return to the session list.

@@ -126,12 +126,91 @@ class RexModelsTest {
         assertEquals(ProgramMark.Pi, programMark("pi"))
         assertEquals(ProgramMark.Claude, programMark("claude"))
         assertEquals(ProgramMark.Claude, programMark("Claude Code"))
+        assertEquals(ProgramMark.Claude, programMark("claude-code"))
+        assertEquals(ProgramMark.Antigravity, programMark("agy"))
+        assertEquals(ProgramMark.Antigravity, programMark("antigravity"))
+        assertEquals(ProgramMark.Antigravity, programMark("antigravity-cli"))
+        assertEquals(ProgramMark.Devin, programMark("devin"))
+        assertEquals(ProgramMark.Devin, programMark("devin-cli"))
+        assertEquals(ProgramMark.Droid, programMark("droid"))
+        assertEquals(ProgramMark.Droid, programMark("factory-droid"))
+        assertEquals(ProgramMark.Droid, programMark("Factory Droid"))
+        assertEquals(ProgramMark.OhMyPi, programMark("omp"))
+        assertEquals(ProgramMark.OhMyPi, programMark("oh-my-pi"))
+        assertEquals(ProgramMark.OhMyPi, programMark("Oh My Pi"))
+        assertEquals(ProgramMark.Copilot, programMark("GitHub Copilot"))
+        assertEquals(ProgramMark.Crush, programMark("crush"))
+        assertEquals(ProgramMark.Grok, programMark("grok"))
+        assertEquals(ProgramMark.Grok, programMark("grok-build"))
+        assertEquals(ProgramMark.Amp, programMark("amp"))
+        assertEquals(ProgramMark.Cline, programMark("cline"))
+        assertEquals(ProgramMark.Qoder, programMark("qoder"))
+        assertEquals(ProgramMark.Qoder, programMark("qodercli"))
+        assertEquals(ProgramMark.Qoder, programMark("qoder-cli"))
+        assertEquals(ProgramMark.Qoder, programMark("qodercn"))
+        assertEquals(ProgramMark.Qoder, programMark("qoderclicn"))
+        assertEquals(ProgramMark.Qwen, programMark("qwen"))
+        assertEquals(ProgramMark.Qwen, programMark("qwen-code"))
+        assertEquals(ProgramMark.Kimi, programMark("kimi"))
+        assertEquals(ProgramMark.Kimi, programMark("kimi-code"))
+        assertEquals(ProgramMark.Muse, programMark("muse"))
+        assertEquals(ProgramMark.Muse, programMark("muse-code"))
+        assertEquals(ProgramMark.CodeBuddy, programMark("codebuddy"))
+        // The COIN-OR solver runs as cbc without reporting an agent identity.
+        assertEquals(ProgramMark.Other, programMark("cbc"))
+        assertEquals(ProgramMark.Trae, programMark("traecli"))
+        assertEquals(ProgramMark.Trae, programMark("trae-cli"))
+        assertEquals(ProgramMark.Trae, programMark("trae-agent"))
+        assertEquals(ProgramMark.Trae, programMark("trae"))
+        assertEquals(ProgramMark.MiniMax, programMark("mcode"))
+        assertEquals(ProgramMark.MiniMax, programMark("minimax-code"))
+        assertEquals(ProgramMark.MiniMax, programMark("MiniMax Code"))
+        assertEquals(ProgramMark.Qoder, programMark("C:\\tools\\qoder.exe"))
         assertEquals(ProgramMark.Codex, programMark("codex"))
         assertEquals(ProgramMark.Vim, programMark("nvim"))
         assertEquals(ProgramMark.Shell, programMark("zsh"))
         assertEquals(ProgramMark.Shell, programMark("-bash"))
         assertEquals(ProgramMark.Shell, programMark(null))
         assertEquals(ProgramMark.Other, programMark("ffmpeg"))
+    }
+
+    /** Command lines name their program first; arguments or spaces in a path must not hide it. */
+    @Test
+    fun aCommandLineKeepsTheProgramItRuns() {
+        assertEquals(ProgramMark.Claude, programMark("claude --resume"))
+        assertEquals(ProgramMark.Claude, programMark("claude\t--resume"))
+        assertEquals(ProgramMark.Claude, programMark("claude /Users/me/project"))
+        assertEquals(ProgramMark.Claude, programMark("/usr/bin/claude /tmp/project"))
+        assertEquals(ProgramMark.Vim, programMark("/usr/bin/vim /etc/hosts"))
+        assertEquals(ProgramMark.Python, programMark("python.exe scripts/run.py"))
+        assertEquals(ProgramMark.Qoder, programMark("C:\\Program Files\\Qoder\\qoder.exe"))
+        assertEquals(ProgramMark.Droid, programMark("/Applications/Factory Droid/droid"))
+        // An argument that names another program is not the program that runs.
+        assertEquals(ProgramMark.Other, programMark("cat /bin/zsh"))
+        assertEquals(ProgramMark.Shell, programMark("/bin/zsh"))
+        assertEquals(ProgramMark.Shell, programMark("-/bin/zsh"))
+        // Nothing left once the path and the arguments are gone.
+        assertEquals(ProgramMark.Shell, programMark("/"))
+        assertEquals(ProgramMark.Shell, programMark(".exe"))
+    }
+
+    @Test
+    fun aFallbackInitialComesFromTheExecutableNotItsPath() {
+        assertEquals("F", programInitial("/usr/bin/ffmpeg"))
+        assertEquals("M", programInitial("C:\\tools\\mytool.exe"))
+        assertEquals("F", programInitial("ffmpeg /tmp/video.mp4"))
+        assertEquals("C", programInitial("cat /bin/zsh"))
+        assertEquals("F", programInitial("ffmpeg"))
+        assertEquals("M", programInitial("-mytool"))
+        assertEquals("", programInitial(null))
+        assertEquals("", programInitial("  "))
+    }
+
+    @Test
+    fun onlyTheFxAgentReportingItsIdentityGetsTheFxMark() {
+        assertEquals(ProgramMark.Fx, programMark("fx", reportedApp = "fx"))
+        assertEquals(ProgramMark.Fx, programMark("fx", reportedApp = " fx "))
+        assertEquals(ProgramMark.Other, programMark("fx"))
     }
 
     @Test

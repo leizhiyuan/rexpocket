@@ -15,6 +15,81 @@ import org.junit.Test
  * that transition must keep the terminal open rather than bouncing the user back to Home.
  */
 class TerminalRouteTest {
+    @Test
+    fun `a pending open yields to a different tab session or host`() {
+        val pending = Opening.Existing("host-a", "session-a", "tab-a")
+        assertTrue(pending.blocks(pending.copy()))
+        assertFalse(pending.blocks(pending.copy(windowId = "tab-b")))
+        assertFalse(pending.blocks(Opening.Existing("host-a", "session-b")))
+        assertFalse(pending.blocks(pending.copy(hostId = "host-b")))
+    }
+
+    @Test
+    fun `notification panes in the same session are distinct navigation targets`() {
+        val pending = Opening.Existing("host-a", "session-a", blockId = "pane-a")
+        assertTrue(pending.blocks(pending.copy()))
+        assertFalse(pending.blocks(pending.copy(blockId = "pane-b")))
+        assertFalse(pending.blocks(pending.copy(hostId = "host-b")))
+        assertFalse(pending.blocks(Opening.Existing("host-a", "session-a")))
+    }
+
+    @Test
+    fun `opening an existing session can yield to a create`() {
+        val pending = Opening.Existing("host-a", "session-a")
+        assertFalse(pending.blocks(Opening.New("host-a")))
+        assertFalse(pending.blocks(Opening.NewTab("host-a", "session-a")))
+        assertFalse(pending.blocks(Opening.New("host-b")))
+    }
+
+    @Test
+    fun `creating a session or tab cannot be superseded by another tap`() {
+        for (pending in listOf(Opening.New("host-a"), Opening.NewTab("host-a", "session-a"))) {
+            assertTrue(pending.blocks(pending))
+            assertTrue(pending.blocks(Opening.Existing("host-a", "session-b")))
+            assertTrue(pending.blocks(Opening.NewTab("host-b", "session-b")))
+        }
+    }
+
+    @Test
+    fun `browsing home cancels an auto-restore or an open session`() {
+        assertTrue(shouldCancelOnBrowse(Route.Home, opening = null, navigationActive = true, terminalWasOpen = false))
+        assertTrue(shouldCancelOnBrowse(Route.Home, opening = null, navigationActive = false, terminalWasOpen = true))
+        assertTrue(
+            shouldCancelOnBrowse(
+                Route.Home,
+                opening = Opening.Existing("host-a", "session-a"),
+                navigationActive = true,
+                terminalWasOpen = false,
+            ),
+        )
+    }
+
+    @Test
+    fun `browsing home never cancels a create that already reached rex`() {
+        for (opening in listOf(Opening.New("host-a"), Opening.NewTab("host-a", "session-a"))) {
+            assertFalse(shouldCancelOnBrowse(Route.Home, opening, navigationActive = true, terminalWasOpen = false))
+            assertFalse(shouldCancelOnBrowse(Route.Home, opening, navigationActive = false, terminalWasOpen = true))
+        }
+    }
+
+    @Test
+    fun `browsing home does not cancel on the wide-screen terminal route`() {
+        assertFalse(shouldCancelOnBrowse(Route.Term, opening = null, navigationActive = true, terminalWasOpen = true))
+        assertFalse(
+            shouldCancelOnBrowse(
+                Route.Term,
+                opening = Opening.Existing("host-a", "session-a"),
+                navigationActive = true,
+                terminalWasOpen = false,
+            ),
+        )
+    }
+
+    @Test
+    fun `browsing a settled home does not retire another terminal generation`() {
+        assertFalse(shouldCancelOnBrowse(Route.Home, opening = null, navigationActive = false, terminalWasOpen = false))
+    }
+
     private fun view(sessionId: String, blocks: List<String>): SessionView = SessionView(
         revision = 1,
         sessionId = sessionId,

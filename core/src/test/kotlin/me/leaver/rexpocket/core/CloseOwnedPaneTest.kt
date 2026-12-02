@@ -54,7 +54,10 @@ class CloseOwnedPaneTest {
                     }
                     val watchA = scope.launch { a.watchPane("block:1").collect { } }
                     withTimeout(5_000) {
-                        while (first.ownerOf("block:1") != "client:test" || !first.hasOpenDataStream()) delay(20)
+                        // Rex can assign ownership and open data before its own reply reaches
+                        // the client. This case retires an acknowledged, healthy claim.
+                        while (first.ownerOf("block:1") != "client:test" || !first.hasOpenDataStream() ||
+                            !a.state.value.owning) delay(20)
                     }
                     assertNull(second.ownerOf("block:1"))
                     assertTrue(second.dataConnectCalls.isEmpty())
@@ -70,7 +73,8 @@ class CloseOwnedPaneTest {
 
                     val watchB = scope.launch { b.watchPane("block:1").collect { } }
                     withTimeout(5_000) {
-                        while (second.ownerOf("block:1") != "client:test" || !second.hasOpenDataStream()) delay(20)
+                        while (second.ownerOf("block:1") != "client:test" || !second.hasOpenDataStream() ||
+                            !b.state.value.owning) delay(20)
                     }
                     assertNull(first.ownerOf("block:1"))
                     assertEquals(Phase.Live, a.state.value.phase)
@@ -92,6 +96,42 @@ class CloseOwnedPaneTest {
                     b.stop()
                     scope.cancel()
                 }
+            }
+        }
+    }
+
+    @Test
+    fun cancellingAnUnacknowledgedOwnershipClaimNeverResumesThatClient(): Unit = runBlocking {
+        FakeRexForClose(sendBlockClosedEvent = true, holdOwnReply = true).use { rex ->
+            val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+            val session = PocketSession(rex.endpoint)
+            try {
+                session.start(scope)
+                withTimeout(5_000) { session.awaitReady() }
+                val watch = scope.launch { session.watchPane("block:1").collect { } }
+                withTimeout(5_000) {
+                    rex.heldOwnReply.await()
+                    while (!rex.hasOpenDataStream()) delay(20)
+                }
+                // The old test barrier (remote owner + open data) is already satisfied,
+                // although the ownership mutation has not been acknowledged locally.
+                assertEquals("client:test", rex.ownerOf("block:1"))
+                assertFalse(session.state.value.owning)
+                assertEquals(1, rex.controlConnectionCount.get())
+
+                watch.cancelAndJoin()
+                session.deactivateTerminal()
+                withTimeout(8_000) {
+                    while (rex.helloTokens.size < 2 || session.state.value.phase != Phase.Live) delay(20)
+                }
+                assertEquals(listOf("", ""), rex.helloTokens.take(2))
+                assertFalse(session.state.value.owning)
+                assertEquals(1, rex.ownCalls.count { it == "block:1" })
+                // This fake deliberately retains claims on transport loss. A fresh client
+                // proves fail-closed behavior without assuming real-server cleanup latency.
+            } finally {
+                session.stop()
+                scope.cancel()
             }
         }
     }
@@ -513,7 +553,8 @@ class CloseOwnedPaneTest {
                     session.watchPane("block:1").collect { }
                 }
                 withTimeout(5_000) {
-                    while (rex.ownerOf("block:1") != "client:test" || !rex.hasOpenDataStream()) delay(20)
+                    while (rex.ownerOf("block:1") != "client:test" || !rex.hasOpenDataStream() ||
+                        !session.state.value.owning) delay(20)
                 }
 
                 session.closeBlock("block:1")
@@ -562,7 +603,8 @@ class CloseOwnedPaneTest {
                     session.watchPane("block:1").collect { }
                 }
                 withTimeout(5_000) {
-                    while (rex.ownerOf("block:1") != "client:test" || !rex.hasOpenDataStream()) delay(20)
+                    while (rex.ownerOf("block:1") != "client:test" || !rex.hasOpenDataStream() ||
+                        !session.state.value.owning) delay(20)
                 }
 
                 session.closeBlock("block:1")
@@ -604,7 +646,8 @@ class CloseOwnedPaneTest {
                     session.watchPane("block:1").collect { }
                 }
                 withTimeout(5_000) {
-                    while (rex.ownerOf("block:1") != "client:test" || !rex.hasOpenDataStream()) delay(20)
+                    while (rex.ownerOf("block:1") != "client:test" || !rex.hasOpenDataStream() ||
+                        !session.state.value.owning) delay(20)
                 }
                 watchFirst.cancel()
                 watchFirst.join()
@@ -780,6 +823,7 @@ private class FakeRexForClose(
     private val sequencedAttachEvents: Boolean = false,
     private val holdViewForSession: String? = null,
     private val holdLayoutReply: Boolean = false,
+    private val holdOwnReply: Boolean = false,
     private val failFirstBootstrap: Boolean = false,
     private val statusRecordsBeforeReply: JSONArray? = null,
     private val scriptClaimsSession: String? = null,
@@ -811,6 +855,7 @@ private class FakeRexForClose(
     val heldWriteReply = CompletableDeferred<() -> Unit>()
     val heldViewReply = CompletableDeferred<() -> Unit>()
     val heldStatusReply = CompletableDeferred<() -> Unit>()
+    val heldOwnReply = CompletableDeferred<() -> Unit>()
     val layoutArrived = CompletableDeferred<Unit>()
     val wholeSessionDisowns = CopyOnWriteArrayList<String>()
     val detachedSessions = CopyOnWriteArrayList<String>()
@@ -1084,7 +1129,8 @@ private class FakeRexForClose(
                     phoneClaims += blockId
                     owners[blockId] = "client:test"
                 }
-                webSocket.send(response(id, JSONObject()))
+                val answer: () -> Unit = { webSocket.send(response(id, JSONObject())); Unit }
+                if (!holdOwnReply || !heldOwnReply.complete(answer)) answer()
             }
             "session.disown_block" -> {
                 val sid = payload.getString("session_id")

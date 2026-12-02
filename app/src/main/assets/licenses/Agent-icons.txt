@@ -1,0 +1,92 @@
+Agent icon sources
+
+The following third-party marks identify programs running in RexPocket.
+Their respective owners retain rights to the marks.
+
+Antigravity CLI
+Google press kit
+https://antigravity.google/assets/image/brand/antigravity-icon__full-color.svg
+https://antigravity.google/press
+
+Devin
+Devin brand kit
+https://devin.ai/assets/brand/logos/devin/Devin_Symbol.svg
+https://devin.ai/brand
+
+Factory Droid
+Factory's Droid extension icon
+https://Factory.gallerycdn.vsassets.io/extensions/factory/factory-vscode-extension/0.2.3/1778193077846/Microsoft.VisualStudio.Services.Icons.Default
+https://marketplace.visualstudio.com/items?itemName=Factory.factory-vscode-extension
+
+Oh My Pi
+Gradient foreground from the Oh My Pi project icon
+https://raw.githubusercontent.com/can1357/oh-my-pi/fbac17db52765f7e09916c08f9020000ef37a824/packages/collab-web/public/favicon.svg
+https://omp.sh/
+
+Crush
+Official Heartbit artwork
+https://raw.githubusercontent.com/charmbracelet/crush/9da6f18953f1115f30f5616d1fb8d45d87299e6b/internal/oauth/callback/heartbit.svg
+https://github.com/charmbracelet/crush/blob/9da6f18953f1115f30f5616d1fb8d45d87299e6b/internal/oauth/callback/heartbit.svg
+
+Grok Build
+Grok Build ACP icon referencing x.ai/cli
+https://raw.githubusercontent.com/agentclientprotocol/registry/85f5518ced505fdbb044ba9daafa79b43c37a625/grok-build/icon.svg
+https://github.com/agentclientprotocol/registry/commit/85f5518ced505fdbb044ba9daafa79b43c37a625
+
+Amp
+Amp press-kit wordmark for light backgrounds
+https://ampcode.com/logo-light.svg
+https://ampcode.com/press-kit
+
+Cline
+Cline brand kit
+https://cline.bot/assets/branding/brand/General%20Logos/Bot/SVG/BOT_LIGHT.svg
+https://cline.bot/brand
+
+Qoder / Qoder CN
+Foreground from the official icon shared by Qoder and Qoder CN
+https://img.alicdn.com/imgextra/i4/O1CN01QkSxiCocd3D0prc8_!!6000000008124-2-tps-412-412.png
+https://qoder.com/cli
+
+Qwen Code
+Qwen Code desktop product icon
+https://raw.githubusercontent.com/QwenLM/qwen-code/0c42fb0691d574cb26fa19bb2165ecdcce93093d/packages/desktop/bootstrap/qwen-code-logo.svg
+https://github.com/QwenLM/qwen-code
+
+Kimi Code
+Kimi Code official icon
+https://raw.githubusercontent.com/MoonshotAI/kimi-code/b327dcdfe44315577364f60797a4653ce3460fd1/KIMI%20CODE%20LOGO/Original%20Logo.svg
+https://github.com/MoonshotAI/kimi-code/tree/b327dcdfe44315577364f60797a4653ce3460fd1/KIMI%20CODE%20LOGO
+
+Muse Code
+Product icon submitted by Meta to the ACP Registry
+https://raw.githubusercontent.com/agentclientprotocol/registry/6bbb78e/muse-code/icon.svg
+https://github.com/agentclientprotocol/registry/pull/755/files
+
+CodeBuddy
+CodeBuddy Code CLI product site
+https://download.codebuddy.cn/web/website/83dd563b5dca63a0481155ad7d02b2e59064ac39/assets/logo.svg
+https://www.codebuddy.cn/cli/
+
+TRAE
+TRAE product family mark used on the CLI site
+https://lf-cdn.trae.com.cn/obj/trae-com-cn/trae_website_prod_cn/favicon.png
+https://www.trae.cn/cli
+
+MiniMax Code
+MiniMax Code product hero artwork
+https://cdn.hailuo.ai/mavis-chat/download-preview/brand/dac3aa5b02ae/preview-agent-logo.png
+https://code.minimax.io/about
+
+FX
+Official Vercel Labs FX black wordmark
+https://fx.sh/brand/fx-logo-black.svg
+https://fx.sh/
+
+Crush artwork
+Copyright (c) 2025-2026 Charmbracelet, Inc.
+Functional Source License, Version 1.1, MIT Future License (FSL-1.1-MIT)
+The complete upstream license is included as Crush-FSL-1.1-MIT.txt.
+https://github.com/charmbracelet/crush/blob/9da6f18953f1115f30f5616d1fb8d45d87299e6b/LICENSE.md
+
+The Oh My Pi license text is included alongside this notice.

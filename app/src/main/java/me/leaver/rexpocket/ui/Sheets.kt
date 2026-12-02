@@ -148,6 +148,7 @@ internal fun ActionSheet(onDismiss: () -> Unit, title: String? = null, content: 
 internal fun SheetScope.Group(
     label: String? = null,
     icons: Boolean = true,
+    iconWidth: Dp = 24.dp,
     content: @Composable SheetScope.() -> Unit,
 ) {
     if (label != null) {
@@ -162,7 +163,8 @@ internal fun SheetScope.Group(
         Spacer(Modifier.height(12.dp))
     }
     Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(Radius.card)).background(Colors.surface)) {
-        GroupRows(this@Group, if (icons) ICON_INSET else 16.dp, content)
+        val inset = if (icons) 32.dp + iconWidth else 16.dp
+        GroupRows(this@Group, inset, content)
     }
 }
 
@@ -180,7 +182,7 @@ private fun GroupRows(scope: SheetScope, inset: Dp, content: @Composable SheetSc
             var y = 0
             rows.forEachIndexed { i, row ->
                 if (i > 0) {
-                    divider[i - 1].place(inset.roundToPx(), y)
+                    divider[i - 1].placeRelative(inset.roundToPx(), y)
                     y += line
                 }
                 row.place(0, y)
@@ -190,11 +192,8 @@ private fun GroupRows(scope: SheetScope, inset: Dp, content: @Composable SheetSc
     }
 }
 
-/** Where a row's text starts when it has an icon: the margin, the 24 dp slot and its gap. */
-private val ICON_INSET = 56.dp
-
 /**
- * One row of a sheet: an icon in a 24 dp slot, the label, a detail or a check at the end. The row is
+ * One row of a sheet: an optional leading icon, the label, a detail or a check at the end. The row is
  * 56 dp high, the platform's one-line list item. A group's rows either all have icons or none do,
  * so their labels share one keyline.
  *
@@ -210,6 +209,7 @@ internal fun SheetScope.SheetItem(
     icon: Int? = null,
     keepOpen: Boolean = false,
     keepPathEnd: Boolean = false,
+    leading: (@Composable () -> Unit)? = null,
     onClick: () -> Unit,
 ) {
     Row(
@@ -218,10 +218,12 @@ internal fun SheetScope.SheetItem(
             .padding(horizontal = 16.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (icon != null) {
+        if (leading != null) {
+            leading()
+        } else if (icon != null) {
             Glyph(icon, if (color == Colors.ink) Colors.muted else color, size = 24.dp)
-            Spacer(Modifier.width(16.dp))
         }
+        if (leading != null || icon != null) Spacer(Modifier.width(16.dp))
         SingleLineLabel(
             label,
             color = color,
