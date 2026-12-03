@@ -16,32 +16,58 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // singleTask covers normal launches; the process gate also guards exceptional intent
+        // flags/task recreation. Do not even instantiate a second RexViewModel.
+        if (!activityOwners.claim(this)) {
+            if (savedInstanceState == null) activityOwners.current?.acceptAlert(intent)
+            finish()
+            return
+        }
         enableEdgeToEdge()
         // The journal that holds the last few hours, a recording the last process left running (a
         // bug that kills the app is the one worth recording), and the crash handler that writes a
         // failure into it before the app goes.
         Diagnostics.install(this)
         // A tapped alert opens its pane; a recreated activity has already acted on its intent.
-        if (savedInstanceState == null) Alerts.consume(intent)?.let(model::openAlert)
+        if (savedInstanceState == null) acceptAlert(intent)
         setContent { RexPocketApp(model) }
+    }
+
+    private fun acceptAlert(intent: Intent) {
+        if (activityOwners.current === this && !isFinishing && !isDestroyed) {
+            Alerts.consume(intent)?.let(model::openAlert)
+        }
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        Alerts.consume(intent)?.let(model::openAlert)
+        setIntent(intent)
+        activityOwners.current?.acceptAlert(intent)
     }
 
     // Leaving the app is the usual trigger for a tunnel that has to find its way back, so the
     // moment it happens belongs in the diagnostics next to the node's own log.
     override fun onStart() {
         super.onStart()
-        Diagnostics.event(LIFECYCLE_TAG, "foreground")
+        if (activityOwners.current === this) Diagnostics.event(LIFECYCLE_TAG, "foreground")
     }
 
     override fun onStop() {
-        Diagnostics.event(LIFECYCLE_TAG, "background")
+        if (activityOwners.current === this) Diagnostics.event(LIFECYCLE_TAG, "background")
         super.onStop()
     }
+
+    override fun onDestroy() {
+        try {
+            // A finishing activity's ViewModelStore clears during this call. Its teardown is
+            // registered before a new Activity can claim the process gate on Main.
+            super.onDestroy()
+        } finally {
+            activityOwners.release(this)
+        }
+    }
 }
+
+private val activityOwners = ActivityOwnerGate<MainActivity>()
 
 private const val LIFECYCLE_TAG = "RexPocketLife"

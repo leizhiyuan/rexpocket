@@ -3,6 +3,16 @@
     <string name="app_name">RexPocket</string>
 
     <string name="home_no_hosts">还没有主机</string>
+    <string name="host_filter_title">筛选主机</string>
+    <string name="host_filter_all">全部主机</string>
+    <string name="host_filter_online">在线主机</string>
+    <string name="host_filter_selected">已选主机</string>
+    <string name="host_filter_choose">手动选择主机</string>
+    <string name="host_filter_count">%1$d / %2$d</string>
+    <string name="host_filter_hint">隐藏主机不会断开连接，也不会关闭后台提醒。</string>
+    <string name="host_filter_no_online">当前没有在线主机</string>
+    <string name="host_filter_no_selected">未选择任何主机</string>
+    <string name="host_filter_reset">重置筛选</string>
     <string name="home_no_hosts_body">在电脑上只对信任的网络开放：\nrex server start --extra-listen :7297 --allow-anonymous\n然后把 IP 加到这里。明文连接拥有这台 Rex 的全部权限。</string>
     <string name="host_transport_plain">明文</string>
     <string name="host_transport_tls">TLS</string>

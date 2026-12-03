@@ -18,6 +18,12 @@ class HomeKeysTest {
     }
 
     @Test
+    fun `opening one host does not mark a matching session on another host busy`() {
+        assertNotEquals(Opening.Existing("host-a", session), Opening.Existing("host-b", session))
+        assertNotEquals(Opening.New("host-a"), Opening.New("host-b"))
+    }
+
+    @Test
     fun `a row keeps its key while the list is rebuilt`() {
         assertEquals(sessionRowKey("host-a", session), sessionRowKey("host-a", session))
         assertEquals(tabsRowKey("host-a", session), tabsRowKey("host-a", session))

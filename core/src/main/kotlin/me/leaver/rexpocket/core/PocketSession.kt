@@ -1,6 +1,7 @@
 package me.leaver.rexpocket.core
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -25,6 +26,8 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -75,6 +78,8 @@ data class PocketState(
     val owning: Boolean = false,
     /** True after the pane was handed back to the desktop, so taking it again has to be asked for. */
     val released: Boolean = false,
+    /** Pane status RPCs that completed for this control connection, including empty status. */
+    val statusKnown: Set<String> = emptySet(),
 ) {
     val workingDirectory: WorkingDirectory? get() = view?.focusedBlock()?.id?.let { directories[it] }
     val pwd: String? get() = workingDirectory?.path
@@ -97,6 +102,8 @@ class PocketSession(
     private val httpFactory: () -> OkHttpClient = { RexClient.defaultHttp(socksPort) },
     /** Uploads speak API revision 11 on their own connection, so the live one keeps its contract. */
     private val uploadClientFactory: () -> RexClient = { RexClient(httpFactory(), apiRevision = FileUpload.API_REVISION) },
+    /** Optional shared cap on simultaneous control handshakes across monitored hosts. */
+    private val dialLimiter: Semaphore? = null,
     private val clientFactory: () -> RexClient = { RexClient(httpFactory()) },
 ) {
     private val _state = MutableStateFlow(PocketState(sessions = cachedSessions))
@@ -105,6 +112,10 @@ class PocketSession(
     private val clientRef = AtomicReference<RexClient?>(null)
     private val sizeRef = AtomicReference(TermSize(80, 24, 8, 16))
     private var ownedBlock: String? = null
+    // A recorded claim is not necessarily acknowledged by Rex.
+    private var claimConfirmed = false
+    // Ownership probes run outside the ownership lock. A late probe cannot undo a newer take.
+    private val claimEpoch = java.util.concurrent.atomic.AtomicLong()
     /** The client this phone was when it took [ownedBlock]: each control connection is a new one. */
     @Volatile private var ownerClient: String? = null
     /** Session [ownedBlock] lives in; it can differ from the active one right after a switch. */
@@ -118,6 +129,28 @@ class PocketSession(
 
     /** Serializes owning and disowning, so a release cannot be undone by a take that is in flight. */
     private val ownership = Mutex()
+    // Layout creation and user key bindings may create claims other than the explicit pane.
+    // Guard this set with ownership; it belongs to the current control connection.
+    private val possibleImplicitClaims = mutableSetOf<String>()
+    // client.key can execute configured Lua, which is not limited to the key's session.
+    // This flag is protected by ownership and remains set until the client is swept or abandoned.
+    private var possibleScriptClaims = false
+
+    // Serialize structural snapshots and event application on this host only. Other hosts have
+    // independent locks. A delayed attach/view cannot resurrect a session removed by an event.
+    private val structure = Mutex()
+    private val attachSequences = mutableMapOf<String, Long>()
+    private var listSequence: Long? = null
+
+    private fun covered(sid: String, seq: Long?, membership: Boolean = false): Boolean {
+        if (seq == null) return false
+        return (attachSequences[sid]?.let { seq <= it } == true) ||
+            (membership && listSequence?.let { seq <= it } == true)
+    }
+
+    private fun rememberAttachSequence(sid: String, seq: Long?) {
+        if (seq != null) attachSequences[sid] = maxOf(attachSequences[sid] ?: Long.MIN_VALUE, seq)
+    }
 
     /**
      * Each pane's status records and directory as Rex last reported them. Rex sends a change as an
@@ -142,6 +175,7 @@ class PocketSession(
 
     private class StatusReadUpdates {
         val events = mutableSetOf<String>()
+        val programRecordIds = mutableSetOf<String>()
         var processCwdChanged = false
     }
 
@@ -153,7 +187,11 @@ class PocketSession(
 
     private var lastResize: TermSize? = null
     private var preferred: String? = null
+    // The runner and terminal retirement can race with a reconnect handshake. Clearing a token
+    // must also prevent an abandoned handshake from storing it again.
+    private val resumeLock = Any()
     private var reconnectToken: String? = null
+    private var abandonedClient: RexClient? = null
     private val ready = CompletableDeferred<Unit>()
     private var runner: Job? = null
     @Volatile private var runnerScope: CoroutineScope? = null
@@ -175,8 +213,12 @@ class PocketSession(
      * the order, and nothing else waits on it, so input never queues behind another call.
      */
     private val input = Channel<InputCall>(Channel.UNLIMITED)
+    private val inputGeneration = java.util.concurrent.atomic.AtomicLong()
+    private val inputDispatch = Mutex()
 
     private class InputCall(val method: String, val payload: JSONObject) {
+        var generation: Long = 0
+        var connection: RexClient? = null
         val done = CompletableDeferred<Unit>()
     }
 
@@ -208,17 +250,22 @@ class PocketSession(
                     if (!isActive) break
                     trace("connection ended: " + generateSequence(e as Throwable) { it.cause }.joinToString(" <- ") { "${it.javaClass.simpleName}: ${it.message}" })
                     // A connection that was up starts over from the shortest wait.
-                    if (_state.value.phase == Phase.Live) backoff = MIN_BACKOFF_MS
+                    if (_state.value.phase == Phase.Live || _state.value.phase == Phase.Reconnecting) backoff = MIN_BACKOFF_MS
                     _state.update {
                         it.copy(
-                            phase = if (it.phase == Phase.Live) Phase.Reconnecting else Phase.Connecting,
+                            phase = if (it.phase == Phase.Live || it.phase == Phase.Reconnecting) Phase.Reconnecting else Phase.Connecting,
                             problem = e.toProblem(),
                         )
                     }
-                    val woken = withTimeoutOrNull(backoff) { retry.receive() } != null
-                    backoff = if (woken) MIN_BACKOFF_MS else (backoff * 2).coerceAtMost(MAX_BACKOFF_MS)
                     // A wrong key or an unconfirmed host key stays wrong until the person changes it.
-                    if (e.isFatalConnectionProblem()) break
+                    if (e.isFatalConnectionProblem()) {
+                        _state.update { it.copy(phase = Phase.Failed) }
+                        break
+                    }
+                    val jitter = if (dialLimiter == null) 0L
+                        else kotlin.random.Random.nextLong(0, maxOf(1L, backoff / 4))
+                    val woken = withTimeoutOrNull(backoff + jitter) { retry.receive() } != null
+                    backoff = if (woken) MIN_BACKOFF_MS else (backoff * 2).coerceAtMost(MAX_BACKOFF_MS)
                 }
             }
         }
@@ -301,13 +348,202 @@ class PocketSession(
      */
     suspend fun stop() {
         val job = runner
-        runner = null
         releasedBlocks.clear()
         job?.cancel()
-        // Clearing clientRef first would skip the disown, so the join comes first.
-        if (job != null) withTimeoutOrNull(4_000) { job.join() }
+        // A caller may be about to close the transport or replace this host. An elapsed
+        // cleanup budget is not proof the old runner has stopped. Abort its control socket
+        // to wake pending RPCs, then join the runner before allowing transport disposal.
+        if (job != null && withTimeoutOrNull(4_000) { job.join(); true } != true) {
+            abandonControl(clientRef.get())
+            job.join()
+        }
+        if (runner === job) runner = null
         clientRef.getAndSet(null)?.close()
         _state.update { it.copy(phase = Phase.Idle, resumed = false) }
+    }
+
+    /**
+     * Called after the terminal collector stops, without closing the control socket.
+     * Unlike Release, navigating away does not mark a pane as explicitly released.
+     */
+    suspend fun deactivateTerminal() {
+        // New UI actions have already been fenced by the coordinator. Do not dispatch queued
+        // input from the retired terminal. An RPC already sent cannot be recalled.
+        inputGeneration.incrementAndGet()
+        val inputClient = clientRef.get()
+        val drained = withTimeoutOrNull(2_000) { inputDispatch.withLock { true } } == true
+        if (!drained && inputClient != null && clientRef.get() === inputClient) {
+            // Abort before waiting for ownership: a key binding may be holding ownership while
+            // awaiting the same missing reply.
+            abandonControl(inputClient)
+            trace("retired terminal: input acknowledgement uncertain; abandoned control client")
+        }
+        ownership.withLock {
+            releaseAllClaims(clientRef.get())
+            _state.update { st ->
+                st.copy(owning = false, released = st.view?.focusedBlock()?.id?.let { it in releasedBlocks } ?: false)
+            }
+        }
+    }
+
+    /** Caller holds ownership. Release explicit and potentially implicit claims, not other clients' claims. */
+    private suspend fun releaseAllClaims(client: RexClient?, keepSession: String? = state.value.activeSessionId) {
+        if (possibleScriptClaims) {
+            // A Lua key binding can have attached or claimed a different session, including
+            // one not yet published by the event collector. Enumerate the SERVER's sessions,
+            // not the cached view. Detaching is a no-op for sessions we never joined.
+            val confirmed = client != null && sweepScriptClaims(client, keepSession)
+            if (!confirmed) {
+                abandonControl(client)
+                trace("retired scripted client: cross-session release unconfirmed; discarded resume token")
+            }
+            possibleScriptClaims = false
+            possibleImplicitClaims.clear()
+            clearTrackedClaim()
+            return
+        }
+        releaseTrackedClaim(client)
+        val sessions = possibleImplicitClaims.toList()
+        for (sid in sessions) {
+            val released = if (client == null) false else withTimeoutOrNull(2_500) {
+                repeat(2) {
+                    try {
+                        // No block_ids: Rex releases every claim this client has in this session,
+                        // including claims not yet present in the local view.
+                        client.call("session.disown_block", JSONObject().put("session_id", sid), timeoutMs = 1_000)
+                        return@withTimeoutOrNull true
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: RexCallException) {
+                        if (e.code == "session_not_found") return@withTimeoutOrNull true
+                    } catch (_: Exception) {
+                    }
+                    delay(100)
+                }
+                false
+            } == true
+            if (!released) {
+                abandonControl(client)
+                trace("retired session $sid: implicit claims unconfirmed; discarded resume token")
+                break
+            }
+        }
+        possibleImplicitClaims.clear()
+    }
+
+    /**
+     * Caller holds ownership, after input/actions are fenced and outstanding calls have settled.
+     * Preserve attach_all monitoring and (if it still exists) the selected attachment.
+     * The total budget is bounded even for a slow server or a very large session list.
+     * A server without detach support, or a malformed/failed response, forces a fresh client.
+     */
+    private suspend fun sweepScriptClaims(client: RexClient, keepSession: String?): Boolean =
+        withTimeoutOrNull(5_000) {
+            try {
+                val response = client.call("session.list", timeoutMs = 1_500)
+                val sessions = response.getJSONArray("sessions")
+                if (sessions.length() > 128) return@withTimeoutOrNull false
+                val ids = (0 until sessions.length()).map {
+                    val id = sessions.getJSONObject(it).get("session_id") as? String
+                    require(!id.isNullOrBlank()) { "Invalid session ID in release sweep" }
+                    id
+                }.distinct()
+                // Drop all other individual attachments, without stopping global subscription.
+                for (sid in ids) {
+                    if (sid == keepSession) continue
+                    client.call("session.detach", JSONObject().put("session_id", sid), timeoutMs = 1_200)
+                }
+                if (keepSession != null && keepSession in ids) {
+                    try {
+                        client.call("session.disown_block", JSONObject().put("session_id", keepSession),
+                            timeoutMs = 1_200)
+                    } catch (e: RexCallException) {
+                        if (e.code != "session_not_found") throw e
+                    }
+                }
+                true
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                trace("script release sweep failed: ${e.message}")
+                false
+            }
+        } == true
+
+    private fun clearTrackedClaim() {
+        claimEpoch.incrementAndGet()
+        ownedBlock = null
+        ownedSession = null
+        ownerClient = null
+        claimConfirmed = false
+        lastResize = null
+    }
+
+    /** Called under ownership. A successful disown is preferable to any control reconnect. */
+    private suspend fun releaseTrackedClaim(client: RexClient?) {
+        val block = ownedBlock ?: return
+        val sid = ownedSession ?: return
+        val released = if (client == null) false else withTimeoutOrNull(2_500) {
+            repeat(2) {
+                try {
+                    client.call(
+                        "session.disown_block",
+                        JSONObject().put("session_id", sid).put("block_ids", JSONArray().put(block)),
+                        timeoutMs = 1_000,
+                    )
+                    return@withTimeoutOrNull true
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: RexCallException) {
+                    // bad_request can also mean the client is not attached. It is NOT confirmation.
+                    if (e.code in setOf("not_found", "session_not_found")) return@withTimeoutOrNull true
+                    if (e.code == "bad_request") {
+                        // Only treat a bad_request as settled if the authoritative view no longer
+                        // contains that pane (a close event may not have arrived yet).
+                        try {
+                            // A detached block is absent from session.view but still exists.
+                            val list = client.call("session.list_blocks",
+                                JSONObject().put("session_id", sid), timeoutMs = 500).optJSONArray("blocks")
+                            if (list != null && (0 until list.length()).all {
+                                    list.optJSONObject(it)?.optNullableString("block_id") != null &&
+                                        list.optJSONObject(it)?.optNullableString("block_id") != block
+                                }) return@withTimeoutOrNull true
+                        } catch (cancel: CancellationException) {
+                            throw cancel
+                        } catch (missing: RexCallException) {
+                            if (missing.code in setOf("not_found", "session_not_found")) return@withTimeoutOrNull true
+                        } catch (_: Exception) {
+                        }
+                    }
+                } catch (_: Exception) {
+                }
+                delay(100)
+            }
+            false
+        } == true
+        if (!released) {
+            // Rex restores ownership on a resumed client. Never resume a client whose release was
+            // not confirmed. The server transfers ownership when it detects the lost connection.
+            abandonControl(client)
+            trace("retired pane $block: disown unconfirmed; discarded resume token")
+        }
+        clearTrackedClaim()
+    }
+
+    private fun abandonControl(expected: RexClient?) {
+        val abandoned = synchronized(resumeLock) {
+            val current = clientRef.get()
+            if (expected != null && current !== expected) return
+            reconnectToken = null
+            abandonedClient = current
+            attached.value = false
+            // Publish the loss before an opener waiting for Live can proceed.
+            _state.update { if (it.phase == Phase.Live) it.copy(phase = Phase.Reconnecting, owning = false) else it }
+            current
+        }
+        // An abort also handles a handshake still in progress.
+        abandoned?.abort()
+        retry.trySend(Unit)
     }
 
     fun setSize(cols: Int, rows: Int, cellWidthPx: Int, cellHeightPx: Int) {
@@ -330,28 +566,37 @@ class PocketSession(
      * so the terminal never shows another pane first, and one focus call moves the tab and the pane.
      */
     suspend fun openSession(sessionId: String, rememberedBlock: String? = null, windowId: String? = null) {
-        preferred = sessionId
-        // The pane left behind goes back to the desktop, or it stays at the phone's size.
-        if (ownedSession != sessionId) disownQuietly()
-        // Released panes stay released across sessions; only the shown pane's state is reset here.
-        _state.update { it.copy(owning = false, released = false) }
-        val payload = rpc("session.attach", JSONObject().put("session_id", sessionId))
-        var view = parseView(payload.getJSONObject("view"))
-        // The phone's own place: the asked-for tab, else where it was last time. Rex's focus is not
-        // moved, so opening a tab here leaves the desktop on whatever it is showing.
-        val pane = view.paneToShow(rememberedBlock ?: places[sessionId], windowId)
-        if (pane != null) places[sessionId] = pane.id
-        view = view.placedAt(places[sessionId])
-        // applyView only replaces the shown view when this session is already active.
-        // Opening another session has to force it, or the old view stays on screen.
-        applyView(view)
-        _state.update {
-            it.copy(
-                activeSessionId = sessionId,
-                view = view,
-                views = if (view.sessionId.isEmpty()) it.views else it.views + (view.sessionId to view),
-                sessions = mergeSession(it.sessions, ListedSession(sessionId, view.label)),
-            )
+        val client = liveClient()
+        ownership.withLock {
+            requireCurrent(client)
+            if (ownedSession != sessionId) releaseAllClaims(client)
+        }
+        structure.withLock {
+            requireCurrent(client)
+            val reply = mutationCall(client, "session.attach", JSONObject().put("session_id", sessionId))
+            requireCurrent(client)
+            val fromRex = parseView(reply.payload.getJSONObject("view"))
+            if (fromRex.sessionId != sessionId) throw NotReadyException("Rex returned a different session")
+            val previous = state.value.views[sessionId]
+            // Do not force an older attach view back over a newer accepted view.
+            val older = reply.sequence?.let { seq -> attachSequences[sessionId]?.let { seq < it } } == true
+            val view = if (previous != null && (older || fromRex.revision < previous.revision)) previous else fromRex
+            if (older && previous == null) throw NotReadyException("Session changed while attaching")
+            val pane = view.paneToShow(rememberedBlock ?: places[sessionId], windowId)
+            if (pane != null) places[sessionId] = pane.id
+            val placed = view.placedAt(places[sessionId])
+            val removed = previous?.allBlocks()?.map { it.id }.orEmpty()
+            rememberAttachSequence(sessionId, reply.sequence)
+            preferred = sessionId
+            _state.update {
+                it.copy(
+                    owning = false, released = false, activeSessionId = sessionId, view = placed,
+                    views = it.views + (sessionId to placed),
+                    sessions = mergeSession(it.sessions, ListedSession(sessionId, placed.label)),
+                )
+            }
+            forgetRemovedBlocks(removed)
+            statusWake.trySend(Unit)
         }
     }
 
@@ -369,10 +614,16 @@ class PocketSession(
             ),
         )
         if (!label.isNullOrBlank()) body.put("label", label.trim())
-        val payload = rpc("session.create", body)
-        val id = payload.getString("session_id")
-        val createdLabel = label?.trim().takeUnless { it.isNullOrEmpty() } ?: id
-        _state.update { it.copy(sessions = mergeSession(it.sessions, ListedSession(id, createdLabel))) }
+        val client = liveClient()
+        val id = structure.withLock {
+            requireCurrent(client)
+            val payload = mutationCall(client, "session.create", body).payload
+            requireCurrent(client)
+            val created = payload.getString("session_id")
+            val createdLabel = label?.trim().takeUnless { it.isNullOrEmpty() } ?: created
+            _state.update { it.copy(sessions = mergeSession(it.sessions, ListedSession(created, createdLabel))) }
+            created
+        }
         openSession(id)
     }
 
@@ -428,9 +679,14 @@ class PocketSession(
      * pane from each other, resizing it every time.
      */
     suspend fun focusBlock(blockId: String) {
-        val sid = requireSession()
-        places[sid] = blockId
-        showLocally { it.placedAt(blockId) }
+        structure.withLock {
+            val sid = requireSession()
+            if (_state.value.view?.takeIf { it.sessionId == sid }?.allBlocks()?.none { it.id == blockId } != false) {
+                return@withLock
+            }
+            places[sid] = blockId
+            showLocally { it.placedAt(blockId) }
+        }
     }
 
     /** Shows a tab on the phone, on the pane the phone last showed there or the tab's own focus. */
@@ -471,18 +727,18 @@ class PocketSession(
 
     suspend fun destroySession() {
         val sid = requireSession()
-        rpc("session.destroy", JSONObject().put("session_id", sid))
-        _state.update {
-            val rest = it.sessions.filter { s -> s.id != sid }
-            it.copy(
-                sessions = rest,
-                activeSessionId = rest.firstOrNull()?.id,
-                view = null,
-            )
+        val client = liveClient()
+        structure.withLock {
+            requireCurrent(client)
+            mutationCall(client, "session.destroy", JSONObject().put("session_id", sid))
+            requireCurrent(client)
+            dropSession(sid)
         }
-        // Its blocks are gone with it; there is nothing left to disown.
-        ownedBlock = null
-        ownedSession = null
+        // Its blocks are gone with it; never clear a claim belonging to another session.
+        ownership.withLock {
+            possibleImplicitClaims -= sid
+            if (ownedSession == sid) clearTrackedClaim()
+        }
         val next = _state.value.activeSessionId
         if (next != null) openSession(next)
     }
@@ -612,7 +868,12 @@ class PocketSession(
 
     /** Queues [call] behind everything typed before it; the result completes once Rex has it. */
     private fun input(call: InputCall): CompletableDeferred<Unit> {
-        if (clientRef.get() == null) throw NotReadyException("Not connected yet")
+        val client = clientRef.get() ?: throw NotReadyException("Not connected yet")
+        if (!attached.value || state.value.phase != Phase.Live) throw NotReadyException("Not connected yet")
+        // Bind queued input to the exact control client as well as the terminal generation.
+        // An enqueue racing the old connection's final drain must never reach a new client.
+        call.connection = client
+        call.generation = inputGeneration.get()
         input.trySend(call)
         return call.done
     }
@@ -634,7 +895,8 @@ class PocketSession(
                 var length = first.data().length.toLong()
                 while (length < limit) {
                     val next = input.tryReceive().getOrNull() ?: break
-                    if (next.isWrite() && next.target() == first.target()) {
+                    if (next.connection === first.connection && next.generation == first.generation &&
+                        next.isWrite() && next.target() == first.target()) {
                         batch += next
                         length += next.data().length
                     } else {
@@ -645,11 +907,25 @@ class PocketSession(
                 }
             }
             try {
-                if (first.isWrite()) {
-                    val text = if (batch.size == 1) first.data() else batch.joinToString("") { it.data() }
-                    client.writeTerminal(first.payload, text)
-                } else {
-                    client.call(first.method, first.payload)
+                inputDispatch.withLock {
+                    fun current() = first.connection === client &&
+                        clientRef.get() === client && attached.value &&
+                        first.generation == inputGeneration.get()
+                    if (!current()) throw NotReadyException("Terminal input was cancelled by navigation")
+                    if (first.isWrite()) {
+                        val text = if (batch.size == 1) first.data() else batch.joinToString("") { it.data() }
+                        client.writeTerminal(first.payload, text, ::current)
+                    } else if (first.method == "client.key") {
+                        // Configured Lua may mutate attachments/claims in ANY session; the
+                        // reply's handled flag is not proof that no such mutation happened.
+                        ownership.withLock {
+                            if (!current()) throw NotReadyException("Terminal input was cancelled by navigation")
+                            possibleScriptClaims = true
+                            mutationCall(client, first.method, first.payload)
+                        }
+                    } else {
+                        client.call(first.method, first.payload)
+                    }
                 }
                 batch.forEach { it.done.complete(Unit) }
             } catch (e: CancellationException) {
@@ -670,36 +946,85 @@ class PocketSession(
 
     private suspend fun runConnection() {
         val client = clientFactory()
-        clientRef.set(client)
+        val token = synchronized(resumeLock) {
+            abandonedClient = null
+            clientRef.set(client)
+            reconnectToken
+        }
         // The last failure stays on screen while the next attempt runs: a picker that only says
         // "connecting" while a tunnel is down gives no way to tell retrying from hanging.
         _state.update {
             it.copy(phase = Phase.Connecting, endpointLabel = endpoint.label())
         }
         try {
-            val welcome = client.connect(endpoint, reconnectToken)
-            reconnectToken = welcome.reconnectToken
+            val welcome = if (dialLimiter == null) client.connect(endpoint, token)
+                else dialLimiter.withPermit { client.connect(endpoint, token) }
+            synchronized(resumeLock) {
+                if (abandonedClient === client) throw ConnectionDroppedException("Client retired during handshake", null)
+                reconnectToken = welcome.reconnectToken
+            }
+            // The previous runner has stopped, but an old UI request may still be unwinding.
+            // Reset structural ordering under the same lock used to commit snapshots.
+            structure.withLock {
+                attachSequences.clear()
+                listSequence = null
+            }
             // Events sent while the connection was down are lost, so every pane is read again.
-            statusRead.clear()
-            _state.update { it.copy(clientId = welcome.clientId, resumed = welcome.resumed) }
+            synchronized(statusLock) {
+                statusRead.clear()
+                statusRecords.clear()
+                pwds.clear()
+                processCwds.clear()
+                processHomes.clear()
+                foregrounds.clear()
+                titleOf.clear()
+                reportedDuringRead.clear()
+                _state.update {
+                    it.copy(clientId = welcome.clientId, resumed = welcome.resumed,
+                        view = null, views = emptyMap(), blockStatus = emptyMap(),
+                        directories = emptyMap(), programs = emptyMap(), titles = emptyMap(),
+                        statusKnown = emptySet(), owning = false)
+                }
+            }
             coroutineScope {
-                launch {
+                val bootstrapped = CompletableDeferred<Long?>()
+                launch(start = CoroutineStart.UNDISPATCHED) {
                     client.events.collect { event ->
+                        val snapshotSequence = bootstrapped.await()
+                        val eventSequence = event.sequence
+                        // The server may deliver events before the bootstrap response. Its snapshot
+                        // already includes events at or below the response sequence.
+                        if (snapshotSequence != null && eventSequence != null &&
+                            eventSequence <= snapshotSequence) return@collect
                         try {
-                            onEvent(event)
+                            structure.withLock {
+                                requireCurrent(client)
+                                onEvent(client, event.payload, event.sequence)
+                            }
                         } catch (e: CancellationException) {
                             throw e
                         } catch (e: Exception) {
-                            note(e.toProblem())
+                            // A failed structural update cannot leave the monitor live with an
+                            // indefinitely stale view. Reconnect and obtain a fresh snapshot.
+                            throw ConnectionDroppedException("Event reconciliation failed: ${e.message}", e)
                         }
                     }
                 }
-                bootstrap()
+                val snapshotSequence = try {
+                    structure.withLock { bootstrap(client) }
+                } catch (e: Exception) {
+                    // The server may have partially established attachments before failing.
+                    // The bootstrap contract requires a fresh client, not a resumed one.
+                    abandonControl(client)
+                    throw e
+                }
+                synchronized(resumeLock) {
+                    if (abandonedClient === client) throw ConnectionDroppedException("Client retired during bootstrap", null)
+                    attached.value = true
+                    _state.update { it.copy(phase = Phase.Live, problem = null) }
+                }
+                bootstrapped.complete(snapshotSequence)
                 if (!ready.isCompleted) ready.complete(Unit)
-                _state.update { it.copy(phase = Phase.Live, problem = null) }
-                // bootstrap is what attaches this connection to its session; only after it are pane
-                // calls taken. Panes that came back meanwhile start watching at once.
-                attached.value = true
                 streams.forEach { it.retryNow() }
                 // Framing a long transcript includes JSON escaping and UTF-8 sizing.
                 launch(Dispatchers.Default) { inputLoop(client) }
@@ -710,31 +1035,35 @@ class PocketSession(
             }
         } finally {
             attached.value = false
+            _state.update { if (it.phase == Phase.Live) it.copy(phase = Phase.Reconnecting, owning = false) else it }
             withContext(NonCancellable) {
                 try {
-                    disownQuietly()
+                    ownership.withLock { releaseAllClaims(client, keepSession = null) }
                 } catch (_: Exception) {
+                    abandonControl(client)
                 }
             }
             client.close()
-            if (clientRef.get() === client) clientRef.set(null)
+            synchronized(resumeLock) {
+                if (clientRef.get() === client) clientRef.set(null)
+            }
             // Input typed for this connection is not replayed on the next one: the pane may be gone.
             while (true) {
                 val left = input.tryReceive().getOrNull() ?: break
                 left.done.completeExceptionally(ConnectionDroppedException("Connection dropped before the input was sent", null))
             }
-            ownedBlock = null
             lastResize = null
         }
     }
 
-    private suspend fun bootstrap() {
+    private suspend fun bootstrap(client: RexClient): Long? {
         // 'all' adds block events - a program's status, the shell's directory - which the screen
         // would otherwise have to poll for, one round trip each.
         val body = JSONObject().put("event_scope", "all")
         val preferredId = preferred
         if (!preferredId.isNullOrBlank()) body.put("preferred_session_id", preferredId)
-        val payload = rpc("session.bootstrap", body)
+        val reply = client.callWithSequence("session.bootstrap", body)
+        val payload = reply.payload
         val sessions = parseSessions(payload.optJSONObject("attach_all")?.optJSONArray("sessions"))
         val selected = payload.optJSONObject("selected_session")
         val view = selected?.optJSONObject("view")?.let { parseView(it) }?.let { it.placedAt(places[it.sessionId]) }
@@ -748,81 +1077,95 @@ class PocketSession(
             )
         }
         preferred = active
+        listSequence = reply.sequence
+        if (view != null) rememberAttachSequence(view.sessionId, reply.sequence)
+        return reply.sequence
     }
 
     /**
-     * Fetches the views of [ids], so the home can name their tabs before they are opened. They are
-     * asked for together and after the connection is live: one at a time in front of it, a tailnet
-     * with a second of round trip held the whole app at *Connecting* for a second per session.
+     * Fetches the views of [ids], so the home can name their tabs before they are opened.
+     * Runs after the connection becomes live; different hosts load independently.
      * session.view neither attaches nor moves the desktop's focus.
      */
-    private suspend fun loadSessionViews(ids: List<String>, skip: String? = null) = coroutineScope {
+    private suspend fun loadSessionViews(ids: List<String>, skip: String? = null) {
+        // The structure lock serializes snapshots within a host. Do not queue every view in
+        // front of a user opening a pane. Different hosts still load concurrently.
         for (id in ids) {
             if (id == skip) continue
-            launch { runCatching { refreshView(id) } }
+            try {
+                refreshView(id)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                trace("view $id unavailable: ${e.message}")
+            }
         }
     }
 
-    private suspend fun onEvent(event: JSONObject) {
+    /** Caller holds structure; all structural events are consumed in wire order. */
+    private suspend fun onEvent(client: RexClient, event: JSONObject, seq: Long?) {
         when (event.optString("type")) {
             "session_created" -> {
                 val session = event.optJSONObject("payload")?.optJSONObject("session") ?: return
                 val id = session.optNullableString("session_id") ?: return
+                if (covered(id, seq, membership = true)) return
                 val label = session.optNullableString("label") ?: shortId(id)
                 _state.update { it.copy(sessions = mergeSession(it.sessions, ListedSession(id, label))) }
-                runCatching { refreshView(id) }
+                refreshViewLocked(client, id)
             }
             "session_destroyed" -> {
                 val id = event.optJSONObject("payload")?.optNullableString("session_id")
                     ?: event.optNullableString("session_id")
                     ?: return
-                dropSession(id)
+                if (!covered(id, seq, membership = true)) {
+                    dropSession(id)
+                }
             }
-            "session_moved" -> refreshSessionList()
+            "session_moved" -> {
+                if (seq == null || listSequence?.let { seq > it } != false) refreshSessionListLocked(client)
+            }
             "session_event" -> {
                 val payload = event.optJSONObject("payload") ?: return
                 val sid = payload.optNullableString("session_id") ?: return
                 val inner = payload.optJSONObject("event") ?: return
-                onSessionEvent(sid, inner)
+                onSessionEvent(client, sid, inner, seq)
             }
         }
     }
 
-    private suspend fun onSessionEvent(sid: String, event: JSONObject) {
+    private suspend fun onSessionEvent(client: RexClient, sid: String, event: JSONObject, seq: Long?) {
         val payload = event.optJSONObject("payload") ?: JSONObject()
-        when (event.optString("type")) {
+        val type = event.optString("type")
+        // A layout snapshot does not contain program status, directory or title. Those events
+        // must not be suppressed by the layout watermark.
+        if (type == "block_event") {
+            if (state.value.sessions.any { it.id == sid }) onBlockEvent(payload)
+            return
+        }
+        if (covered(sid, seq, membership = type == "session_destroyed" || type == "session_label_changed")) return
+        when (type) {
             "session_view_changed" -> {
                 val revision = payload.optLong("revision")
                 val known = _state.value.views[sid]?.revision ?: -1
-                if (revision > known) refreshView(sid)
+                if (revision > known) refreshViewLocked(client, sid)
             }
-            "session_label_changed" -> {
-                val label = payload.optNullableString("label") ?: return
-                _state.update {
-                    it.copy(
-                        sessions = it.sessions.map { s -> if (s.id == sid) s.copy(label = label) else s },
-                        view = if (it.view?.sessionId == sid) it.view.copy(label = label) else it.view,
-                    )
-                }
-            }
+            // A queued label event can precede a view we already hold. Ask for the current
+            // view instead of overwriting its label with that event's older payload.
+            "session_label_changed" -> refreshViewLocked(client, sid)
             "session_destroyed" -> dropSession(sid)
-            "block_event" -> onBlockEvent(payload)
             "block_closed" -> {
                 val closed = payload.optNullableString("block_id") ?: event.optNullableString("block_id")
                 if (closed != null) {
                     ownership.withLock {
-                        if (ownedBlock == closed) {
-                            ownedBlock = null
-                            ownedSession = null
-                        }
+                        if (ownedBlock == closed && ownedSession == sid) clearTrackedClaim()
                     }
                     releasedBlocks -= closed
                 }
-                refreshView(sid)
+                refreshViewLocked(client, sid)
             }
             // Which client owns a pane decides its size, so a change here redraws it as owned or not.
             "block_owner_changed", "window_closed", "window_created", "active_window_changed" ->
-                refreshView(sid)
+                refreshViewLocked(client, sid)
         }
     }
 
@@ -834,7 +1177,16 @@ class PocketSession(
         synchronized(statusLock) {
             val reported = reportedDuringRead[block]
             when (name) {
-                "program_status_changed" -> statusRecords[block] = applyStatusEvent(statusRecords[block].orEmpty(), body)
+                "program_status_changed" -> {
+                    statusRecords[block] = applyStatusEvent(statusRecords[block].orEmpty(), body)
+                    reported?.programRecordIds?.add(body.optNullableString("id") ?: "")
+                }
+                "program_status_removed" -> {
+                    val ids = body.optJSONArray("ids") ?: return
+                    val removed = (0 until ids.length()).mapNotNull { ids.optString(it).takeIf(String::isNotBlank) }
+                    statusRecords[block] = statusRecords[block].orEmpty() - removed.toSet()
+                    reported?.programRecordIds?.addAll(removed)
+                }
                 "pwd_changed" -> {
                     val pwd = reportedPwd(body)
                     if (pwd == null) pwds -= block else pwds[block] = pwd
@@ -873,8 +1225,11 @@ class PocketSession(
 
     private fun publishStatus() = synchronized(statusLock) {
         _state.update { st ->
+            val visible = st.views.values.flatMap { it.allBlocks() }.map { it.id }.toSet()
             val summary = LinkedHashMap<String, ProgramRecord>()
-            for ((block, records) in statusRecords) summarizeStatus(records.values.toList())?.let { summary[block] = it }
+            for ((block, records) in statusRecords) if (block in visible) {
+                summarizeStatus(records.values.toList())?.let { summary[block] = it }
+            }
             // A program that reported itself names the pane; otherwise the foreground process does.
             val programs = LinkedHashMap<String, String>()
             for (block in statusRecords.keys + foregrounds.keys) {
@@ -891,14 +1246,34 @@ class PocketSession(
             }
             st.copy(
                 blockStatus = summary,
-                directories = directories,
-                programs = programs,
-                titles = HashMap(titleOf),
+                directories = directories.filterKeys { it in visible },
+                programs = programs.filterKeys { it in visible },
+                titles = titleOf.filterKeys { it in visible },
+                statusKnown = statusRead.intersect(visible),
             )
         }
     }
 
+    private fun forgetRemovedBlocks(blocks: Collection<String>) = synchronized(statusLock) {
+        val visible = _state.value.views.values.flatMap { it.allBlocks() }.map { it.id }.toSet()
+        for (block in blocks) {
+            if (block in visible) continue
+            statusRead -= block
+            statusRecords -= block
+            pwds -= block
+            processCwds -= block
+            processHomes -= block
+            foregrounds -= block
+            titleOf -= block
+            reportedDuringRead -= block
+            releasedBlocks -= block
+        }
+        publishStatus()
+    }
+
     private fun dropSession(id: String) {
+        val removed = _state.value.views[id]?.allBlocks()?.map { it.id }.orEmpty()
+        attachSequences.remove(id)
         _state.update {
             val rest = it.sessions.filter { s -> s.id != id }
             val view = if (it.view?.sessionId == id) null else it.view
@@ -909,28 +1284,53 @@ class PocketSession(
                 activeSessionId = if (it.activeSessionId == id) rest.firstOrNull()?.id else it.activeSessionId,
             )
         }
+        places.remove(id)
+        forgetRemovedBlocks(removed)
     }
 
-    private suspend fun refreshSessionList() {
-        val payload = rpc("session.list", null)
-        val sessions = parseSessions(payload.optJSONArray("sessions"))
-        _state.update { it.copy(sessions = sessions) }
-        val known = _state.value.views.keys
-        loadSessionViews(sessions.map { it.id }.filter { it !in known }, skip = _state.value.activeSessionId)
+    private suspend fun refreshSessionListLocked(client: RexClient) {
+        // attach_all explicitly documents the response sequence as the membership snapshot
+        // watermark. It preserves existing individual attachments.
+        val reply = client.callWithSequence("session.attach_all", JSONObject().put("event_scope", "all"))
+        requireCurrent(client)
+        val sessions = parseSessions(reply.payload.optJSONArray("sessions"))
+        val ids = sessions.map { it.id }.toSet()
+        val oldIds = _state.value.sessions.map { it.id }
+        oldIds.filter { it !in ids }.forEach(::dropSession)
+        listSequence = reply.sequence?.let { maxOf(listSequence ?: Long.MIN_VALUE, it) } ?: listSequence
+        _state.update { st ->
+            val labels = sessions.associate { it.id to it.label }
+            val views = st.views.mapValues { (id, view) -> view.copy(label = labels[id] ?: view.label) }
+            st.copy(sessions = sessions, views = views, view = st.view?.let { views[it.sessionId] })
+        }
+        // Already holding structure: do not launch child requests that need this same mutex.
+        for (session in sessions) if (session.id !in state.value.views) refreshViewLocked(client, session.id)
     }
 
     private suspend fun refreshView(sid: String) {
-        val payload = try {
-            rpc("session.view", JSONObject().put("session_id", sid))
+        val client = liveClient()
+        structure.withLock {
+            requireCurrent(client)
+            if (state.value.sessions.any { it.id == sid }) refreshViewLocked(client, sid)
+        }
+    }
+
+    private suspend fun refreshViewLocked(client: RexClient, sid: String) {
+        val viewPayload = try {
+            client.call("session.view", JSONObject().put("session_id", sid))
         } catch (e: RexCallException) {
             if (e.code == "session_not_found" || e.code == "not_found") {
+                requireCurrent(client)
                 trace("session $sid: ${e.code} during refreshView; dropping")
                 dropSession(sid)
                 return
             }
             throw e
         }
-        applyView(parseView(payload))
+        requireCurrent(client)
+        val view = parseView(viewPayload)
+        if (view.sessionId != sid || state.value.sessions.none { it.id == sid }) return
+        applyView(view)
     }
 
     /**
@@ -946,14 +1346,18 @@ class PocketSession(
 
     private fun applyView(fromRex: SessionView) {
         if (fromRex.sessionId.isEmpty()) return
+        val previous = state.value.views[fromRex.sessionId]
+        if (previous != null && fromRex.revision < previous.revision) return
+        if (state.value.sessions.none { it.id == fromRex.sessionId }) return
         if (fromRex.allBlocks().any { it.id !in statusRead }) statusWake.trySend(Unit)
         // A pane the phone was on that has closed gives the place back to Rex's choice.
         val place = places[fromRex.sessionId]
         if (place != null && fromRex.allBlocks().none { it.id == place }) places.remove(fromRex.sessionId)
         val view = fromRex.placedAt(places[fromRex.sessionId])
+        val oldBlocks = _state.value.views[view.sessionId]?.allBlocks()?.map { it.id }.orEmpty()
         _state.update {
             val known = it.views[view.sessionId]?.revision ?: -1
-            if (view.revision < known) return@update it
+            if (view.revision < known || it.sessions.none { session -> session.id == view.sessionId }) return@update it
             val views = it.views + (view.sessionId to view)
             val active = it.activeSessionId == view.sessionId || it.activeSessionId == null
             it.copy(
@@ -963,6 +1367,7 @@ class PocketSession(
                 sessions = mergeSession(it.sessions, ListedSession(view.sessionId, view.label)),
             )
         }
+        forgetRemovedBlocks(oldBlocks)
     }
 
     /**
@@ -973,17 +1378,26 @@ class PocketSession(
     fun watchPane(blockId: String): Flow<TerminalFeed> = flow {
         if (blockId.isBlank()) return@flow
         var backoff = MIN_BACKOFF_MS
+        var targetSession = _state.value.activeSessionId
         while (true) {
             // A data connection needs a ticket from the control connection: while that one is down,
             // asking for a pane only spins. This waits for it to come back.
-            val live = _state.first { it.phase == Phase.Live }
+            val live = _state.first {
+                it.phase == Phase.Live && (it.activeSessionId == null ||
+                    targetSession?.let { sid -> it.activeSessionId != sid } == true ||
+                    it.view?.sessionId == it.activeSessionId)
+            }
             val sid = live.activeSessionId
+            if (targetSession != null && sid != targetSession) return@flow
             if (sid == null) {
                 // Nothing to watch until a session is open; the connection may still be coming up.
                 delay(backoff)
                 backoff = (backoff * 2).coerceAtMost(PANE_RETRY_MAX_MS)
                 continue
             }
+            targetSession = sid
+            val view = live.view ?: return@flow
+            if (view.sessionId != sid || view.allBlocks().none { it.id == blockId }) return@flow
             try {
                 coroutineScope {
                     // The picture is what the person is waiting for, so its stream is asked for at
@@ -992,7 +1406,7 @@ class PocketSession(
                     // ticket and a pane call need, and a refusal here costs the stream its whole
                     // retry cycle - the wait a pane used to sit through after the app came back.
                     attached.first { it }
-                    launch {
+                    val ownerJob = launch {
                         // A pane is taken on sight, unless the user handed this one back: then it
                         // stays the desktop's until they ask for it again - every time it is shown.
                         if (blockId in releasedBlocks) {
@@ -1009,6 +1423,7 @@ class PocketSession(
                     try {
                         stream.feeds().collect { emit(it) }
                     } finally {
+                        ownerJob.cancel()
                         streams -= stream
                         stream.close()
                     }
@@ -1042,7 +1457,8 @@ class PocketSession(
             val size = sizeRef.get()
             // A released pane is the desktop's, at the desktop's size. Sending ours would resize it
             // behind the user's back, which is the one thing release promises not to do.
-            if (blockId in releasedBlocks) {
+            if (blockId in releasedBlocks || !_state.value.owning ||
+                _state.value.activeSessionId != sid || _state.value.view?.focusedBlock()?.id != blockId) {
                 delay(RELEASE_WAIT_MS)
                 continue
             }
@@ -1095,30 +1511,15 @@ class PocketSession(
 
     private suspend fun ensureOwned(sid: String, block: String) {
         ownership.withLock {
+            liveClient()
+            if (state.value.activeSessionId != sid) throw NotReadyException("Terminal session changed")
             if (block in releasedBlocks) {
                 markReleased()
                 return@withLock
             }
-            if (ownedBlock == block && ownedSession == sid) {
+            if (ownedBlock == block && ownedSession == sid && claimConfirmed) {
                 markOwned()
                 return@withLock
-            }
-            // The pane left behind goes back to the desktop before the new one is taken.
-            val previous = ownedBlock
-            val previousSession = ownedSession
-            if (previous != null && previous != block) {
-                try {
-                    rpc(
-                        "session.disown_block",
-                        JSONObject().put("session_id", previousSession ?: sid).put("block_ids", JSONArray().put(previous)),
-                    )
-                } catch (e: RexCallException) {
-                    // A closed pane or destroyed session has nothing left to hand back; clear it and still take the new one.
-                    if (e.code != "bad_request" && e.code != "not_found" && e.code != "session_not_found") throw e
-                    trace("pane $previous: disown skipped (${e.code}: ${e.message})")
-                }
-                ownedBlock = null
-                ownedSession = null
             }
             takePaneLocked(sid, block)
         }
@@ -1135,29 +1536,36 @@ class PocketSession(
             markReleased()
             return
         }
-        rpc(
-            "session.own_block",
+        val client = liveClient()
+        if (state.value.activeSessionId != sid) throw NotReadyException("Terminal session changed")
+        if (ownedBlock != block || ownedSession != sid) {
+            releaseAllClaims(client, keepSession = sid)
+        }
+        requireCurrent(client)
+        if (state.value.phase != Phase.Live || state.value.activeSessionId != sid) {
+            throw NotReadyException("Retired terminal target")
+        }
+        // Record the claim before dispatch. A timeout or cancellation cannot prove that Rex did
+        // not process own_block; retirement must still attempt to disown this exact pane.
+        claimEpoch.incrementAndGet()
+        ownedBlock = block
+        ownedSession = sid
+        ownerClient = client.welcome?.clientId
+        claimConfirmed = false
+        mutationCall(
+            client, "session.own_block",
             JSONObject()
                 .put("session_id", sid)
                 .put("block_ids", JSONArray().put(block))
                 .put("mode", "take"),
         )
-        // A release can land while own_block is on its way; it wins, so the pane goes straight back.
         if (block in releasedBlocks) {
-            rpc(
-                "session.disown_block",
-                JSONObject().put("session_id", sid).put("block_ids", JSONArray().put(block)),
-            )
-            ownedBlock = null
-            ownedSession = null
-            lastResize = null
+            releaseTrackedClaim(client)
             markReleased()
             return
         }
-        ownedBlock = block
-        ownedSession = sid
-        ownerClient = _state.value.clientId
-        // The new owner has to ask for its size again; Rex does not carry the old one over.
+        claimConfirmed = true
+        claimEpoch.incrementAndGet()
         lastResize = null
         markOwned()
     }
@@ -1168,20 +1576,20 @@ class PocketSession(
      * release outlives this screen; it belongs to the pane until Take over.
      */
     suspend fun releasePane() {
-        val sid = ownedSession ?: requireSession()
-        val block = ownedBlock ?: requireBlock().second
+        val (sid, block) = requireBlock()
         trace("pane $block: release asked")
         // Marked before the lock, so an own_block already in flight sees it and gives the pane back.
         releasedBlocks.add(block)
         markReleased()
         ownership.withLock {
-            rpc(
-                "session.disown_block",
-                JSONObject().put("session_id", sid).put("block_ids", JSONArray().put(block)),
-            )
-            if (ownedBlock == block) {
-                ownedBlock = null
-                ownedSession = null
+            if (possibleScriptClaims || possibleImplicitClaims.isNotEmpty()) {
+                releaseAllClaims(clientRef.get(), keepSession = sid)
+            } else if (ownedBlock == block && ownedSession == sid) {
+                releaseTrackedClaim(clientRef.get())
+            } else {
+                // No tracked claim on this pane; explicitly leaving its line is still safe.
+                rpc("session.disown_block", JSONObject().put("session_id", sid)
+                    .put("block_ids", JSONArray().put(block)))
             }
             lastResize = null
             markReleased()
@@ -1213,68 +1621,97 @@ class PocketSession(
      * resize that left the program's prompt half drawn. The phone then shows the desktop's screen,
      * like a released pane, and Take over asks for it again.
      */
+    private data class OwnerProbe(
+        val client: RexClient,
+        val epoch: Long,
+        val hadIt: Boolean,
+        val ownedBy: String?,
+    )
+
+    private fun probeStillCurrent(probe: OwnerProbe, sid: String, block: String): Boolean {
+        val st = state.value
+        return clientRef.get() === probe.client && claimEpoch.get() == probe.epoch &&
+            attached.value && st.phase == Phase.Live && st.activeSessionId == sid &&
+            st.view?.takeIf { it.sessionId == sid }?.allBlocks()?.any { it.id == block } == true &&
+            block !in releasedBlocks
+    }
+
     private suspend fun ownershipLoop(sid: String, blockId: String) {
         var wait = 0L
         while (true) {
-            // Nothing to keep while nobody is looking; this asks Rex a question every few seconds.
             active.first { it }
-            // The owner of a terminal is asked of the terminal itself: the view of a session does not
-            // always follow an owner change, and a stale answer here means a pane that stays clipped.
-            // A released pane is the desktop's on purpose; the loop still watches, so the button
-            // can say who holds it, but it never takes it back on its own.
             if (blockId in releasedBlocks) {
-                if (_state.value.owning || !_state.value.released) markReleased()
+                if (state.value.activeSessionId == sid && state.value.view?.focusedBlock()?.id == blockId) {
+                    if (state.value.owning || !state.value.released) markReleased()
+                }
                 delay(OWNERSHIP_CHECK_MS)
                 continue
             }
-            val mine = _state.value.clientId
-            // Only a pane this connection took can be taken from it. A new connection is a new
-            // client to Rex, which owns nothing yet: the pane it finds held by the client this phone
-            // was before is taken again, not handed to "the desktop".
-            val hadIt = _state.value.owning
-            val ownedBy = ownerClient
-            val owner = ownerOnServer(sid, blockId)
-            if (owner != null && mine != null) {
-                val owning = owner == Owner.Client(mine)
-                if (_state.value.owning != owning) _state.update { it.copy(owning = owning) }
+            val probe = ownership.withLock {
+                val client = clientRef.get()
+                if (client == null || !attached.value || state.value.phase != Phase.Live ||
+                    state.value.activeSessionId != sid) null
+                else OwnerProbe(client, claimEpoch.get(), state.value.owning, ownerClient)
             }
-            if (owner == null || mine == null || owner == Owner.Client(mine)) {
-                wait = 0L
-            } else if (owner is Owner.Client && hadIt && ownedBy == mine) {
-                trace("pane $blockId: taken by ${owner.id}; leaving it there")
-                yieldToDesktop(blockId)
-            } else {
-                trace("pane $blockId: held by $owner (had=$hadIt by=$ownedBy, now $mine); taking it")
+            if (probe == null) {
+                delay(OWNERSHIP_CHECK_MS)
+                continue
+            }
+            val mine = probe.client.welcome?.clientId
+            val owner = ownerOnServer(sid, blockId)
+            val take = ownership.withLock {
+                if (!probeStillCurrent(probe, sid, blockId)) return@withLock false
+                if (owner != null && mine != null) {
+                    val owning = owner == Owner.Client(mine)
+                    if (state.value.owning != owning) _state.update { it.copy(owning = owning) }
+                }
+                when {
+                    owner == null || mine == null || owner == Owner.Client(mine) -> {
+                        wait = 0L
+                        false
+                    }
+                    owner is Owner.Client && probe.hadIt && probe.ownedBy == mine -> {
+                        // Losing current ownership does NOT remove our queued claim on Rex.
+                        // Actually disown it; otherwise the phone can regain it after navigation.
+                        trace("pane $blockId: taken by ${owner.id}; relinquishing claim")
+                        releasedBlocks.add(blockId)
+                        if (ownedBlock == blockId && ownedSession == sid) releaseTrackedClaim(probe.client)
+                        markReleased()
+                        wait = 0L
+                        false
+                    }
+                    else -> true
+                }
+            }
+            if (take) {
                 delay(wait)
                 wait = if (wait == 0L) FIRST_TAKE_BACK_MS else (wait * 2).coerceAtMost(TAKE_BACK_MAX_MS)
-                if (blockId !in releasedBlocks) runCatching { takePane(sid, blockId) }
+                try {
+                    ownership.withLock {
+                        if (probeStillCurrent(probe, sid, blockId)) takePaneLocked(sid, blockId)
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    trace("pane $blockId: take retry failed: ${e.message}")
+                }
             }
             delay(OWNERSHIP_CHECK_MS)
         }
     }
 
-    /** The desktop took [blockId] from this phone: it stays there until the phone asks for it. */
-    private suspend fun yieldToDesktop(blockId: String) {
-        ownership.withLock {
-            releasedBlocks.add(blockId)
-            if (ownedBlock == blockId) {
-                ownedBlock = null
-                ownedSession = null
-            }
-            lastResize = null
-            markReleased()
+    /** The terminal's authoritative owner, or null if its control link could not be queried. */
+    private suspend fun ownerOnServer(sid: String, blockId: String): Owner? {
+        return try {
+            val owner = rpc("com.superlogical.terminal.size",
+                JSONObject().put("session_id", sid).put("block_id", blockId)).optNullableString("owner")
+            if (owner == null) Owner.Nobody else Owner.Client(owner)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
         }
     }
-
-    /**
-     * Who Rex says owns [blockId]: [Owner.Nobody] for a pane no client holds, which is what our own
-     * old connection leaves behind once Rex lets it go; null when the terminal could not be asked.
-     */
-    private suspend fun ownerOnServer(sid: String, blockId: String): Owner? = runCatching {
-        val owner = rpc("com.superlogical.terminal.size", JSONObject().put("session_id", sid).put("block_id", blockId))
-            .optNullableString("owner")
-        if (owner == null) Owner.Nobody else Owner.Client(owner)
-    }.getOrNull()
 
     private sealed interface Owner {
         data object Nobody : Owner
@@ -1282,18 +1719,7 @@ class PocketSession(
     }
 
     private suspend fun disownQuietly() {
-        val block = ownedBlock ?: return
-        val sid = ownedSession ?: return
-        val client = clientRef.get() ?: return
-        try {
-            client.call(
-                "session.disown_block",
-                JSONObject().put("session_id", sid).put("block_ids", JSONArray().put(block)),
-            )
-        } catch (_: Exception) {
-        }
-        ownedBlock = null
-        ownedSession = null
+        ownership.withLock { releaseAllClaims(clientRef.get()) }
     }
 
     /**
@@ -1304,6 +1730,10 @@ class PocketSession(
     private suspend fun statusLoop() {
         while (true) {
             combine(active, watching) { visible, watched -> visible || watched }.first { it }
+            // Retry missing views as well as missing status reads. An initial view failure
+            // must not leave a host's session absent until the next reconnect.
+            val missing = _state.value.let { st -> st.sessions.map { it.id }.filter { it !in st.views } }
+            if (missing.isNotEmpty()) loadSessionViews(missing)
             val state = _state.value
             val shown = state.view?.sessionId
             // The shown session first: those are the panes a person is about to look at.
@@ -1314,6 +1744,7 @@ class PocketSession(
                     if (block.id in statusRead) continue
                     if (block.creator != null && block.creator != "com.superlogical.terminal") {
                         statusRead += block.id
+                        read = true
                         continue
                     }
                     readStatus(sid, block.id)
@@ -1346,7 +1777,21 @@ class PocketSession(
                 val titleReply = title.await()
                 // An event that landed while this was in flight is newer than the answer; it wins.
                 synchronized(statusLock) {
-                    if ("program_status_changed" !in reported.events) statusRecords[block] = records
+                    // A read started before a pane was removed must not repopulate its cache.
+                    if (reportedDuringRead[block] !== reported ||
+                        _state.value.views[sid]?.allBlocks()?.none { it.id == block } != false) {
+                        return@coroutineScope
+                    }
+                    // The event describes one record, not the entire pane snapshot. Preserve
+                    // untouched records from the read, and the event's replacement or deletion
+                    // for each ID changed while that read was pending.
+                    val eventRecords = statusRecords[block].orEmpty()
+                    statusRecords[block] = records.toMutableMap().apply {
+                        for (id in reported.programRecordIds) {
+                            val eventRecord = eventRecords[id]
+                            if (eventRecord == null) remove(id) else put(id, eventRecord)
+                        }
+                    }
                     if ("pwd_changed" !in reported.events) {
                         if (dir == null) pwds -= block else pwds[block] = dir
                     }
@@ -1367,15 +1812,17 @@ class PocketSession(
                         val named = programTitle(titleReply)
                         if (named == null) titleOf -= block else titleOf[block] = named
                     }
+                    statusRead += block
                 }
             }
-            statusRead += block
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
             // Left unread, so the next sweep asks again; sweeps are a wake or half a minute apart.
         } finally {
-            synchronized(statusLock) { reportedDuringRead -= block }
+            synchronized(statusLock) {
+                if (reportedDuringRead[block] === reported) reportedDuringRead -= block
+            }
         }
     }
 
@@ -1386,11 +1833,57 @@ class PocketSession(
      * depends on an earlier answer awaits it, as every sequence here does; only typed input has an
      * order Rex must keep, and it has its own queue.
      */
+    private fun liveClient(): RexClient =
+        clientRef.get()?.takeIf { attached.value && state.value.phase == Phase.Live }
+            ?: throw NotReadyException("Not connected yet")
+
+    private fun requireCurrent(client: RexClient) {
+        if (clientRef.get() !== client || !attached.value ||
+            synchronized(resumeLock) { abandonedClient === client }) {
+            throw ConnectionDroppedException("Obsolete control connection", null)
+        }
+    }
+
+    // A transport timeout or cancellation does not prove the server did not execute a mutation.
+    // Retire the old client rather than resume its potentially unacknowledged effects.
+    private suspend fun mutationCall(client: RexClient, method: String, payload: JSONObject?): ControlReply {
+        requireCurrent(client)
+        try {
+            val reply = client.callWithSequence(method, payload)
+            requireCurrent(client)
+            return reply
+        } catch (e: RexCallException) {
+            // A server-side script can fail after partially executing its actions.
+            // Treat its timeout/error as uncertain, just like a lost reply.
+            if (method == "client.key" || e.code == "timeout" || e.code == "internal") {
+                abandonControl(client)
+            }
+            throw e
+        } catch (e: Exception) {
+            abandonControl(client)
+            throw e
+        }
+    }
+
     private suspend fun rpc(method: String, payload: JSONObject?): JSONObject {
-        val client = clientRef.get() ?: throw NotReadyException("Not connected yet")
+        val client = liveClient()
         val sent = System.nanoTime()
         try {
-            return client.call(method, payload)
+            val result = when (method) {
+                "session.new_window", "session.new_split" -> ownership.withLock {
+                    requireCurrent(client)
+                    val sid = payload?.optNullableString("session_id")
+                        ?: throw NotReadyException("Missing session for layout mutation")
+                    possibleImplicitClaims += sid
+                    mutationCall(client, method, payload).payload
+                }
+                "block.close", "session.close_window", "session.set_label",
+                "session.set_window_label", "session.set_block_label" ->
+                    mutationCall(client, method, payload).payload
+                else -> client.call(method, payload)
+            }
+            requireCurrent(client)
+            return result
         } finally {
             trace("rpc $method took ${(System.nanoTime() - sent) / 1_000_000}ms")
         }
@@ -1400,8 +1893,10 @@ class PocketSession(
         _state.value.activeSessionId ?: throw NotReadyException("No open session")
 
     private fun requireBlock(): Pair<String, String> {
-        val sid = requireSession()
-        val block = _state.value.view?.focusedBlock()?.id ?: throw NotReadyException("No terminal in this window")
+        val st = state.value
+        val sid = st.activeSessionId ?: throw NotReadyException("No open session")
+        val block = st.view?.takeIf { it.sessionId == sid }?.focusedBlock()?.id
+            ?: throw NotReadyException("No terminal in this window")
         return sid to block
     }
 

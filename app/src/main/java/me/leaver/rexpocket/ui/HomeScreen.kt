@@ -37,12 +37,18 @@ import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.RadioButtonDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -143,17 +149,27 @@ private val StringSetSaver = Saver<Set<String>, List<String>>(
     restore = { it.toSet() },
 )
 
+private val HostFilterSaver = Saver<HostFilter, List<String>>(
+    save = { listOf(it.mode.name, if (it.selectedHostIds == null) "all" else "selected") + it.selectedHostIds.orEmpty() },
+    restore = {
+        HostFilter(
+            mode = HostFilterMode.entries.firstOrNull { mode -> mode.name == it.firstOrNull() } ?: HostFilterMode.All,
+            selectedHostIds = if (it.getOrNull(1) == "selected") it.drop(2).toSet() else null,
+        )
+    },
+)
+
 @Composable
 internal fun HomeScreen(
     hosts: List<SavedHost>,
-    connected: SavedHost?,
-    state: PocketState,
+    selectedHostId: String?,
+    hostStates: Map<String, PocketState>,
     /** True while the open pane stands beside this list, so the tab on the right carries a mark. */
     detail: Boolean = false,
     tailscale: TailscaleSettings,
     tailscaleStatus: TailscaleStatus,
     tailnetError: String?,
-    tailnetPath: TailnetPath?,
+    tailnetPaths: Map<String, TailnetPath>,
     opening: Opening?,
     cachedSessions: (String) -> List<ListedSession>,
     onBrowse: () -> Unit,
@@ -162,9 +178,10 @@ internal fun HomeScreen(
     onOpenTab: (SavedHost, String, String) -> Unit,
     onNewSession: (SavedHost) -> Unit,
     onNewTab: (SavedHost, String) -> Unit,
-    onDisconnect: () -> Unit,
-    onRetry: () -> Unit,
-    onProbePath: () -> Unit,
+    onDisconnect: (String) -> Unit,
+    onRetry: (String) -> Unit,
+    onProbePath: (String) -> Unit,
+    onDismissHostNotice: (String, Long) -> Unit,
     onSave: (SavedHost) -> Unit,
     onDelete: (String) -> Unit,
     onTailscale: () -> Unit,
@@ -212,11 +229,13 @@ internal fun HomeScreen(
     var recording by remember { mutableStateOf(Diagnostics.capture(context) != null) }
     var reportPreview by remember { mutableStateOf<String?>(null) }
     var menuHost by remember { mutableStateOf<SavedHost?>(null) }
+    var hostFilterOpen by remember { mutableStateOf(false) }
     // What the person was looking at survives the window being rebuilt under it, which a resize in
     // a free-form window does: the search stays open on its query, and the folds stay folded.
     var searchOpen by rememberSaveable { mutableStateOf(false) }
     var query by rememberSaveable { mutableStateOf("") }
     var activeOnly by rememberSaveable { mutableStateOf(false) }
+    var hostFilter by rememberSaveable(stateSaver = HostFilterSaver) { mutableStateOf(HostFilter()) }
     var collapsedHosts by rememberSaveable(stateSaver = StringSetSaver) { mutableStateOf(emptySet<String>()) }
     var collapsedSessions by rememberSaveable(stateSaver = StringSetSaver) { mutableStateOf(emptySet<String>()) }
     val focus = remember { FocusRequester() }
@@ -248,9 +267,12 @@ internal fun HomeScreen(
             }
         }
         val q = query.trim().lowercase()
-        val rows = hosts.mapNotNull { host ->
-            val live = connected?.id == host.id
-            val allSessions = if (live && state.phase == Phase.Live) state.sessions else cachedSessions(host.id)
+        // Visibility is independent from the connections and alerts owned by the model.
+        val visibleHosts = hosts.filter { hostFilter.includes(it.id, hostStates[it.id]?.phase) }
+        val rows = visibleHosts.mapNotNull { host ->
+            val state = hostStates[host.id] ?: PocketState()
+            val live = state.phase == Phase.Live
+            val allSessions = if (live) state.sessions else cachedSessions(host.id)
             val hostMatch = q.isEmpty() || host.label.lowercase().contains(q) || host.host.contains(q)
             val sessions = allSessions.mapNotNull { session ->
                 val view = if (live) state.views[session.id] else null
@@ -269,6 +291,12 @@ internal fun HomeScreen(
         }
         val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
         Column(Modifier.fillMaxSize().background(Colors.bg).statusBarsPadding().imePadding()) {
+            HostFilterBar(
+                mode = hostFilter.mode,
+                visibleCount = rows.size,
+                totalCount = hosts.size,
+                onClick = { onBrowse(); hostFilterOpen = true },
+            )
             if (searchOpen) {
                 SearchBar(query = query, focus = focus, onQuery = { query = it }, onClose = closeSearch)
             }
@@ -285,19 +313,21 @@ internal fun HomeScreen(
                     ),
                 ) {
                     rows.forEachIndexed { index, (host, sessions) ->
-                        val live = connected?.id == host.id
+                        val state = hostStates[host.id] ?: PocketState()
+                        val connected = host.id in hostStates
+                        val live = state.phase == Phase.Live
                         val hostExpanded = host.id !in collapsedHosts || searchOpen
                         item(key = "host-${host.id}") {
                             if (index > 0) Spacer(Modifier.height(12.dp))
                             HostHeader(
                                 host = host,
-                                live = live,
-                                status = if (live) phaseText(state) else null,
-                                phase = if (live) state.phase else null,
+                                live = connected,
+                                status = if (connected) phaseText(state) else null,
+                                phase = if (connected) state.phase else null,
                                 sessionCount = sessions.size,
                                 expanded = hostExpanded,
                                 onToggle = {
-                                    if (live) {
+                                    if (connected) {
                                         onBrowse()
                                         collapsedHosts = if (hostExpanded) collapsedHosts + host.id else collapsedHosts - host.id
                                     } else {
@@ -306,12 +336,15 @@ internal fun HomeScreen(
                                 },
                                 onMenu = { onBrowse(); menuHost = host },
                             )
-                            if (live) HostStatus(state, tailnetPath, onRetry, onProbePath)
+                            if (connected) HostStatus(state, tailnetPaths[host.id],
+                                { onRetry(host.id) }, { onProbePath(host.id) }, { onDismissHostNotice(host.id, it) })
                         }
                         if (hostExpanded) {
                             sessions.forEach { row ->
-                                val sessionExpanded = row.session.id !in collapsedSessions || searchOpen
-                                val openingThis = live && opening?.sessionId == row.session.id
+                                val sessionKey = sessionRowKey(host.id, row.session.id)
+                                val sessionExpanded = sessionKey !in collapsedSessions || searchOpen
+                                val sessionOpening = opening?.takeIf { it.hostId == host.id && it.sessionId == row.session.id }
+                                val openingThis = sessionOpening != null
                                 item(key = sessionRowKey(host.id, row.session.id)) {
                                     SessionHeader(
                                         row = row,
@@ -323,7 +356,7 @@ internal fun HomeScreen(
                                                 onOpenSession(host, row.session.id)
                                             } else {
                                                 onBrowse()
-                                                collapsedSessions = if (sessionExpanded) collapsedSessions + row.session.id else collapsedSessions - row.session.id
+                                                collapsedSessions = if (sessionExpanded) collapsedSessions + sessionKey else collapsedSessions - sessionKey
                                             }
                                         },
                                         onNewTab = { onNewTab(host, row.session.id) },
@@ -344,10 +377,11 @@ internal fun HomeScreen(
                                             )
                                         } else {
                                             TabCard(
+                                                hostId = host.id,
                                                 row = row,
                                                 state = state,
-                                                opening = opening,
-                                                open = detail && live && state.activeSessionId == row.session.id,
+                                                opening = sessionOpening,
+                                                open = detail && live && selectedHostId == host.id && state.activeSessionId == row.session.id,
                                                 onOpen = { windowId -> onOpenTab(host, row.session.id, windowId) },
                                             )
                                         }
@@ -358,7 +392,22 @@ internal fun HomeScreen(
                         }
                     }
                     if (rows.isEmpty()) {
-                        item { NotFound(activeOnly = activeOnly) }
+                        item(key = "no-matching-hosts") {
+                            NotFound(
+                                text = stringResource(when {
+                                    visibleHosts.isEmpty() && hostFilter.mode == HostFilterMode.Online -> R.string.host_filter_no_online
+                                    visibleHosts.isEmpty() && hostFilter.mode == HostFilterMode.Selected -> R.string.host_filter_no_selected
+                                    activeOnly -> R.string.no_activity
+                                    else -> R.string.search_none
+                                }),
+                                onReset = {
+                                    onBrowse()
+                                    hostFilter = hostFilter.copy(mode = HostFilterMode.All)
+                                    activeOnly = false
+                                    closeSearch()
+                                },
+                            )
+                        }
                     }
                     // The list is the only place a host is added from, so the way to add one is at
                     // the end of it - above it, there is nothing until a host exists.
@@ -380,6 +429,17 @@ internal fun HomeScreen(
                 }
             }
         }
+    }
+
+    if (hostFilterOpen) {
+        HostFilterSheet(
+            hosts = hosts,
+            hostStates = hostStates,
+            filter = hostFilter,
+            onMode = { hostFilter = hostFilter.selectMode(it, hosts.map { host -> host.id }) },
+            onToggle = { hostFilter = hostFilter.toggle(it, hosts.map { host -> host.id }) },
+            onDismiss = { hostFilterOpen = false },
+        )
     }
 
     if (creating || editing != null) {
@@ -412,10 +472,10 @@ internal fun HomeScreen(
                     menuHost = null
                     editing = host
                 }
-                if (connected?.id == host.id) {
+                if (host.id in hostStates) {
                     SheetItem(stringResource(R.string.action_disconnect), Colors.danger, icon = R.drawable.ic_disconnect) {
                         menuHost = null
-                        onDisconnect()
+                        onDisconnect(host.id)
                     }
                 }
             }
@@ -465,6 +525,122 @@ internal fun HomeScreen(
     }
     reportPreview?.let { text ->
         ReportPreviewSheet(text = text, onDismiss = { reportPreview = null }, buildReport = onDiagnosticsReport)
+    }
+}
+
+@Composable
+private fun hostFilterLabel(mode: HostFilterMode): String = stringResource(when (mode) {
+    HostFilterMode.All -> R.string.host_filter_all
+    HostFilterMode.Online -> R.string.host_filter_online
+    HostFilterMode.Selected -> R.string.host_filter_selected
+})
+
+/** Kept outside the scrolling results, so an empty filter can always be changed. */
+@Composable
+private fun HostFilterBar(mode: HostFilterMode, visibleCount: Int, totalCount: Int, onClick: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = PAGE, vertical = 4.dp)
+            .heightIn(min = 48.dp).clip(RoundedCornerShape(Radius.chip))
+            .clickable(role = Role.Button, onClick = onClick).padding(horizontal = KEY_MARK),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Glyph(R.drawable.ic_host, Colors.muted, size = 20.dp)
+        Spacer(Modifier.width(12.dp))
+        Text(
+            hostFilterLabel(mode),
+            color = Colors.ink,
+            fontSize = TextStyles.subhead,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+        Spacer(Modifier.width(12.dp))
+        Text(
+            stringResource(R.string.host_filter_count, visibleCount, totalCount),
+            color = Colors.muted,
+            fontSize = TextStyles.label,
+        )
+        Spacer(Modifier.width(8.dp))
+        Glyph(R.drawable.ic_expand, Colors.muted, size = 20.dp)
+    }
+}
+
+@Composable
+private fun HostFilterSheet(
+    hosts: List<SavedHost>,
+    hostStates: Map<String, PocketState>,
+    filter: HostFilter,
+    onMode: (HostFilterMode) -> Unit,
+    onToggle: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    ActionSheet(onDismiss = onDismiss, title = stringResource(R.string.host_filter_title)) {
+        Group(icons = false) {
+            HostFilterMode.entries.forEach { mode ->
+                Row(
+                    Modifier.fillMaxWidth().heightIn(min = 56.dp)
+                        .selectable(selected = filter.mode == mode, role = Role.RadioButton, onClick = { onMode(mode) })
+                        .padding(horizontal = 16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    RadioButton(
+                        selected = filter.mode == mode,
+                        onClick = null,
+                        colors = RadioButtonDefaults.colors(selectedColor = Colors.accent, unselectedColor = Colors.muted),
+                    )
+                    Spacer(Modifier.width(16.dp))
+                    Text(hostFilterLabel(mode), color = Colors.ink, fontSize = TextStyles.subhead)
+                }
+            }
+        }
+        Group(label = stringResource(R.string.host_filter_choose), icons = false) {
+            hosts.forEach { host ->
+                Row(
+                    Modifier.fillMaxWidth().heightIn(min = 64.dp)
+                        .toggleable(value = filter.isSelected(host.id), role = Role.Checkbox, onValueChange = { onToggle(host.id) })
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Checkbox(
+                        checked = filter.isSelected(host.id),
+                        onCheckedChange = null,
+                        colors = CheckboxDefaults.colors(
+                            checkedColor = Colors.accent,
+                            uncheckedColor = Colors.muted,
+                            checkmarkColor = Colors.onAccent,
+                        ),
+                    )
+                    Spacer(Modifier.width(16.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            host.label,
+                            color = Colors.ink,
+                            fontSize = TextStyles.subhead,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        val state = hostStates[host.id]
+                        Text(
+                            if (state == null) stringResource(R.string.host_not_connected) else phaseText(state),
+                            color = Colors.muted,
+                            fontSize = TextStyles.label,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+        }
+        Text(
+            stringResource(R.string.host_filter_hint),
+            color = Colors.muted,
+            fontSize = TextStyles.label,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+        )
+        TextButton(onClick = onDismiss, modifier = Modifier.fillMaxWidth()) {
+            Text(stringResource(R.string.action_close), color = Colors.accent)
+        }
     }
 }
 
@@ -533,7 +709,7 @@ private fun HostHeader(
 
 /** The line under a connected host: why it is not live, and how the tailnet carries it. */
 @Composable
-private fun HostStatus(state: PocketState, path: TailnetPath?, onRetry: () -> Unit, onProbe: () -> Unit) {
+private fun HostStatus(state: PocketState, path: TailnetPath?, onRetry: () -> Unit, onProbe: () -> Unit, onDismiss: (Long) -> Unit) {
     val problem = rememberSettledProblem(state.phase, state.problem.takeIf { state.phase != Phase.Live })
     if (problem != null) {
         Row(
@@ -544,6 +720,18 @@ private fun HostStatus(state: PocketState, path: TailnetPath?, onRetry: () -> Un
             Text(problemText(problem, state.endpointLabel), color = Colors.danger, fontSize = TextStyles.label, modifier = Modifier.weight(1f))
             Spacer(Modifier.width(12.dp))
             Text(stringResource(R.string.action_retry_now), color = Colors.accent, fontSize = TextStyles.label, fontWeight = FontWeight.Medium)
+        }
+    }
+    if (problem == null) state.notice?.let { notice ->
+        Row(
+            Modifier.fillMaxWidth().heightIn(min = 40.dp).clip(RoundedCornerShape(Radius.chip))
+                .clickable { onDismiss(notice.id) }.padding(start = KEY_TEXT, end = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(problemText(notice.problem, state.endpointLabel), color = Colors.danger,
+                fontSize = TextStyles.label, modifier = Modifier.weight(1f))
+            Spacer(Modifier.width(12.dp))
+            Text(stringResource(R.string.action_dismiss), color = Colors.accent, fontSize = TextStyles.label)
         }
     }
     if (path != null) {
@@ -624,6 +812,7 @@ private fun SessionHeader(
 /** The tabs of one session, on one card, hairlines between rows from the title's keyline. */
 @Composable
 private fun TabCard(
+    hostId: String,
     row: HomeSession,
     state: PocketState,
     opening: Opening?,
@@ -643,7 +832,7 @@ private fun TabCard(
                 state = state,
                 detail = detailFor(window, activity),
                 busy = activity != null,
-                opening = opening?.blocks(Opening.Existing(row.session.id, window.id)) == true,
+                opening = opening?.blocks(Opening.Existing(hostId, row.session.id, window.id)) == true,
                 open = open && window.id == state.view?.activeWindowId,
                 onOpen = { onOpen(window.id) },
             )
@@ -738,14 +927,16 @@ private fun EmptyTabs(text: String, canOpen: Boolean, onOpen: () -> Unit) {
 }
 
 @Composable
-private fun NotFound(activeOnly: Boolean) {
-    Text(
-        stringResource(if (activeOnly) R.string.no_activity else R.string.search_none),
-        color = Colors.muted,
-        fontSize = TextStyles.subhead,
-        modifier = Modifier.fillMaxWidth().padding(vertical = 40.dp),
-        textAlign = TextAlign.Center,
-    )
+private fun NotFound(text: String, onReset: () -> Unit) {
+    Column(
+        Modifier.fillMaxWidth().padding(vertical = 32.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text(text, color = Colors.muted, fontSize = TextStyles.subhead, textAlign = TextAlign.Center)
+        TextButton(onClick = onReset) {
+            Text(stringResource(R.string.host_filter_reset), color = Colors.accent)
+        }
+    }
 }
 
 /**

@@ -44,6 +44,12 @@ private fun terminalChunkEnd(text: String, start: Int, budget: Int): Int {
  * One Rex control connection: WebSocket `GET /api/control`, subprotocol `rex.control.v1`.
  * Every message is one JSON object. See the server's `/llms.txt`.
  */
+data class ControlEvent(val payload: JSONObject, val sequence: Long?)
+internal data class ControlReply(val payload: JSONObject, val sequence: Long?)
+
+private fun JSONObject.controlSequence(): Long? =
+    optLong("seq", Long.MIN_VALUE).takeUnless { it == Long.MIN_VALUE }
+
 class RexClient(
     private val http: OkHttpClient = defaultHttp(),
     private val connectTimeoutMs: Long = 12_000,
@@ -56,15 +62,16 @@ class RexClient(
     private val pending = ConcurrentHashMap<String, CompletableDeferred<JSONObject>>()
     private val opened = CompletableDeferred<Welcome>()
     private val closed = AtomicBoolean(false)
-    private var socket: WebSocket? = null
+    @Volatile private var socket: WebSocket? = null
 
     private val finished = CompletableDeferred<Throwable?>()
-    private val _events = MutableSharedFlow<JSONObject>(
+    private val _events = MutableSharedFlow<ControlEvent>(
         replay = 64,
         extraBufferCapacity = 256,
-        onBufferOverflow = BufferOverflow.DROP_OLDEST,
+        // A dropped status event leaves a monitor silently stale. Reconnect and bootstrap instead.
+        onBufferOverflow = BufferOverflow.SUSPEND,
     )
-    val events: SharedFlow<JSONObject> = _events
+    val events: SharedFlow<ControlEvent> = _events
 
     suspend fun awaitClosed(): Throwable? = finished.await()
 
@@ -76,7 +83,9 @@ class RexClient(
             .url(endpoint.ws("/api/control"))
             .header("Sec-WebSocket-Protocol", "rex.control.v1")
             .build()
+        if (closed.get()) throw ConnectionDroppedException("Connection already closed", null)
         socket = http.newWebSocket(request, listener(reconnectToken))
+        if (closed.get()) socket?.cancel()
         // withTimeout throws a CancellationException, which callers rightly pass through; a host
         // that never says hello is a failure to retry, not a cancellation.
         return try {
@@ -87,7 +96,10 @@ class RexClient(
         }
     }
 
-    suspend fun call(method: String, payload: JSONObject? = null, timeoutMs: Long = CALL_TIMEOUT_MS): JSONObject {
+    suspend fun call(method: String, payload: JSONObject? = null, timeoutMs: Long = CALL_TIMEOUT_MS): JSONObject =
+        callWithSequence(method, payload, timeoutMs).payload
+
+    internal suspend fun callWithSequence(method: String, payload: JSONObject? = null, timeoutMs: Long = CALL_TIMEOUT_MS): ControlReply {
         val id = ids.incrementAndGet().toString()
         return awaitReply(id, method, request(id, method, payload), timeoutMs)
     }
@@ -98,23 +110,26 @@ class RexClient(
         }
 
     /** The receiver limits the complete UTF-8 JSON message, including escaping and the request ID. */
-    internal suspend fun writeTerminal(payload: JSONObject, text: String) {
+    internal suspend fun writeTerminal(payload: JSONObject, text: String, stillCurrent: () -> Boolean = { true }) {
         val limit = checkNotNull(welcome).maxMessageBytes
         val args = payload.getJSONObject("args")
         var start = 0
         while (start < text.length) {
+            if (!stillCurrent()) throw NotReadyException("Terminal input was cancelled by navigation")
             val id = ids.incrementAndGet().toString()
             args.put("data", "")
             val message = request(id, TERMINAL_WRITE, payload)
             val budget = limit - message.toString().utf8Size().toInt()
             val end = terminalChunkEnd(text, start, budget)
             args.put("data", text.substring(start, end))
+            if (!stillCurrent()) throw NotReadyException("Terminal input was cancelled by navigation")
             awaitReply(id, TERMINAL_WRITE, message, CALL_TIMEOUT_MS)
             start = end
         }
     }
 
-    private suspend fun awaitReply(id: String, method: String, msg: JSONObject, timeoutMs: Long): JSONObject {
+    private suspend fun awaitReply(id: String, method: String, msg: JSONObject, timeoutMs: Long): ControlReply {
+        if (closed.get()) throw ConnectionDroppedException("Connection closed", null)
         val ws = socket ?: throw IllegalStateException("Not connected to Rex")
         // Rex closes a connection whose first message is not the hello, so nothing else goes out
         // before its welcome. A connection that never opens fails this call the way it failed.
@@ -124,7 +139,7 @@ class RexClient(
         }
         val waiter = CompletableDeferred<JSONObject>()
         pending[id] = waiter
-        if (!ws.send(msg.toString())) {
+        if (closed.get() || !ws.send(msg.toString())) {
             pending.remove(id)
             // A connection that went away under a call is a drop, which the app says in its own
             // words; a socket that never opened is the failure that kept it from opening.
@@ -141,7 +156,7 @@ class RexClient(
                     message = err.optString("message", "request failed"),
                 )
             }
-            return response.optJSONObject("payload") ?: JSONObject()
+            return ControlReply(response.optJSONObject("payload") ?: JSONObject(), response.controlSequence())
         } finally {
             pending.remove(id)
         }
@@ -168,8 +183,18 @@ class RexClient(
         finish(null)
     }
 
+    /** Stop an uncertain client without leaving its outgoing WebSocket queue active. */
+    internal fun abort() {
+        close()
+        socket?.cancel()
+    }
+
     private fun listener(reconnectToken: String?): WebSocketListener = object : WebSocketListener() {
         override fun onOpen(webSocket: WebSocket, response: Response) {
+            if (closed.get()) {
+                webSocket.cancel()
+                return
+            }
             val hello = JSONObject()
                 .put("type", "hello")
                 .put("api_revision", apiRevision)
@@ -211,7 +236,7 @@ class RexClient(
                 }
                 "event" -> {
                     val payload = obj.optJSONObject("payload") ?: return
-                    _events.tryEmit(payload)
+                    if (!_events.tryEmit(ControlEvent(payload, obj.controlSequence()))) abort()
                 }
             }
         }

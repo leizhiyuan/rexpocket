@@ -3,6 +3,16 @@
     <string name="app_name">RexPocket</string>
 
     <string name="home_no_hosts">No hosts yet</string>
+    <string name="host_filter_title">Filter hosts</string>
+    <string name="host_filter_all">All hosts</string>
+    <string name="host_filter_online">Online hosts</string>
+    <string name="host_filter_selected">Selected hosts</string>
+    <string name="host_filter_choose">Choose hosts</string>
+    <string name="host_filter_count">%1$d / %2$d</string>
+    <string name="host_filter_hint">Hiding a host does not disconnect it or turn off background alerts.</string>
+    <string name="host_filter_no_online">No hosts are online right now</string>
+    <string name="host_filter_no_selected">No hosts selected</string>
+    <string name="host_filter_reset">Reset filters</string>
     <string name="home_no_hosts_body">Open it on your computer only on a network you trust:\nrex server start --extra-listen :7297 --allow-anonymous\nThen add the address here. A plaintext connection has full access to that Rex.</string>
     <string name="host_transport_plain">plain</string>
     <string name="host_transport_tls">TLS</string>

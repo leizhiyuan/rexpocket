@@ -38,6 +38,8 @@ object Alerts {
     val enabled = MutableStateFlow(false)
 
     private val tokens = AlertTokens<AlertTarget>()
+    // All notification changes and intent consumption run on the main dispatcher.
+    private val posted = mutableMapOf<String, AlertTarget>()
 
     /** Notifications are on for the app, and on Android 13 and later the person has allowed them. */
     fun allowed(context: Context): Boolean {
@@ -59,6 +61,7 @@ object Alerts {
         // Notifications can be turned off in system settings while alerts are on; then there is no one to tell.
         if (!allowed(context)) return
         channels(context)
+        tokens.revokeWhere { it.hostId == alert.target.hostId && it.blockId == alert.target.blockId }
         val token = tokens.issue(alert.target)
         val open = Intent(context, MainActivity::class.java)
             .setData(Uri.Builder().scheme(SCHEME).authority("open").appendPath(token).build())
@@ -78,14 +81,31 @@ object Alerts {
         if (ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED ||
             Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU
         ) {
-            NotificationManagerCompat.from(context).notify(alert.target.blockId, ATTENTION_ID, notification)
+            val tag = notificationTag(alert.target.hostId, alert.target.blockId)
+            NotificationManagerCompat.from(context).notify(tag, ATTENTION_ID, notification)
+            posted[tag] = alert.target
         }
     }
 
     /** The pane no longer waits, or the person went to it: its alert has said what it had to. */
-    fun settle(context: Context, blockId: String) {
-        NotificationManagerCompat.from(context).cancel(blockId, ATTENTION_ID)
+    fun settle(context: Context, hostId: String, blockId: String) {
+        val tag = notificationTag(hostId, blockId)
+        tokens.revokeWhere { it.hostId == hostId && it.blockId == blockId }
+        posted.remove(tag)
+        NotificationManagerCompat.from(context).cancel(tag, ATTENTION_ID)
     }
+
+    fun clearHost(context: Context, hostId: String) {
+        posted.values.filter { it.hostId == hostId }.toList().forEach { settle(context, hostId, it.blockId) }
+        tokens.revokeWhere { it.hostId == hostId }
+    }
+
+    fun clearAll(context: Context) {
+        posted.values.toList().forEach { settle(context, it.hostId, it.blockId) }
+        tokens.revokeWhere { true }
+    }
+
+    private fun notificationTag(hostId: String, blockId: String): String = "$hostId/$blockId"
 
     /** The pane an alert's intent names, once; null for anything this process did not issue. */
     fun consume(intent: Intent?): AlertTarget? {

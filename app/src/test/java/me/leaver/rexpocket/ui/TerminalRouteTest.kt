@@ -17,19 +17,36 @@ import org.junit.Test
 class TerminalRouteTest {
     @Test
     fun `a pending open yields to a different tab session or host`() {
-        val pending = Opening.Existing("session-a", "tab-a")
+        val pending = Opening.Existing("host-a", "session-a", "tab-a")
         assertTrue(pending.blocks(pending.copy()))
         assertFalse(pending.blocks(pending.copy(windowId = "tab-b")))
-        assertFalse(pending.blocks(Opening.Existing("session-b")))
-        assertFalse(pending.blocks(pending.copy(), sameHost = false))
+        assertFalse(pending.blocks(Opening.Existing("host-a", "session-b")))
+        assertFalse(pending.blocks(pending.copy(hostId = "host-b")))
+    }
+
+    @Test
+    fun `notification panes in the same session are distinct navigation targets`() {
+        val pending = Opening.Existing("host-a", "session-a", blockId = "pane-a")
+        assertTrue(pending.blocks(pending.copy()))
+        assertFalse(pending.blocks(pending.copy(blockId = "pane-b")))
+        assertFalse(pending.blocks(pending.copy(hostId = "host-b")))
+        assertFalse(pending.blocks(Opening.Existing("host-a", "session-a")))
+    }
+
+    @Test
+    fun `opening an existing session can yield to a create`() {
+        val pending = Opening.Existing("host-a", "session-a")
+        assertFalse(pending.blocks(Opening.New("host-a")))
+        assertFalse(pending.blocks(Opening.NewTab("host-a", "session-a")))
+        assertFalse(pending.blocks(Opening.New("host-b")))
     }
 
     @Test
     fun `creating a session or tab cannot be superseded by another tap`() {
-        for (pending in listOf(Opening.New, Opening.NewTab("session-a"))) {
+        for (pending in listOf(Opening.New("host-a"), Opening.NewTab("host-a", "session-a"))) {
             assertTrue(pending.blocks(pending))
-            assertTrue(pending.blocks(Opening.Existing("session-b")))
-            assertTrue(pending.blocks(Opening.NewTab("session-b"), sameHost = false))
+            assertTrue(pending.blocks(Opening.Existing("host-a", "session-b")))
+            assertTrue(pending.blocks(Opening.NewTab("host-b", "session-b")))
         }
     }
 
@@ -40,7 +57,7 @@ class TerminalRouteTest {
         assertTrue(
             shouldCancelOnBrowse(
                 Route.Home,
-                opening = Opening.Existing("session-a"),
+                opening = Opening.Existing("host-a", "session-a"),
                 navigationActive = true,
                 terminalWasOpen = false,
             ),
@@ -49,7 +66,7 @@ class TerminalRouteTest {
 
     @Test
     fun `browsing home never cancels a create that already reached rex`() {
-        for (opening in listOf(Opening.New, Opening.NewTab("session-a"))) {
+        for (opening in listOf(Opening.New("host-a"), Opening.NewTab("host-a", "session-a"))) {
             assertFalse(shouldCancelOnBrowse(Route.Home, opening, navigationActive = true, terminalWasOpen = false))
             assertFalse(shouldCancelOnBrowse(Route.Home, opening, navigationActive = false, terminalWasOpen = true))
         }
@@ -61,11 +78,16 @@ class TerminalRouteTest {
         assertFalse(
             shouldCancelOnBrowse(
                 Route.Term,
-                opening = Opening.Existing("session-a"),
+                opening = Opening.Existing("host-a", "session-a"),
                 navigationActive = true,
                 terminalWasOpen = false,
             ),
         )
+    }
+
+    @Test
+    fun `browsing a settled home does not retire another terminal generation`() {
+        assertFalse(shouldCancelOnBrowse(Route.Home, opening = null, navigationActive = false, terminalWasOpen = false))
     }
 
     private fun view(sessionId: String, blocks: List<String>): SessionView = SessionView(

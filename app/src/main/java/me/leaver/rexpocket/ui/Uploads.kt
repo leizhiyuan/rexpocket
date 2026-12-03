@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
@@ -36,32 +37,36 @@ internal data class StagedFile(val file: File, val name: String)
  * Copies a picked [uri] into the cache. Rex needs a file whose byte count will not change under it,
  * and a content URI is not a file: the picker may hand over a stream that ends only once read.
  */
-internal suspend fun stageUpload(context: Context, uri: Uri): StagedFile = withContext(Dispatchers.IO) {
-    val directory = File(context.cacheDir, "uploads").apply { mkdirs() }
-    val cutoff = System.currentTimeMillis() - UPLOAD_CACHE_MS
-    directory.listFiles()?.filter { it.lastModified() < cutoff }?.forEach { it.delete() }
+internal suspend fun stageUpload(context: Context, uri: Uri): StagedFile {
+    val directory = File(context.cacheDir, "uploads")
     val file = File(directory, UUID.randomUUID().toString())
     try {
-        val source = context.contentResolver.openInputStream(uri)
-            ?: error("This file is no longer available")
-        source.use { input ->
-            file.outputStream().use { sink ->
-                val buffer = ByteArray(64 * 1024)
-                var total = 0L
-                while (true) {
-                    currentCoroutineContext().ensureActive()
-                    val count = input.read(buffer)
-                    if (count < 0) break
-                    total += count
-                    require(total <= FileUpload.MAX_BYTES) { "Choose a file smaller than 100 MiB" }
-                    sink.write(buffer, 0, count)
+        return withContext(Dispatchers.IO) {
+            directory.mkdirs()
+            val cutoff = System.currentTimeMillis() - UPLOAD_CACHE_MS
+            directory.listFiles()?.filter { it.lastModified() < cutoff }?.forEach { it.delete() }
+            val source = context.contentResolver.openInputStream(uri)
+                ?: error("This file is no longer available")
+            source.use { input ->
+                file.outputStream().use { sink ->
+                    val buffer = ByteArray(64 * 1024)
+                    var total = 0L
+                    while (true) {
+                        currentCoroutineContext().ensureActive()
+                        val count = input.read(buffer)
+                        if (count < 0) break
+                        total += count
+                        require(total <= FileUpload.MAX_BYTES) { "Choose a file smaller than 100 MiB" }
+                        sink.write(buffer, 0, count)
+                    }
                 }
             }
+            require(file.length() > 0) { "This file is empty" }
+            StagedFile(file, uploadName(context, uri))
         }
-        require(file.length() > 0) { "This file is empty" }
-        StagedFile(file, uploadName(context, uri))
     } catch (e: Throwable) {
-        file.delete()
+        // Cancellation can arrive during the return from withContext, after copying completed.
+        withContext(NonCancellable + Dispatchers.IO) { file.delete() }
         throw e
     }
 }
