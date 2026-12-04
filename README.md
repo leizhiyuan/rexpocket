@@ -27,6 +27,14 @@ switched without leaving the terminal it was showing, and the dock is one hand's
 Settings is a page per subject with a search field under the list; themes are six terminal palettes,
 each shown with the colours it brings; the tabs of a session open as a grid of preview cards.
 
+| Switching panes: where that pane sits in its tab |
+| --- |
+| ![Where the pane sits](docs/screenshots/pane-hint-en.png) |
+
+Both splits look alike on a phone that shows one pane at a time. For a moment after a switch the tab's
+layout is drawn in the corner, to scale, the pane on screen filled - taken from the layout tree Rex
+sends with the window, so a pane that spans two rows is drawn that way.
+
 ## Features
 
 - **Every host, session and tab on one screen.** Each tab shows what runs in it - pi, Claude,
