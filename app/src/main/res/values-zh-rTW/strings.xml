@@ -85,10 +85,7 @@
     <string name="status_reconnecting">重新連線中…</string>
     <string name="status_failed">連線失敗</string>
 
-    <string name="header_sessions">工作階段</string>
     <string name="level_session">工作階段</string>
-    <string name="level_tab">分頁</string>
-    <string name="level_pane">窗格</string>
     <string name="tab_number">分頁 %1$d</string>
     <string name="menu_new_tab">新增分頁</string>
     <string name="menu_rename_tab">重新命名分頁</string>

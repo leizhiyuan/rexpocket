@@ -85,10 +85,7 @@
     <string name="status_reconnecting">重新连接…</string>
     <string name="status_failed">连接失败</string>
 
-    <string name="header_sessions">会话</string>
     <string name="level_session">会话</string>
-    <string name="level_tab">标签页</string>
-    <string name="level_pane">窗格</string>
     <string name="tab_number">标签 %1$d</string>
     <string name="menu_new_tab">新标签页</string>
     <string name="menu_rename_tab">重命名标签页</string>

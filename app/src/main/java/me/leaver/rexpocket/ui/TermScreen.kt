@@ -6,8 +6,10 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.LocalIndication
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.indication
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -360,6 +362,7 @@ internal fun TermScreen(
                             programs = state.programs,
                             canSplit = state.phase == Phase.Live,
                             onSelect = { block -> onAct { focusBlock(block.id) } },
+                            onActions = { block -> sheet = Sheet.PaneActions(block.id) },
                             onSplit = { onAct { split(vertical = false) } },
                         )
                     }
@@ -411,35 +414,21 @@ internal fun TermScreen(
             onCreate = { onAct { createShell(null) } },
         )
         Sheet.Actions -> ActionSheet(onDismiss = { sheet = null }) {
-            Group(stringResource(R.string.level_pane)) {
-                SheetItem(stringResource(R.string.menu_split_right), icon = R.drawable.ic_split_right) { onAct { split(vertical = false) } }
-                SheetItem(stringResource(R.string.menu_split_below), icon = R.drawable.ic_split_below) { onAct { split(vertical = true) } }
-                if (focused != null) {
-                    SheetItem(stringResource(R.string.menu_rename_pane), icon = R.drawable.ic_edit) { rename = Rename(Level.Pane, focused.id, focused.label) }
-                    SheetItem(stringResource(R.string.menu_close_pane), Colors.danger, icon = R.drawable.ic_close) {
-                        confirm = Confirm(Level.Pane, focused.id, focused.label)
-                    }
-                }
-            }
-            // Paste is here as well as on the key bar, because a keyboard on the desk takes the bar
-            // away and a chord only reaches the program, never the phone's clipboard.
+            // Everything else acts where its object is: the bar's + splits the pane on the right, a
+            // long press on a pane or on a tab card renames or closes it, and the tab grid (the title
+            // bar) is where tabs are chosen, added and reached. What stays here has no other home on
+            // a phone whose keyboard may be a desk's.
             Group {
                 if (upload?.running != true) {
                     SheetItem(stringResource(R.string.upload_attach), icon = R.drawable.ic_attach_file) { filePicker.launch("*/*") }
                 }
+                // Paste is here as well as on the key bar, because a keyboard on the desk takes the bar
+                // away and a chord only reaches the program, never the phone's clipboard.
                 SheetItem(stringResource(R.string.key_paste), icon = R.drawable.ic_paste) { pasteClipboard() }
+                SheetItem(stringResource(R.string.menu_split_below), icon = R.drawable.ic_split_below) { onAct { split(vertical = true) } }
             }
-            Group(stringResource(R.string.level_tab)) {
-                SheetItem(stringResource(R.string.menu_new_tab), icon = R.drawable.ic_add) { onAct { newWindow() } }
-                if (view != null && tab != null) {
-                    val title = tabTitle(view, tab, state).text
-                    SheetItem(stringResource(R.string.menu_rename_tab), icon = R.drawable.ic_edit) { rename = Rename(Level.Tab, tab.id, tab.label) }
-                    SheetItem(stringResource(R.string.menu_close_tab), Colors.danger, icon = R.drawable.ic_close) { confirm = Confirm(Level.Tab, tab.id, title) }
-                }
-            }
-            Group(stringResource(R.string.level_session)) {
-                SheetItem(stringResource(R.string.header_sessions), icon = R.drawable.ic_sessions) { sheet = Sheet.Sessions }
-                if (view != null) {
+            if (view != null) {
+                Group(stringResource(R.string.level_session)) {
                     SheetItem(stringResource(R.string.menu_rename_session), icon = R.drawable.ic_edit) {
                         rename = Rename(Level.Session, view.sessionId, view.label)
                     }
@@ -720,6 +709,7 @@ private fun HolderChip(owning: Boolean, onClick: () -> Unit) {
  * in the action colour. Tapping a segment goes there; a horizontal swipe on the pane does the same.
  * Each segment is a full 48 dp target.
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun PaneBar(
     tab: WindowInfo?,
@@ -728,6 +718,8 @@ private fun PaneBar(
     programs: Map<String, String>,
     canSplit: Boolean,
     onSelect: (BlockInfo) -> Unit,
+    /** A long press asks what to do with the pane: rename it, or close it. */
+    onActions: (BlockInfo) -> Unit,
     onSplit: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -750,7 +742,13 @@ private fun PaneBar(
                 val busy = record?.state == "working" || record?.state == "blocked"
                 Box(
                     Modifier.height(44.dp)
-                        .clickable(interactionSource = interactions, indication = null, role = Role.Tab) { if (!on) onSelect(block) }
+                        .combinedClickable(
+                            interactionSource = interactions,
+                            indication = null,
+                            role = Role.Tab,
+                            onLongClickLabel = stringResource(R.string.action_more),
+                            onLongClick = { onActions(block) },
+                        ) { if (!on) onSelect(block) }
                         .semantics { if (on) stateDescription = selected }
                         .padding(vertical = 4.dp, horizontal = 2.dp),
                     contentAlignment = Alignment.Center,
@@ -785,7 +783,7 @@ private fun PaneBar(
         }
         if (canSplit) {
             RoundButton(
-                R.drawable.ic_add,
+                R.drawable.ic_split_right,
                 stringResource(R.string.menu_split_right),
                 onSplit,
                 modifier = Modifier.floating(),

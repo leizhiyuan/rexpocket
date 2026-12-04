@@ -86,10 +86,7 @@
     <string name="status_reconnecting">Reconnecting…</string>
     <string name="status_failed">Failed</string>
 
-    <string name="header_sessions">Sessions</string>
     <string name="level_session">Session</string>
-    <string name="level_tab">Tab</string>
-    <string name="level_pane">Pane</string>
     <string name="tab_number">Tab %1$d</string>
     <string name="menu_new_tab">New tab</string>
     <string name="menu_rename_tab">Rename tab</string>
