@@ -583,6 +583,8 @@ private fun HostHeader(
             )
         }
         RoundButton(R.drawable.ic_more, stringResource(R.string.action_more), onMenu, tint = Colors.muted, size = 48.dp)
+        // Without this a folded host looks like a host with nothing in it: same header, no rows.
+        if (live) FoldChevron(expanded) else Spacer(Modifier.width(KEY_MARK))
     }
 }
 
