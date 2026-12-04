@@ -230,139 +230,27 @@ class RexViewModel(app: Application) : AndroidViewModel(app) {
         _terminalUi.value = TerminalUi(route.value, _selectedHostId.value, _terminalEpoch.value, _pocket.value)
     }
     val fontScale = MutableStateFlow(store.fontScale())
-    private val fontRoot = File(app.filesDir, "terminal-fonts")
-    private val fontFiles = FontCatalog.fonts.associate { it.id to FontFiles(fontRoot, it) }
-    private val importedFonts = ImportedFonts(File(fontRoot, "imported"))
-    private val fontFaces = mutableMapOf<String, Typeface>()
-    val terminalTypeface = MutableStateFlow(Typeface.MONOSPACE)
-    internal val terminalFont = MutableStateFlow(TerminalFontState())
+    private val fontController = TerminalFontController(app, store, viewModelScope)
+    val terminalTypeface = fontController.terminalTypeface
+    internal val terminalFont = fontController.terminalFont
 
-    internal fun clearTerminalFontError() {
-        terminalFont.update { it.copy(error = null) }
-    }
-
-    internal fun selectTerminalFont(id: String) {
-        val state = terminalFont.value
-        if (state.busy) return
-        if (id == SYSTEM_FONT) {
-            applyTerminalFont(SYSTEM_FONT, Typeface.MONOSPACE)
-            terminalFont.update { it.copy(selected = SYSTEM_FONT, error = null) }
-            return
-        }
-        val font = FontCatalog.find(id)
-        val imported = state.imported.firstOrNull { it.id == id }
-        if (font == null && imported == null) return
-        val failure = if (font != null) TerminalFontError.DownloadFailed else TerminalFontError.Unreadable
-        val downloading = font?.id?.takeIf { it !in state.available }
-        changeTerminalFont(failure, downloading = downloading) {
-            val face = fontFaces[id] ?: withContext(Dispatchers.IO) {
-                if (font == null) {
-                    importedFonts.load(checkNotNull(imported))
-                } else {
-                    val files = fontFiles.getValue(id).install(progress = { progress ->
-                        // A previously available family may be downloaded again if its files are damaged.
-                        terminalFont.update { it.copy(downloading = font.id, progress = progress) }
-                    })
-                    downloadedTypeface(files, font)
-                }
-            }
-            applyTerminalFont(id, face)
-            terminalFont.update { it.copy(selected = id, available = it.available + listOfNotNull(font?.id)) }
-        }
-    }
-
-    internal fun importTerminalFont(uri: Uri) {
-        changeTerminalFont(TerminalFontError.Unreadable, action = TerminalFontAction.Import) {
-            val (font, face) = withContext(Dispatchers.IO) {
-                importedFonts.install(getApplication<Application>().contentResolver, uri)
-            }
-            applyTerminalFont(font.id, face)
-            terminalFont.update { state ->
-                val entries = state.imported.filterNot { it.id == font.id } + font
-                state.copy(selected = font.id, imported = entries.sortedBy { it.name.lowercase() })
-            }
-        }
-    }
-
-    internal fun removeTerminalFont(id: String) {
-        val state = terminalFont.value
-        if (state.busy) return
-        val imported = state.imported.firstOrNull { it.id == id }
-        val cached = fontFiles[id]?.takeIf { id in state.available }
-        if (imported == null && cached == null) return
-        changeTerminalFont(TerminalFontError.RemoveFailed) {
-            try {
-                withContext(Dispatchers.IO) {
-                    if (imported != null) importedFonts.remove(imported) else checkNotNull(cached).remove()
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                // A failed recursive delete may still leave a preset incomplete.
-                if (cached != null && !withContext(Dispatchers.IO) { cached.available() }) {
-                    forgetTerminalFont(id)
-                }
-                throw e
-            }
-            forgetTerminalFont(id)
-        }
-    }
-
-    private fun changeTerminalFont(
-        failure: TerminalFontError,
-        action: TerminalFontAction = TerminalFontAction.Change,
-        downloading: String? = null,
-        change: suspend () -> Unit,
-    ) {
-        viewModelScope.launch {
-            // Results may arrive while a recreated activity is still restoring its fonts.
-            if (action == TerminalFontAction.Import) terminalFont.first { !it.busy }
-            if (terminalFont.value.busy) return@launch
-            terminalFont.update { it.copy(action = action, downloading = downloading, progress = 0f, error = null) }
-            try {
-                change()
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                terminalFont.update { it.copy(error = (e as? FontImportException)?.reason ?: failure) }
-            } finally {
-                terminalFont.update { it.copy(action = null, downloading = null) }
-            }
-        }
-    }
-
-    private fun forgetTerminalFont(id: String) {
-        fontFaces.remove(id)
-        val resetToSystem = terminalFont.value.selected == id
-        if (resetToSystem) applyTerminalFont(SYSTEM_FONT, Typeface.MONOSPACE)
-        terminalFont.update {
-            it.copy(
-                selected = if (resetToSystem) SYSTEM_FONT else it.selected,
-                available = it.available - id,
-                imported = it.imported.filterNot { font -> font.id == id },
-            )
-        }
-    }
-
-    private fun applyTerminalFont(id: String, face: Typeface) {
-        fontFaces[id] = face
-        terminalTypeface.value = face
-        store.setTerminalFont(id)
-    }
+    internal fun clearTerminalFontError() = fontController.clearError()
+    internal fun selectTerminalFont(id: String) = fontController.select(id)
+    internal fun importTerminalFont(uri: Uri) = fontController.import(uri)
+    internal fun removeTerminalFont(id: String) = fontController.remove(id)
 
     /** The file going to the shown pane right now, if any: the terminal shows it in a pill. */
-    private val _upload = MutableStateFlow<UploadStatus?>(null)
-    val upload: StateFlow<UploadStatus?> = _upload
-    private class UploadAttempt(
-        val epoch: Long,
-        val session: PocketSession,
-        val target: TerminalTarget,
-        var name: String,
-    ) {
-        var file: File? = null
-        var job: Job? = null
-    }
-    private var uploadAttempt: UploadAttempt? = null
+    private val uploadController = UploadController(
+        app = app,
+        scope = viewModelScope,
+        teardown = teardown,
+        isCurrentTerminal = ::isCurrentTerminal,
+        isCurrentTarget = ::isCurrentTarget,
+        currentHostId = { _selectedHostId.value },
+        currentSession = { session },
+        currentDisplayedPane = { displayedPane },
+    )
+    val upload: StateFlow<UploadStatus?> = uploadController.upload
 
     /** Background alerts: on, the app stays connected while it is away and says when a program needs you. */
     val alerts: StateFlow<Boolean> = Alerts.enabled.also { it.value = store.alerts() }
@@ -403,34 +291,7 @@ class RexViewModel(app: Application) : AndroidViewModel(app) {
     }.also { it.start() }
 
     init {
-        viewModelScope.launch {
-            val saved = store.terminalFont()
-            val (restored, face) = withContext(Dispatchers.IO) {
-                val available = fontFiles.filterValues { it.available() }.keys.toSet()
-                val imported = importedFonts.list()
-                val savedImport = imported.firstOrNull { it.id == saved }
-                val font = FontCatalog.find(saved)
-                val face = runCatching {
-                    when {
-                        savedImport != null -> importedFonts.load(savedImport)
-                        font != null && saved in available -> downloadedTypeface(fontFiles.getValue(saved).directory, font)
-                        else -> null
-                    }
-                }.getOrNull()
-                val error = when {
-                    saved == SYSTEM_FONT || face != null -> null
-                    saved.startsWith(IMPORTED_FONT_PREFIX) -> TerminalFontError.Unreadable
-                    else -> TerminalFontError.DownloadFailed
-                }
-                TerminalFontState(
-                    selected = if (face != null) saved else SYSTEM_FONT,
-                    available = available, initializing = false,
-                    imported = imported, error = error,
-                ) to face
-            }
-            applyTerminalFont(restored.selected, face ?: Typeface.MONOSPACE)
-            terminalFont.value = restored
-        }
+        fontController.restore()
         // The watch notification's Stop turns alerts off from outside the app; the setting follows.
         viewModelScope.launch {
             Alerts.enabled.collect { on ->
@@ -1133,101 +994,22 @@ class RexViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    private class DiagnosticInputs(val facts: List<ReportedFact>, val secrets: List<String>)
-
-    /**
-     * What goes into a report besides the log: the phone, the hosts it knows, what the connection
-     * was doing. The addresses and the names the person gave their hosts are replaced on the way
-     * out, and tab titles and terminal contents never enter it at all.
-     */
-    private fun diagnosticInputs(): DiagnosticInputs {
-        val state = pocket.value
-        val open = host
-        val facts = buildList {
-            add(
-                ReportedFact(
-                    "connection",
-                    buildString {
-                        append(
-                            when {
-                                open == null -> "idle"
-                                open.viaSsh -> "ssh"
-                                !open.viaTailscale -> "local"
-                                tailscale.value.mode == TailscaleMode.External -> "tailnet (external)"
-                                else -> "tailnet"
-                            },
-                        )
-                        append(" · ").append(state.phase)
-                        if (state.resumed) append(" · resumed")
-                        if (state.owning) append(" · owns the pane")
-                    },
-                ),
-            )
-            add(ReportedFact("route", route.value.toString().lowercase()))
-            state.problem?.let { add(ReportedFact("problem", it.describe())) }
-            state.notice?.let { add(ReportedFact("notice", it.problem.describe())) }
-            add(ReportedFact("sessions", "${state.sessions.size} listed · ${state.views.size} open"))
-            state.view?.let { session ->
-                val tab = session.activeWindow()
-                add(ReportedFact("tabs", "${session.windows.size} in the session · ${tab?.blocks?.size ?: 0} panes in the shown one"))
-            }
-            state.programs.values.toSortedSet().takeIf { it.isNotEmpty() }?.let {
-                add(ReportedFact("programs", it.joinToString(", ")))
-            }
-            for (known in hosts.value) {
-                add(
-                    ReportedFact(
-                        "host",
-                        buildString {
-                            append(known.label).append(" · ")
-                            if (known.viaSsh) append("ssh ").append(known.sshUser).append('@')
-                            append(known.host).append(':').append(known.port)
-                            if (!known.viaSsh) append(if (known.plaintext) " · plaintext" else " · tls")
-                            append(if (known.viaTailscale) " · tailnet" else " · local")
-                            append(" · ").append(hostStates.value[known.id]?.phase ?: Phase.Idle)
-                        },
-                    ),
-                )
-            }
-            val node = tailscale.value
-            add(
-                ReportedFact(
-                    "tailnet",
-                    when {
-                        node.mode == TailscaleMode.External -> "external"
-                        !node.enabled -> "off"
-                        tailnetError.value != null -> "failed · ${tailnetError.value}"
-                        else -> "${tailscaleStatus.value.backendState.ifBlank { "starting" }} · node ${node.hostname.ifBlank { "default" }}"
-                    },
-                ),
-            )
-            tailnetPaths.value.forEach { (id, path) ->
-                add(ReportedFact("tailnet path", "$id · $path"))
-            }
-            add(ReportedFact("alerts", if (alerts.value) "on" else "off"))
-            add(ReportedFact("foreground", if (foreground) "yes" else "no"))
-            if (lastReturn.isNotEmpty()) add(ReportedFact("last return", lastReturn))
-            add(ReportedFact("font", "${(fontScale.value * 100).toInt()}%"))
-            upload.value?.let { file ->
-                add(ReportedFact("upload", "${file.phase} ${file.sent}/${file.total}${file.error?.let { " · $it" }.orEmpty()}"))
-            }
-        }
-        // What identifies the phone's networks, and nothing about the bug.
-        val secrets = buildList {
-            for (known in hosts.value) {
-                add(known.label)
-                add(known.host)
-                if (known.sshUser.isNotBlank()) add(known.sshUser)
-            }
-            open?.let {
-                add(it.label)
-                add(it.host)
-                if (it.sshUser.isNotBlank()) add(it.sshUser)
-            }
-            add(tailscale.value.hostname)
-        }
-        return DiagnosticInputs(facts, secrets)
-    }
+    private fun diagnosticInputs(): DiagnosticInputs = buildDiagnosticInputs(
+        state = pocket.value,
+        open = host,
+        route = route.value,
+        hosts = hosts.value,
+        hostStates = hostStates.value,
+        tailscale = tailscale.value,
+        tailnetError = tailnetError.value,
+        tailscaleStatus = tailscaleStatus.value,
+        tailnetPaths = tailnetPaths.value,
+        alerts = alerts.value,
+        foreground = foreground,
+        lastReturn = lastReturn,
+        fontScale = fontScale.value,
+        upload = upload.value,
+    )
 
     fun disconnect(hostId: String) {
         Diagnostics.event(CONN_TAG, "disconnect $hostId")
@@ -1271,115 +1053,17 @@ class RexViewModel(app: Application) : AndroidViewModel(app) {
      * the cache is what is sent, so the picker's stream closing later cannot shorten the upload;
      * it is deleted once the pill is dismissed.
      */
-    fun attachUpload(epoch: Long, target: TerminalTarget?, uri: Uri) {
-        if (!isCurrentTarget(epoch, target) || target == null) return
-        val s = session ?: return
-        if (s.state.value.phase != Phase.Live) return
-        if (_upload.value?.running == true) return
-        clearUpload()
-        val name = uri.lastPathSegment?.substringAfterLast('/')?.takeIf { it.isNotBlank() } ?: "file"
-        val attempt = UploadAttempt(epoch, s, target, name)
-        uploadAttempt = attempt
-        _upload.value = UploadStatus(name, UploadPhase.Preparing)
-        attempt.job = viewModelScope.launch {
-            try {
-                val staged = stageUpload(getApplication(), uri)
-                if (!isCurrentUpload(attempt)) {
-                    withContext(NonCancellable + Dispatchers.IO) { staged.file.delete() }
-                    return@launch
-                }
-                attempt.file = staged.file
-                attempt.name = staged.name
-                runUpload(attempt)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                if (isCurrentUpload(attempt)) {
-                    _upload.value = UploadStatus(attempt.name, UploadPhase.Failed,
-                        error = e.message ?: "Could not read this file", retryable = attempt.file != null)
-                }
-            }
-        }
-    }
-
-    // A reconnect temporarily clears the live view, but does not change the selected terminal.
-    // Uploads have a separate connection; keep their outcome even if the control link is down.
-    // A real selection change increments the epoch and retires the attempt.
-    private fun isCurrentUpload(attempt: UploadAttempt): Boolean =
-        uploadAttempt === attempt && session === attempt.session &&
-            isCurrentTerminal(attempt.epoch) && _selectedHostId.value == attempt.target.hostId &&
-            displayedPane == (attempt.target.sessionId to attempt.target.blockId)
+    fun attachUpload(epoch: Long, target: TerminalTarget?, uri: Uri) = uploadController.attach(epoch, target, uri)
 
     /** Sends again only to the original pane, and never after an uncertain half-close. */
-    fun retryUpload(epoch: Long, target: TerminalTarget?) {
-        if (!isCurrentTarget(epoch, target)) return
-        val old = uploadAttempt ?: return
-        if (old.session.state.value.phase != Phase.Live) return
-        if (!isCurrentUpload(old) || old.job?.isCompleted == false || old.file == null ||
-            _upload.value?.phase != UploadPhase.Failed || _upload.value?.retryable != true) return
-        val attempt = UploadAttempt(epoch, old.session, old.target, old.name)
-        attempt.file = old.file
-        old.file = null
-        uploadAttempt = attempt
-        _upload.value = UploadStatus(attempt.name, UploadPhase.Preparing)
-        attempt.job = viewModelScope.launch { runUpload(attempt) }
-    }
+    fun retryUpload(epoch: Long, target: TerminalTarget?) = uploadController.retry(epoch, target)
 
     /** Cancel the captured attempt; late progress or failure must not write into a replacement. */
-    fun cancelUpload(epoch: Long, target: TerminalTarget?) {
-        if (!isCurrentTarget(epoch, target)) return
-        val current = _upload.value ?: return
-        if (current.running && current.phase == UploadPhase.Finishing) {
-            clearUpload()
-            _upload.value = current.copy(phase = UploadPhase.Uncertain, retryable = false)
-        } else {
-            clearUpload()
-        }
-    }
+    fun cancelUpload(epoch: Long, target: TerminalTarget?) = uploadController.cancel(epoch, target)
 
-    fun dismissUpload(epoch: Long, target: TerminalTarget?) {
-        if (!isCurrentTarget(epoch, target)) return
-        if (_upload.value?.running == true) cancelUpload(epoch, target) else clearUpload()
-    }
+    fun dismissUpload(epoch: Long, target: TerminalTarget?) = uploadController.dismiss(epoch, target)
 
-    private suspend fun runUpload(attempt: UploadAttempt) {
-        val file = attempt.file ?: return
-        if (!isCurrentUpload(attempt)) return
-        _upload.value = UploadStatus(attempt.name, UploadPhase.Preparing)
-        try {
-            val target = attempt.target
-            attempt.session.upload(file, attempt.name, target.sessionId, target.blockId).collect { progress ->
-                if (!isCurrentUpload(attempt)) return@collect
-                _upload.value = UploadStatus(attempt.name, progress.phase, progress.sent, progress.total,
-                    progress.error, retryable = progress.phase == UploadPhase.Failed)
-                if (progress.phase == UploadPhase.Done) {
-                    delay(UPLOAD_DONE_MS)
-                    if (isCurrentUpload(attempt) && _upload.value?.phase == UploadPhase.Done) clearUpload()
-                }
-            }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            if (isCurrentUpload(attempt)) {
-                // An unexpected transport exception does not prove the server rejected the upload.
-                _upload.value = UploadStatus(attempt.name, UploadPhase.Uncertain,
-                    error = e.message ?: "Upload outcome unknown", retryable = false)
-            }
-        }
-    }
-
-    private fun clearUpload() {
-        val old = uploadAttempt
-        uploadAttempt = null
-        _upload.value = null
-        if (old != null) {
-            old.job?.cancel()
-            teardown.launch {
-                old.job?.join()
-                old.file?.delete()
-            }
-        }
-    }
+    private fun clearUpload() = uploadController.clear()
 
     fun act(epoch: Long, target: TerminalTarget?, block: suspend PocketSession.() -> Unit) {
         if (!isCurrentTarget(epoch, target) || !foreground) return
@@ -1428,7 +1112,6 @@ private var activityTeardown: Job? = null
 private const val PATH_SETTLE_MS = 3_000L
 
 /** How long a sent file stays on screen as green before the pill clears itself. */
-private const val UPLOAD_DONE_MS = 1_500L
 
 /** How long a connection waits for the tailnet node to come up before dialing anyway. */
 internal const val NODE_READY_MS = 30_000L
@@ -1437,7 +1120,7 @@ internal const val NODE_READY_MS = 30_000L
 private const val PEER_READY_MS = 10_000L
 
 /** What a failure says in the report: its kind, then whatever the exception carried. */
-private fun Problem.describe(): String = trouble.toString() + (detail?.let { ": $it" } ?: "")
+internal fun Problem.describe(): String = trouble.toString() + (detail?.let { ": $it" } ?: "")
 
 /**
  * Browsing may cancel a restore or an existing-session open. A pending create cannot be undone
