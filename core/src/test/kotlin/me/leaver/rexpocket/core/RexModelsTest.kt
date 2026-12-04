@@ -22,6 +22,25 @@ class RexModelsTest {
     }
 
     @Test
+    fun keepsTheTabsSplitLayoutWhileFlatteningThePanes() {
+        val json = org.json.JSONObject(
+            """
+            {"revision":1,"session_id":"session:s","label":"work","active_window_id":"window:w",
+             "windows":[{"window_id":"window:w","label":"shell","focused_block_id":"b2","layers":[
+               {"blocks":[{"block_id":"b1"},{"block_id":"b2"}]},
+               {"blocks":[{"block_id":"b3"}]}
+             ]}]}
+            """.trimIndent(),
+        )
+        val window = parseView(json).windows.single()
+        assertEquals(listOf("b1", "b2", "b3"), window.blocks.map { it.id })
+        assertEquals(
+            listOf(listOf("b1", "b2"), listOf("b3")),
+            window.layers.map { column -> column.map { it.id } },
+        )
+    }
+
+    @Test
     fun shownPaneIsTheActiveTabsFocusedPane() {
         val view = view(
             active = "w2",

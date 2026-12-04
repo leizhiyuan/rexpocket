@@ -73,6 +73,12 @@ data class WindowInfo(
     val focusedBlockId: String?,
     val zoomedBlockId: String?,
     val blocks: List<BlockInfo>,
+    /**
+     * The tab's split layout, one list of panes per column, left to right; [blocks] is the same panes
+     * flattened column by column. Rex calls a column a layer: splitting right adds one, splitting
+     * below adds a pane to the column being split.
+     */
+    val layers: List<List<BlockInfo>> = listOf(blocks),
 ) {
     /** The pane this tab shows on the phone: its focused block, or its first one. */
     fun focusedBlock(): BlockInfo? = blocks.firstOrNull { it.id == focusedBlockId } ?: blocks.firstOrNull()
@@ -143,23 +149,26 @@ fun parseView(obj: JSONObject): SessionView {
         for (i in 0 until windowsJson.length()) {
             val w = windowsJson.optJSONObject(i) ?: continue
             val blocks = ArrayList<BlockInfo>()
+            val columns = ArrayList<List<BlockInfo>>()
             val layers = w.optJSONArray("layers") ?: JSONArray()
             for (li in 0 until layers.length()) {
                 val layer = layers.optJSONObject(li) ?: continue
                 val arr = layer.optJSONArray("blocks") ?: JSONArray()
+                val column = ArrayList<BlockInfo>()
                 for (bi in 0 until arr.length()) {
                     val b = arr.optJSONObject(bi) ?: continue
                     val id = b.optNullableString("block_id") ?: continue
-                    blocks.add(
-                        BlockInfo(
-                            id = id,
-                            label = b.optNullableString("label") ?: shortId(id),
-                            creator = b.optNullableString("creator_name"),
-                            flavor = b.optNullableString("flavor"),
-                            owner = b.optNullableString("owner"),
-                        ),
+                    val block = BlockInfo(
+                        id = id,
+                        label = b.optNullableString("label") ?: shortId(id),
+                        creator = b.optNullableString("creator_name"),
+                        flavor = b.optNullableString("flavor"),
+                        owner = b.optNullableString("owner"),
                     )
+                    blocks.add(block)
+                    column.add(block)
                 }
+                if (column.isNotEmpty()) columns.add(column)
             }
             val id = w.optNullableString("window_id") ?: continue
             add(
@@ -169,6 +178,7 @@ fun parseView(obj: JSONObject): SessionView {
                     focusedBlockId = w.optNullableString("focused_block_id"),
                     zoomedBlockId = w.optNullableString("zoomed_block_id"),
                     blocks = blocks,
+                    layers = columns.ifEmpty { listOf(blocks) },
                 ),
             )
         }

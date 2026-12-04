@@ -5,6 +5,10 @@ import android.view.inputmethod.InputMethodManager
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -276,6 +280,19 @@ internal fun TermScreen(
     var bottomPx by remember { mutableIntStateOf(0) }
     var panePx by remember { mutableIntStateOf(0) }
     val shown = focused?.id
+
+    // A pane switch inside a split shows where the pane sits for a moment. The bar says which pane is
+    // on; it cannot say which part of the tab that pane is.
+    var layoutHint by remember { mutableStateOf(false) }
+    var lastPane by remember(tab?.id) { mutableStateOf<String?>(null) }
+    LaunchedEffect(tab?.id, shown) {
+        val moved = lastPane != null && lastPane != shown
+        lastPane = shown
+        if (!moved || shown == null || panes.size < 2) return@LaunchedEffect
+        layoutHint = true
+        delay(900)
+        layoutHint = false
+    }
     var contentBottomRow by remember(shown) { mutableStateOf<Int?>(null) }
     var cellHeightPx by remember(shown) { mutableFloatStateOf(0f) }
     val density = LocalDensity.current
@@ -347,6 +364,12 @@ internal fun TermScreen(
                             .onSizeChanged { panePx = it.height },
                     )
                 }
+                PaneLayoutHint(
+                    layers = tab?.layers.orEmpty(),
+                    shown = shown,
+                    visible = layoutHint,
+                    modifier = Modifier.align(Alignment.TopCenter),
+                )
             }
         }
         // The bottom of the screen, on its own: the pane's size is measured above without it, so the
@@ -709,6 +732,49 @@ private fun HolderChip(owning: Boolean, onClick: () -> Unit) {
  * in the action colour. Tapping a segment goes there; a horizontal swipe on the pane does the same.
  * Each segment is a full 48 dp target.
  */
+/**
+ * Where the shown pane sits in its tab, for the moment after a switch: one square per pane, columns
+ * as Rex splits them, the pane on screen filled. It answers a glance, so it carries no text and says
+ * nothing to a screen reader.
+ */
+@Composable
+private fun PaneLayoutHint(
+    layers: List<List<BlockInfo>>,
+    shown: String?,
+    visible: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    AnimatedVisibility(
+        visible = visible && layers.isNotEmpty(),
+        enter = fadeIn(tween(120)),
+        exit = fadeOut(tween(220)),
+        modifier = modifier,
+    ) {
+        Row(
+            Modifier.padding(top = 10.dp)
+                .floating(RoundedCornerShape(Radius.card))
+                .clearAndSetSemantics {}
+                .padding(horizontal = 8.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            layers.forEach { column ->
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    column.forEach { block ->
+                        Box(
+                            Modifier
+                                .width(16.dp)
+                                .height(10.dp)
+                                .clip(RoundedCornerShape(2.dp))
+                                .background(if (block.id == shown) Colors.accent else Colors.line),
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun PaneBar(
