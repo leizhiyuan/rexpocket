@@ -19,6 +19,7 @@ import androidx.compose.foundation.indication
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Row
@@ -35,6 +36,7 @@ import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -88,6 +90,7 @@ import me.leaver.rexpocket.core.KeyPress
 import me.leaver.rexpocket.core.keyPressFor
 import me.leaver.rexpocket.core.Phase
 import me.leaver.rexpocket.core.PocketSession
+import me.leaver.rexpocket.core.PanePlacement
 import me.leaver.rexpocket.core.PocketState
 import me.leaver.rexpocket.core.ProgramMark
 import me.leaver.rexpocket.core.programMark
@@ -174,6 +177,8 @@ internal fun TermScreen(
     embedded: Boolean = false,
     /** Display label of the host this terminal belongs to, shown in the session grid switcher. */
     hostLabel: String? = null,
+    /** True just after the shown pane changed: draw where the pane sits in its tab for a moment. */
+    paneHint: Boolean = false,
 ) {
     val context = LocalContext.current
     val ime = LocalSoftwareKeyboardController.current
@@ -280,19 +285,6 @@ internal fun TermScreen(
     var bottomPx by remember { mutableIntStateOf(0) }
     var panePx by remember { mutableIntStateOf(0) }
     val shown = focused?.id
-
-    // A pane switch inside a split shows where the pane sits for a moment. The bar says which pane is
-    // on; it cannot say which part of the tab that pane is.
-    var layoutHint by remember { mutableStateOf(false) }
-    var lastPane by remember(tab?.id) { mutableStateOf<String?>(null) }
-    LaunchedEffect(tab?.id, shown) {
-        val moved = lastPane != null && lastPane != shown
-        lastPane = shown
-        if (!moved || shown == null || panes.size < 2) return@LaunchedEffect
-        layoutHint = true
-        delay(900)
-        layoutHint = false
-    }
     var contentBottomRow by remember(shown) { mutableStateOf<Int?>(null) }
     var cellHeightPx by remember(shown) { mutableFloatStateOf(0f) }
     val density = LocalDensity.current
@@ -365,10 +357,10 @@ internal fun TermScreen(
                     )
                 }
                 PaneLayoutHint(
-                    layers = tab?.layers.orEmpty(),
+                    placements = tab?.placements.orEmpty(),
                     shown = shown,
-                    visible = layoutHint,
-                    modifier = Modifier.align(Alignment.TopCenter),
+                    visible = paneHint,
+                    modifier = Modifier.align(Alignment.BottomEnd),
                 )
             }
         }
@@ -733,43 +725,42 @@ private fun HolderChip(owning: Boolean, onClick: () -> Unit) {
  * Each segment is a full 48 dp target.
  */
 /**
- * Where the shown pane sits in its tab, for the moment after a switch: one square per pane, columns
- * as Rex splits them, the pane on screen filled. It answers a glance, so it carries no text and says
- * nothing to a screen reader.
+ * Where the shown pane sits in its tab, for the moment after a switch: the tab's split layout drawn
+ * small and to scale in the corner, the pane on screen filled.
  */
 @Composable
 private fun PaneLayoutHint(
-    layers: List<List<BlockInfo>>,
+    placements: List<PanePlacement>,
     shown: String?,
     visible: Boolean,
     modifier: Modifier = Modifier,
 ) {
     AnimatedVisibility(
-        visible = visible && layers.isNotEmpty(),
+        visible = visible && placements.size > 1,
         enter = fadeIn(tween(120)),
         exit = fadeOut(tween(220)),
         modifier = modifier,
     ) {
-        Row(
-            Modifier.padding(top = 10.dp)
+        BoxWithConstraints(
+            Modifier.padding(12.dp)
                 .floating(RoundedCornerShape(Radius.card))
                 .clearAndSetSemantics {}
-                .padding(horizontal = 8.dp, vertical = 6.dp),
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-            verticalAlignment = Alignment.CenterVertically,
+                .padding(8.dp)
+                .size(width = 66.dp, height = 44.dp),
         ) {
-            layers.forEach { column ->
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    column.forEach { block ->
-                        Box(
-                            Modifier
-                                .width(16.dp)
-                                .height(10.dp)
-                                .clip(RoundedCornerShape(2.dp))
-                                .background(if (block.id == shown) Colors.accent else Colors.line),
+            val w = maxWidth
+            val h = maxHeight
+            placements.forEach { pane ->
+                Box(
+                    Modifier
+                        .offset(x = w * pane.x + 1.dp, y = h * pane.y + 1.dp)
+                        .size(
+                            width = (w * pane.width - 2.dp).coerceAtLeast(3.dp),
+                            height = (h * pane.height - 2.dp).coerceAtLeast(3.dp),
                         )
-                    }
-                }
+                        .clip(RoundedCornerShape(2.dp))
+                        .background(if (pane.blockId == shown) Colors.accent else Colors.line),
+                )
             }
         }
     }

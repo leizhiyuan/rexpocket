@@ -67,18 +67,23 @@ data class BlockInfo(
     val owner: String?,
 )
 
+/** Where a pane sits in its tab: the rectangle Rex laid it out in, in 0..1 of the window. */
+data class PanePlacement(
+    val blockId: String,
+    val x: Float,
+    val y: Float,
+    val width: Float,
+    val height: Float,
+)
+
 data class WindowInfo(
     val id: String,
     val label: String,
     val focusedBlockId: String?,
     val zoomedBlockId: String?,
     val blocks: List<BlockInfo>,
-    /**
-     * The tab's split layout, one list of panes per column, left to right; [blocks] is the same panes
-     * flattened column by column. Rex calls a column a layer: splitting right adds one, splitting
-     * below adds a pane to the column being split.
-     */
-    val layers: List<List<BlockInfo>> = listOf(blocks),
+    /** The tab's split layout, in [blocks] order; empty when Rex sent no layout tree. */
+    val placements: List<PanePlacement> = emptyList(),
 ) {
     /** The pane this tab shows on the phone: its focused block, or its first one. */
     fun focusedBlock(): BlockInfo? = blocks.firstOrNull { it.id == focusedBlockId } ?: blocks.firstOrNull()
@@ -149,26 +154,26 @@ fun parseView(obj: JSONObject): SessionView {
         for (i in 0 until windowsJson.length()) {
             val w = windowsJson.optJSONObject(i) ?: continue
             val blocks = ArrayList<BlockInfo>()
-            val columns = ArrayList<List<BlockInfo>>()
+            val placements = ArrayList<PanePlacement>()
             val layers = w.optJSONArray("layers") ?: JSONArray()
             for (li in 0 until layers.length()) {
                 val layer = layers.optJSONObject(li) ?: continue
+                val bounds = layer.optJSONArray("bounds").asRect() ?: RECT_ALL
+                layer.optJSONObject("layout")?.let { collectPlacements(it, bounds, placements) }
                 val arr = layer.optJSONArray("blocks") ?: JSONArray()
-                val column = ArrayList<BlockInfo>()
                 for (bi in 0 until arr.length()) {
                     val b = arr.optJSONObject(bi) ?: continue
                     val id = b.optNullableString("block_id") ?: continue
-                    val block = BlockInfo(
-                        id = id,
-                        label = b.optNullableString("label") ?: shortId(id),
-                        creator = b.optNullableString("creator_name"),
-                        flavor = b.optNullableString("flavor"),
-                        owner = b.optNullableString("owner"),
+                    blocks.add(
+                        BlockInfo(
+                            id = id,
+                            label = b.optNullableString("label") ?: shortId(id),
+                            creator = b.optNullableString("creator_name"),
+                            flavor = b.optNullableString("flavor"),
+                            owner = b.optNullableString("owner"),
+                        ),
                     )
-                    blocks.add(block)
-                    column.add(block)
                 }
-                if (column.isNotEmpty()) columns.add(column)
             }
             val id = w.optNullableString("window_id") ?: continue
             add(
@@ -178,7 +183,7 @@ fun parseView(obj: JSONObject): SessionView {
                     focusedBlockId = w.optNullableString("focused_block_id"),
                     zoomedBlockId = w.optNullableString("zoomed_block_id"),
                     blocks = blocks,
-                    layers = columns.ifEmpty { listOf(blocks) },
+                    placements = placements,
                 ),
             )
         }
@@ -360,6 +365,41 @@ fun shortId(id: String): String {
 fun JSONObject.optNullableString(key: String): String? {
     if (!has(key) || isNull(key)) return null
     return optString(key)
+}
+
+/** `[x, y, width, height]` as Rex writes it, all four in 0..1 of the window. */
+private typealias Rect = FloatArray
+
+private val RECT_ALL = floatArrayOf(0f, 0f, 1f, 1f)
+
+private fun JSONArray?.asRect(): Rect? {
+    if (this == null || length() < 4) return null
+    return floatArrayOf(optDouble(0).toFloat(), optDouble(1).toFloat(), optDouble(2).toFloat(), optDouble(3).toFloat())
+}
+
+/**
+ * Walks a layer's layout tree: every leaf carries a `block_id` and the rectangle it was given, and
+ * every split carries its direction and ratio. Rects are absolute in window space, so a leaf only
+ * has to be moved by the layer's own bounds.
+ */
+private fun collectPlacements(node: JSONObject, bounds: Rect, into: MutableList<PanePlacement>) {
+    val blockId = node.optNullableString("block_id")
+    if (blockId != null) {
+        val rect = node.optJSONArray("rect").asRect() ?: return
+        into.add(
+            PanePlacement(
+                blockId = blockId,
+                x = bounds[0] + rect[0] * bounds[2],
+                y = bounds[1] + rect[1] * bounds[3],
+                width = rect[2] * bounds[2],
+                height = rect[3] * bounds[3],
+            ),
+        )
+        return
+    }
+    val split = node.optJSONObject("split") ?: return
+    split.optJSONObject("before")?.let { collectPlacements(it, bounds, into) }
+    split.optJSONObject("after")?.let { collectPlacements(it, bounds, into) }
 }
 
 class RexCallException(val code: String, val status: Int, message: String) : Exception(message)
