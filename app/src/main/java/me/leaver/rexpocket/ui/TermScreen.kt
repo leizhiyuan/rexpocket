@@ -783,7 +783,7 @@ private fun PaneBar(
         }
         if (canSplit) {
             RoundButton(
-                R.drawable.ic_split_right,
+                R.drawable.ic_add,
                 stringResource(R.string.menu_split_right),
                 onSplit,
                 modifier = Modifier.floating(),
