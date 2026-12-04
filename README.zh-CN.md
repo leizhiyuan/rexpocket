@@ -135,6 +135,9 @@ App 会把最近几小时的日志留在手机上，所以问题发生之后再�
 ./gradlew :core:test :app:assembleDebug
 ```
 
+每次推送到 `master` 和每个 pull request 都会跑
+[.github/workflows/ci.yml](.github/workflows/ci.yml)：单元测试、lint、debug 构建、16 KB 对齐检查和 `tailnet/` 的 Go 测试。
+
 APK 在 `app/build/outputs/apk/debug/`；`:app:assembleRelease` 会构建一个用发布密钥签名的版本（见下文「发布」）。只构建
 arm64-v8a。`app/libs/tailnet.aar` 已经放在仓库里，它由 `tailnet/` 这个 Go 模块构建，`tailscale.com` 的版本
 由其 `go.mod` 锁定；要重新构建，运行 [tools/build-tailnet.sh](tools/build-tailnet.sh)。`core` 里的集成测试连接 `127.0.0.1:7297` 上的 Rex
@@ -152,8 +155,8 @@ arm64-v8a。`app/libs/tailnet.aar` 已经放在仓库里，它由 `tailnet/` 这
    REXPOCKET_KEY_PASSWORD=...
    ```
 2. 在 `app/build.gradle.kts` 里提高 `versionCode` 和 `versionName`，以 `build: release <version>` 提交。
-3. `./gradlew :app:assembleRelease`。没有设置密钥时构建会中止，绝不会回退到调试密钥。用 `apksigner verify --print-certs app/build/outputs/apk/release/app-release.apk` 检查结果。
-4. 发布一个标签为 `v<version>` 的 GitHub release，只附这一个 APK，命名为 `RexPocket-<version>.apk`。alpha、beta、rc 要标为 pre-release：已安装的预发布版会跟随预发布版，已安装的正式版只接受正式版。不要替换已发布 release 的 APK，修复就发新版本。
+3. 推送标签：`git tag v<version> && git push origin v<version>`。`Release` 工作流在 GitHub 上构建并签名 APK，然后发布带 `RexPocket-<version>.apk` 的 GitHub release；release 正文取自发布提交的提交说明。带预发布后缀的版本（`-alpha1`、`-beta2`、`-rc1`）会标为 pre-release：已安装的正式版只接受正式版。不要替换已发布 release 的 APK，修复就发新版本。
+4. 工作流从仓库 secrets 取密钥，在 Settings → Secrets and variables → Actions 里设置一次：`REXPOCKET_KEYSTORE_BASE64`（密钥库文件的 base64）、`REXPOCKET_KEYSTORE_PASSWORD`、`REXPOCKET_KEY_ALIAS` 和 `REXPOCKET_KEY_PASSWORD`，再加一个 `REXPOCKET_CERT_SHA256` 变量存放证书的 SHA-256。标签与 `versionName` 不一致会中止，APK 证书与该摘要不一致也不会发布，所以不可能用一把无法覆盖安装的密钥发版。在自己电脑上构建发布版仍按第 1 步。
 
 ## 致谢
 

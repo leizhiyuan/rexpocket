@@ -170,6 +170,10 @@ Requires JDK 17, the Android SDK (platform 36) with an NDK, and python3 with cur
 ./gradlew :core:test :app:assembleDebug
 ```
 
+Every push to `master` and every pull request runs
+[.github/workflows/ci.yml](.github/workflows/ci.yml): the unit tests, lint, a debug build, the
+16 KB alignment check and the Go tests in `tailnet/`.
+
 The APK lands in `app/build/outputs/apk/debug/`; `:app:assembleRelease` builds one signed with the
 release key (see Releasing below). Builds are arm64-v8a only. The terminal is the official libghostty-vt, built from the
 Ghostty revision pinned in [native/ghostty/source.json](native/ghostty/source.json) by
@@ -200,12 +204,18 @@ which erases the app's hosts and tailnet login.
    ```
 2. Raise `versionCode` and `versionName` in `app/build.gradle.kts`, and commit it as
    `build: release <version>`.
-3. `./gradlew :app:assembleRelease`. The build stops if the key is not set; it never falls back to the
-   debug key. Check the result with `apksigner verify --print-certs app/build/outputs/apk/release/app-release.apk`.
-4. Publish a GitHub release tagged `v<version>` with that one APK attached, named
-   `RexPocket-<version>.apk`. Mark it a pre-release for an alpha, beta or rc: an installed pre-release
-   follows pre-releases, an installed finished build only takes finished ones. Do not replace the APK of
-   a published release - a new fix is a new version.
+3. Push the tag: `git tag v<version> && git push origin v<version>`. The `Release` workflow builds
+   and signs the APK on GitHub and publishes the GitHub release with `RexPocket-<version>.apk`
+   attached; the release notes are the body of the release commit. A version with a pre-release part
+   (`-alpha1`, `-beta2`, `-rc1`) is marked a pre-release, which is what keeps an installed finished
+   build away from it. Do not replace the APK of a published release - a new fix is a new version.
+4. The workflow takes the key from the repository secrets, set once in Settings → Secrets and
+   variables → Actions: `REXPOCKET_KEYSTORE_BASE64` (the keystore file, base64-encoded),
+   `REXPOCKET_KEYSTORE_PASSWORD`, `REXPOCKET_KEY_ALIAS` and `REXPOCKET_KEY_PASSWORD`, plus a
+   `REXPOCKET_CERT_SHA256` variable holding the certificate's SHA-256. It refuses a tag that
+   disagrees with `versionName`, and refuses to publish an APK whose certificate differs from that
+   digest, so a release cannot go out with a key that will not install over the last one. Building a
+   release on your own computer still works as in step 1.
 
 ## Acknowledgements
 
