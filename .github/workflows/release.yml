@@ -1,0 +1,226 @@
+name: Release
+
+# Publishing a version is a tag push:
+#
+#   1. bump `versionCode` and `versionName` in app/build.gradle.kts, and write the release notes as
+#      the body of that commit (`build: release 0.1.16`), so the notes come from the commit itself;
+#   2. `git tag v0.1.16 && git push origin v0.1.16`.
+#
+# The pipeline refuses a tag that disagrees with versionName, builds the release APK with the
+# signing key from the repository secrets, refuses to publish it unless it carries the same
+# certificate as the releases before it, and creates the GitHub release with the APK attached.
+# A release whose tag already has one is left alone: a fix is a new version. Running the workflow
+# by hand with `replace` set is the only way past that.
+#
+# Repository secrets (Settings → Secrets and variables → Actions → Secrets):
+#   REXPOCKET_KEYSTORE_BASE64    the keystore file, base64-encoded
+#   REXPOCKET_KEYSTORE_PASSWORD
+#   REXPOCKET_KEY_ALIAS
+#   REXPOCKET_KEY_PASSWORD
+#
+# Repository variable (Settings → Secrets and variables → Actions → Variables):
+#   REXPOCKET_CERT_SHA256        the signing certificate's SHA-256, colons optional
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Tag to publish, for example v0.1.16
+        required: true
+      replace:
+        description: Replace the APK of a release that already exists
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.event.inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Build, Sign & Publish
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      NDK_VERSION: "27.2.12479018"
+      TAG: ${{ github.event.inputs.tag || github.ref_name }}
+      REPLACE: ${{ github.event.inputs.replace || 'false' }}
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.tag || github.ref }}
+          fetch-depth: 0
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Android SDK & NDK
+        uses: android-actions/setup-android@v4
+
+      - name: Install platform 36, build-tools 36.1.0 & NDK
+        run: |
+          yes | sdkmanager --licenses >/dev/null || true
+          sdkmanager "platforms;android-36" "build-tools;36.1.0" "ndk;${NDK_VERSION}"
+          echo "ANDROID_NDK_HOME=${ANDROID_HOME}/ndk/${NDK_VERSION}" >> "$GITHUB_ENV"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Cache Ghostty & Zig downloads
+        uses: actions/cache@v4
+        with:
+          path: native/.build/cache
+          key: ghostty-cache-${{ runner.os }}-${{ hashFiles('native/ghostty/source.json') }}
+
+      - name: Check the tag against the build
+        run: |
+          set -eu
+          version="${TAG#v}"
+          declared=$(sed -n 's/^ *versionName = "\(.*\)"$/\1/p' app/build.gradle.kts)
+          code=$(sed -n 's/^ *versionCode = \([0-9]*\)$/\1/p' app/build.gradle.kts)
+          if [ -z "$declared" ] || [ -z "$code" ]; then
+            echo "::error::cannot read versionCode and versionName from app/build.gradle.kts"
+            exit 1
+          fi
+          if [ "$version" != "$declared" ]; then
+            echo "::error::tag $TAG says $version, app/build.gradle.kts says $declared: bump the version and tag that commit"
+            exit 1
+          fi
+          case "$version" in
+            *-*) prerelease=1 ;;
+            *) prerelease=0 ;;
+          esac
+          {
+            echo "VERSION=$version"
+            echo "VERSION_CODE=$code"
+            echo "PRERELEASE=$prerelease"
+          } >> "$GITHUB_ENV"
+
+      - name: Restore the signing key
+        env:
+          KEYSTORE_BASE64: ${{ secrets.REXPOCKET_KEYSTORE_BASE64 }}
+        run: |
+          set -eu
+          if [ -z "$KEYSTORE_BASE64" ]; then
+            echo "::error::the REXPOCKET_KEYSTORE_BASE64 secret is missing; see the header of this workflow"
+            exit 1
+          fi
+          keystore="$RUNNER_TEMP/rexpocket.jks"
+          printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$keystore"
+          echo "REXPOCKET_KEYSTORE=$keystore" >> "$GITHUB_ENV"
+
+      - name: Run the unit tests and build the release APK
+        # The rest of the key stays in this step's environment, not in the ones after it.
+        env:
+          REXPOCKET_KEYSTORE_PASSWORD: ${{ secrets.REXPOCKET_KEYSTORE_PASSWORD }}
+          REXPOCKET_KEY_ALIAS: ${{ secrets.REXPOCKET_KEY_ALIAS }}
+          REXPOCKET_KEY_PASSWORD: ${{ secrets.REXPOCKET_KEY_PASSWORD }}
+        run: |
+          set -eu
+          for name in REXPOCKET_KEYSTORE_PASSWORD REXPOCKET_KEY_ALIAS REXPOCKET_KEY_PASSWORD; do
+            if [ -z "$(printenv "$name" || true)" ]; then
+              echo "::error::the $name secret is missing; see the header of this workflow"
+              exit 1
+            fi
+          done
+          ./gradlew :core:test :app:testReleaseUnitTest :app:assembleRelease --stacktrace
+
+      - name: Check the APK carries the published certificate
+        run: |
+          set -eu
+          apksigner="$ANDROID_HOME/build-tools/36.1.0/apksigner"
+          actual=$("$apksigner" verify --print-certs app/build/outputs/apk/release/app-release.apk \
+            | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' | tr -d ':' | tr 'A-Z' 'a-z')
+          expected=$(printf '%s' "${{ vars.REXPOCKET_CERT_SHA256 }}" | tr -d ':' | tr 'A-Z' 'a-z')
+          if [ -z "$expected" ]; then
+            echo "::error::set the REXPOCKET_CERT_SHA256 variable to the certificate the published releases use"
+            exit 1
+          fi
+          if [ -z "$actual" ]; then
+            echo "::error::could not read the signing certificate from the APK"
+            exit 1
+          fi
+          if [ "$actual" != "$expected" ]; then
+            echo "::error::signed with $actual, the published releases use $expected: this APK would not install over them"
+            exit 1
+          fi
+          echo "CERT_SHA256=$actual" >> "$GITHUB_ENV"
+
+      - name: Verify 16 KB ELF LOAD segment alignment
+        run: tools/check-16kb.sh app/build/outputs/apk/release/app-release.apk app/libs/tailnet.aar
+
+      - name: Name the asset and record its digest
+        run: |
+          set -eu
+          cp app/build/outputs/apk/release/app-release.apk "RexPocket-$VERSION.apk"
+          sha256sum "RexPocket-$VERSION.apk" | cut -d' ' -f1 > apk-sha256.txt
+          echo "APK_SHA256=$(cat apk-sha256.txt)" >> "$GITHUB_ENV"
+
+      - name: Publish the release
+        run: |
+          set -eu
+          notes="$RUNNER_TEMP/notes.md"
+          git log -1 --format=%B HEAD > "$notes"
+          if [ ! -s "$notes" ]; then git log -1 --format=%s HEAD > "$notes"; fi
+          # An alpha, a beta or an rc is a pre-release, which is what keeps the app's Stable channel
+          # away from it; a finished version clears the flag in case the tag was moved onto it.
+          if [ "$PRERELEASE" = 1 ]; then
+            kind=(--prerelease)
+          else
+            kind=(--prerelease=false)
+          fi
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            # A published release keeps its APK: a fix is a new version. Replacing one is a
+            # deliberate act, so it needs the manual run with replace=true.
+            if [ "$REPLACE" != "true" ]; then
+              echo "::error::a release for $TAG already exists. A fix is a new version: bump versionCode and versionName, commit, tag again. To replace this one on purpose, run this workflow by hand with replace=true."
+              exit 1
+            fi
+            gh release upload "$TAG" "RexPocket-$VERSION.apk" --clobber
+            gh release edit "$TAG" --title "RexPocket $VERSION" --notes-file "$notes" "${kind[@]}"
+          else
+            gh release create "$TAG" "RexPocket-$VERSION.apk" \
+              --title "RexPocket $VERSION" --notes-file "$notes" --verify-tag "${kind[@]}"
+          fi
+
+      - name: Keep the APK as a workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: RexPocket-${{ env.VERSION }}
+          path: |
+            RexPocket-${{ env.VERSION }}.apk
+            apk-sha256.txt
+          if-no-files-found: error
+
+      - name: Summarize
+        run: |
+          {
+            echo "### RexPocket $VERSION"
+            echo
+            echo "- versionCode: $VERSION_CODE"
+            if [ "$PRERELEASE" = 1 ]; then echo "- pre-release: yes"; else echo "- pre-release: no"; fi
+            if [ "$REPLACE" = "true" ]; then echo "- replaced an existing release"; fi
+            echo "- signing certificate SHA-256: \`$CERT_SHA256\`"
+            echo "- APK SHA-256: \`$APK_SHA256\`"
+            echo "- release: https://github.com/${{ github.repository }}/releases/tag/$TAG"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload test reports on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-reports
+          path: |
+            core/build/reports/tests/
+            app/build/reports/tests/
+          if-no-files-found: ignore
