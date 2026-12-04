@@ -28,7 +28,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -248,6 +247,7 @@ private fun TabPreviewCard(
     val title = tabTitle(view, window, state)
     val focusedBlock = window.focusedBlock()
     val directory = focusedBlock?.id?.let { state.directories[it]?.displayPath }
+    val program = tabProgram(window, state)
     val activity = window.blocks.firstNotNullOfOrNull { state.blockStatus[it.id] }
     val busy = activity != null && (activity.state == "working" || activity.state == "blocked")
     val borderColor = if (active) Colors.accent else Colors.line
@@ -281,7 +281,7 @@ private fun TabPreviewCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 Text(
-                    "$ ${tabProgram(window, state) ?: "shell"}",
+                    if (program != null) "$ $program" else "$",
                     color = themeColors.foreground.copy(alpha = 0.85f),
                     fontSize = 11.sp,
                     fontFamily = FontFamily.Monospace,
@@ -308,7 +308,7 @@ private fun TabPreviewCard(
             ) {
                 if (directory != null) {
                     Text(
-                        "cwd: $directory",
+                        directory,
                         color = themeColors.foreground.copy(alpha = 0.55f),
                         fontSize = 10.sp,
                         fontFamily = FontFamily.Monospace,
@@ -377,7 +377,7 @@ private fun TabPreviewCard(
                 keepPathEnd = title.fromDirectory,
                 modifier = Modifier.weight(1f),
             )
-            if (busy && activity != null) {
+            if (busy) {
                 Spacer(Modifier.width(4.dp))
                 Dot(statusTint(activity), 6.dp)
             }

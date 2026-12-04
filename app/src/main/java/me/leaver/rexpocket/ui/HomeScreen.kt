@@ -741,7 +741,8 @@ private fun TabRow(
     val selected = stringResource(R.string.state_selected)
     val busy = activity != null
     val waitingWord = activity?.takeIf { it.state == "blocked" }?.let { statusWord(it) }
-    val showInlinePath = directory != null && !title.fromDirectory && !title.text.contains(directory)
+    // The working directory rides beside the title when it says something the title does not.
+    val inlinePath = directory?.takeIf { !title.fromDirectory && !title.text.contains(it) }
     val secondaryText = buildList {
         if (window.blocks.size > 1) add(pluralStringResource(R.plurals.pane_count, window.blocks.size, window.blocks.size))
         activity?.let { statusWord(it) }?.let { add(it) }
@@ -759,8 +760,8 @@ private fun TabRow(
             val surface = if (open) Colors.keyOn else Colors.surface
             TabPaneIcons(window, state, size = TILE, outline = surface)
             if (busy) {
-                val badgeColor = if (activity?.state == "blocked") Colors.amber else Colors.accent
-                Dot(badgeColor, 8.dp, Modifier.align(Alignment.TopEnd).offset(4.dp, (-4).dp), ring = surface)
+                Dot(if (activity.state == "blocked") Colors.amber else Colors.accent, 8.dp,
+                    Modifier.align(Alignment.TopEnd).offset(4.dp, (-4).dp), ring = surface)
             }
         }
         Spacer(Modifier.width(KEY_TEXT - KEY_MARK - TILE))
@@ -773,10 +774,10 @@ private fun TabRow(
                     keepPathEnd = title.fromDirectory,
                     modifier = Modifier.weight(1f, fill = false),
                 )
-                if (showInlinePath && directory != null) {
+                if (inlinePath != null) {
                     Spacer(Modifier.width(6.dp))
                     SingleLineLabel(
-                        directory,
+                        inlinePath,
                         color = Colors.muted,
                         fontSize = TextStyles.subhead,
                         keepPathEnd = true,

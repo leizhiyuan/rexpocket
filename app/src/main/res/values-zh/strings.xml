@@ -210,8 +210,6 @@
     <string name="action_take_over">接管</string>
     <string name="action_release">交还</string>
     <string name="menu_navigate">标签与窗格</string>
-    <string name="group_tabs">标签页</string>
-    <string name="group_panes">窗格</string>
     <plurals name="pane_count">
         <item quantity="other">%1$d 个窗格</item>
     </plurals>

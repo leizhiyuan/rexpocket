@@ -349,14 +349,6 @@ internal fun SettingsSheet(
                 }
 
                 SettingsPage.RemoteHosts -> {
-                    Group(stringResource(R.string.settings_group_connection)) {
-                        SheetItem(
-                            label = stringResource(R.string.tailscale_title),
-                            icon = R.drawable.ic_tailnet,
-                            detail = tailscaleDetail,
-                            onClick = onTailscale,
-                        )
-                    }
                     if (hosts.isNotEmpty()) {
                         Group(stringResource(R.string.settings_remote_hosts)) {
                             hosts.forEach { host ->

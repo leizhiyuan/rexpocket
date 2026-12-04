@@ -212,8 +212,6 @@
     <string name="action_take_over">Take over</string>
     <string name="action_release">Release</string>
     <string name="menu_navigate">Tabs and panes</string>
-    <string name="group_tabs">Tabs</string>
-    <string name="group_panes">Panes</string>
     <plurals name="pane_count">
         <item quantity="one">%1$d pane</item>
         <item quantity="other">%1$d panes</item>
