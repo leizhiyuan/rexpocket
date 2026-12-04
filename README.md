@@ -20,6 +20,13 @@ switched without leaving the terminal it was showing, and the dock is one hand's
 | --- | --- |
 | ![Tablet](docs/screenshots/tablet-panes.png) | ![A sheet on a tablet](docs/screenshots/tablet-sheet.png) |
 
+| Settings | Themes | Tabs |
+| --- | --- | --- |
+| ![Settings](docs/screenshots/settings-en.png) | ![Themes](docs/screenshots/themes-en.png) | ![Tabs](docs/screenshots/tabs-en.png) |
+
+Settings is a page per subject with a search field under the list; themes are six terminal palettes,
+each shown with the colours it brings; the tabs of a session open as a grid of preview cards.
+
 ## Features
 
 - **Every host, session and tab on one screen.** Each tab shows what runs in it - pi, Claude,
@@ -32,7 +39,8 @@ switched without leaving the terminal it was showing, and the dock is one hand's
   Return and a key row: `esc`, `C-c`, arrows that repeat while held, Tab, Return, `ctrl`, paste, a paperclip and `/`.
   Settings → Terminal can show optional `Shift` and `Alt` keys; both are hidden by default. Hold
   `ctrl` for `C-c` `C-d` `C-z` `C-r` `C-l` `C-a` `C-e` `C-w` `C-j`. A split shows one pane at a
-  time, with a bar to move between them. **The keyboard never resizes the terminal** - the pane
+  time, with a bar to move between them, and for a moment after a switch a small map of where that
+  pane sits in the tab. **The keyboard never resizes the terminal** - the pane
   slides up under it only as far as needed to keep its lowest row of content in view, so a prompt
   near the top stays put and a program in it is never redrawn for the keyboard coming or going -
   and **a keyboard on the desk takes the dock
@@ -42,6 +50,13 @@ switched without leaving the terminal it was showing, and the dock is one hand's
 - **Files and images.** Pick any file on the phone and send it to the pane you are looking at.
   Rex stores it on the computer and types its path itself, so a screenshot can go straight into an
   agent's prompt.
+- **Themes.** Six terminal palettes - Auto, Merino Light, Slate Dark, Pure Black, Solarized Light
+  and Tokyo Night - in Settings → Themes, each listed with the background and cursor it brings.
+  Auto follows the design mode, so the pane turns with the rest of the app.
+- **A tab grid.** The tabs of a session open as a grid of cards: the program in front, the working
+  directory, a line per pane with its programme and status, and what the tab is waiting for. A card
+  at the end adds a tab, a long press opens the tab's own actions, and a long press on a pane in the
+  bar opens that pane's.
 - **Background alerts.** Optional: the app stays connected while it is away and notifies you when a
   program waits for approval, an answer or a login, or fails. Tap the alert to open that pane.
 - **Works beside the desk.** The phone holds only the pane it shows and sizes it to the phone; the
@@ -52,13 +67,13 @@ switched without leaving the terminal it was showing, and the dock is one hand's
   the app reaches Rex through the SSH daemon the machine already runs - no Rex port has to be open.
   The host key is shown and pinned on the first connection; a changed one stops the connection
   until you confirm it. A tailnet address is still dialed through the built-in node.
-- **Knows when it is old.** Once a day, and whenever Settings › Updates is tapped, the app asks its
+- **Knows when it is old.** Once a day, and whenever Settings › About is tapped, the app asks its
   GitHub releases whether a newer build exists and says so; nothing is downloaded until you ask, and
   Android asks once for permission to install it. The update channel says what counts as newer:
   **Stable** takes finished releases only, **Preview** takes the newest published, alphas and betas
   included. A build that has never chosen follows what it came from.
-- **Light and dark.** Follow the phone by default, or choose Light or Dark in Settings → General → Design.
-  The interface is available in English and Simplified Chinese.
+- **Light and dark.** Follow the phone by default, or choose Light or Dark in Settings → Design. The
+  interface is available in English, Simplified Chinese and Traditional Chinese.
 
 ## Set up the computer
 
@@ -83,7 +98,8 @@ reaches the server through the machine's own SSH daemon. How the transport works
 
 ## Use the app
 
-1. **Add a host.** Settings › Add host. A name and an address is all it takes:
+1. **Add a host.** The **Add host** row under the list, or Settings › Remote hosts. A name and an
+   address is all it takes:
    - `192.0.2.10` - plaintext on port 7297
    - `192.0.2.10:7300` - another port
    - `my-mac.tail1234.ts.net` or a `100.x` address - through Tailscale, on 443 with TLS
@@ -92,7 +108,7 @@ reaches the server through the machine's own SSH daemon. How the transport works
      confirm its host key
 
    The line under the field shows how the app will connect.
-2. **For a tailnet host, join the tailnet.** Settings › Tailscale, give the phone a node name and
+2. **For a tailnet host, join the tailnet.** Settings › General › Tailscale, give the phone a node name and
    save. The app opens the sign-in page once; after that the node starts with the app.
 3. **Open a tab.** Tap a tab on the home screen. The plus beside a session makes a new tab; the
    host's menu starts a new session.
@@ -102,12 +118,15 @@ reaches the server through the machine's own SSH daemon. How the transport works
    - Scroll the wide pill to reach more keys. Tap a modifier for the next key, twice quickly to
      lock it, and once again to release it. Hold Return for Shift+Enter. Hold `ctrl` and slide to
      a chord. Locked Shift applies to all repeated arrows; one-shot Shift applies only to the first.
-   - Tap the title for the session's tabs and panes, and the list of sessions.
+   - The tabs button in the header opens the session's tab grid; the session name opens the list
+     of sessions.
    - Swipe left or right, or use the bar under the pane, to move between the panes of a split.
-   - The menu holds Release / Take over, splitting, renaming and closing.
+   - The menu holds Send a file, Paste, Split below, Rename session and End session. The `+` beside
+     the pane bar splits the pane you are on to its right; a long press on a pane pill renames or
+     closes that pane.
 5. **On the home screen,** the eye keeps only the tabs with a program working or waiting, and
    search filters hosts, sessions and tabs.
-6. **Background alerts:** Settings › Background alerts, and allow notifications. A quiet
+6. **Background alerts:** Settings › General › Background alerts, and allow notifications. A quiet
    notification shows while the app watches; its **Stop** turns alerts off. The app does not start
    on its own after a reboot, and Android's battery saving can delay an alert.
 
@@ -116,7 +135,7 @@ reaches the server through the machine's own SSH daemon. How the transport works
 The app keeps the last few hours of its own log on the phone, so a problem can be reported after it
 happened.
 
-1. **Settings › Diagnostics.** The line says `Off` while the app only keeps its last few hours, and
+1. **Settings › Developer.** The line says `Off` while the app only keeps its last few hours, and
    `Recording` while a recording runs.
 2. If the problem already happened, tap **Share report** and attach the file to an issue. If it only
    shows up while you use the app, tap **Start recording**, reproduce it, then come back and tap
