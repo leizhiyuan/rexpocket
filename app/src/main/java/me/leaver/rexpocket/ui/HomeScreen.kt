@@ -291,12 +291,6 @@ internal fun HomeScreen(
         }
         val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
         Column(Modifier.fillMaxSize().background(Colors.bg).statusBarsPadding().imePadding()) {
-            HostFilterBar(
-                mode = hostFilter.mode,
-                visibleCount = rows.size,
-                totalCount = hosts.size,
-                onClick = { onBrowse(); hostFilterOpen = true },
-            )
             if (searchOpen) {
                 SearchBar(query = query, focus = focus, onQuery = { query = it }, onClose = closeSearch)
             }
@@ -421,6 +415,8 @@ internal fun HomeScreen(
                 if (!searchOpen) {
                     FloatingControls(
                         activeOnly = activeOnly,
+                        hostFilterMode = hostFilter.mode,
+                        onHostFilter = { onBrowse(); hostFilterOpen = true },
                         onSettings = { onBrowse(); settings = true },
                         onEye = { onBrowse(); activeOnly = !activeOnly },
                         onSearch = { onBrowse(); searchOpen = true },
@@ -534,37 +530,6 @@ private fun hostFilterLabel(mode: HostFilterMode): String = stringResource(when 
     HostFilterMode.Online -> R.string.host_filter_online
     HostFilterMode.Selected -> R.string.host_filter_selected
 })
-
-/** Kept outside the scrolling results, so an empty filter can always be changed. */
-@Composable
-private fun HostFilterBar(mode: HostFilterMode, visibleCount: Int, totalCount: Int, onClick: () -> Unit) {
-    Row(
-        Modifier.fillMaxWidth().padding(horizontal = PAGE, vertical = 4.dp)
-            .heightIn(min = 48.dp).clip(RoundedCornerShape(Radius.chip))
-            .clickable(role = Role.Button, onClick = onClick).padding(horizontal = KEY_MARK),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Glyph(R.drawable.ic_host, Colors.muted, size = 20.dp)
-        Spacer(Modifier.width(12.dp))
-        Text(
-            hostFilterLabel(mode),
-            color = Colors.ink,
-            fontSize = TextStyles.subhead,
-            fontWeight = FontWeight.Medium,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f),
-        )
-        Spacer(Modifier.width(12.dp))
-        Text(
-            stringResource(R.string.host_filter_count, visibleCount, totalCount),
-            color = Colors.muted,
-            fontSize = TextStyles.label,
-        )
-        Spacer(Modifier.width(8.dp))
-        Glyph(R.drawable.ic_expand, Colors.muted, size = 20.dp)
-    }
-}
 
 @Composable
 private fun HostFilterSheet(
@@ -947,6 +912,8 @@ private fun NotFound(text: String, onReset: () -> Unit) {
 @Composable
 private fun FloatingControls(
     activeOnly: Boolean,
+    hostFilterMode: HostFilterMode,
+    onHostFilter: () -> Unit,
     onSettings: () -> Unit,
     onEye: () -> Unit,
     onSearch: () -> Unit,
@@ -960,6 +927,18 @@ private fun FloatingControls(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             RoundButton(R.drawable.ic_settings, stringResource(R.string.settings), onSettings, size = 48.dp, iconSize = 24.dp)
+            val filtered = hostFilterMode != HostFilterMode.All
+            val filterLabel = hostFilterLabel(hostFilterMode)
+            RoundButton(
+                R.drawable.ic_filter,
+                stringResource(R.string.host_filter_title),
+                onHostFilter,
+                modifier = Modifier.semantics { stateDescription = filterLabel },
+                tint = if (filtered) Colors.accent else Colors.ink,
+                plate = if (filtered) Colors.keyOn else null,
+                size = 48.dp,
+                iconSize = 24.dp,
+            )
             Box {
                 RoundButton(
                     if (activeOnly) R.drawable.ic_eye_filled else R.drawable.ic_eye,

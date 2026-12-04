@@ -5,7 +5,6 @@
     <string name="host_filter_online">線上主機</string>
     <string name="host_filter_selected">已選主機</string>
     <string name="host_filter_choose">手動選擇主機</string>
-    <string name="host_filter_count">%1$d / %2$d</string>
     <string name="host_filter_hint">隱藏主機不會中斷連線，也不會關閉背景提醒。</string>
     <string name="host_filter_no_online">目前沒有線上主機</string>
     <string name="host_filter_no_selected">未選擇任何主機</string>

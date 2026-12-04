@@ -8,7 +8,6 @@
     <string name="host_filter_online">在线主机</string>
     <string name="host_filter_selected">已选主机</string>
     <string name="host_filter_choose">手动选择主机</string>
-    <string name="host_filter_count">%1$d / %2$d</string>
     <string name="host_filter_hint">隐藏主机不会断开连接，也不会关闭后台提醒。</string>
     <string name="host_filter_no_online">当前没有在线主机</string>
     <string name="host_filter_no_selected">未选择任何主机</string>

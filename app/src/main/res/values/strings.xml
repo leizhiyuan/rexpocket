@@ -8,7 +8,6 @@
     <string name="host_filter_online">Online hosts</string>
     <string name="host_filter_selected">Selected hosts</string>
     <string name="host_filter_choose">Choose hosts</string>
-    <string name="host_filter_count">%1$d / %2$d</string>
     <string name="host_filter_hint">Hiding a host does not disconnect it or turn off background alerts.</string>
     <string name="host_filter_no_online">No hosts are online right now</string>
     <string name="host_filter_no_selected">No hosts selected</string>
