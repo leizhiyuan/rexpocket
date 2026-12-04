@@ -110,7 +110,7 @@ class PocketSession(
     val state: StateFlow<PocketState> = _state
 
     private val clientRef = AtomicReference<RexClient?>(null)
-    private val sizeRef = AtomicReference(TermSize(80, 24, 8, 16))
+    private val sizeSync = PaneSizeSync()
     private var ownedBlock: String? = null
     // A recorded claim is not necessarily acknowledged by Rex.
     private var claimConfirmed = false
@@ -185,7 +185,6 @@ class PocketSession(
     /** Wakes the status reader when a pane it has not read yet comes into view. */
     private val statusWake = Channel<Unit>(Channel.CONFLATED)
 
-    private var lastResize: TermSize? = null
     private var preferred: String? = null
     // The runner and terminal retirement can race with a reconnect handshake. Clearing a token
     // must also prevent an abandoned handshake from storing it again.
@@ -212,15 +211,7 @@ class PocketSession(
      * waiting can swap places. One sender drains this queue and waits for each reply, which keeps
      * the order, and nothing else waits on it, so input never queues behind another call.
      */
-    private val input = Channel<InputCall>(Channel.UNLIMITED)
-    private val inputGeneration = java.util.concurrent.atomic.AtomicLong()
-    private val inputDispatch = Mutex()
-
-    private class InputCall(val method: String, val payload: JSONObject) {
-        var generation: Long = 0
-        var connection: RexClient? = null
-        val done = CompletableDeferred<Unit>()
-    }
+    private val inputQueue = TerminalInputQueue()
 
     /** Wakes the wait between connection attempts. */
     private val retry = Channel<Unit>(Channel.CONFLATED)
@@ -369,9 +360,8 @@ class PocketSession(
     suspend fun deactivateTerminal() {
         // New UI actions have already been fenced by the coordinator. Do not dispatch queued
         // input from the retired terminal. An RPC already sent cannot be recalled.
-        inputGeneration.incrementAndGet()
         val inputClient = clientRef.get()
-        val drained = withTimeoutOrNull(2_000) { inputDispatch.withLock { true } } == true
+        val drained = inputQueue.fence(2_000)
         if (!drained && inputClient != null && clientRef.get() === inputClient) {
             // Abort before waiting for ownership: a key binding may be holding ownership while
             // awaiting the same missing reply.
@@ -476,7 +466,7 @@ class PocketSession(
         ownedSession = null
         ownerClient = null
         claimConfirmed = false
-        lastResize = null
+        sizeSync.invalidate()
     }
 
     /** Called under ownership. A successful disown is preferable to any control reconnect. */
@@ -547,16 +537,7 @@ class PocketSession(
     }
 
     fun setSize(cols: Int, rows: Int, cellWidthPx: Int, cellHeightPx: Int) {
-        val next = TermSize(
-            cols.coerceIn(20, 400),
-            rows.coerceIn(4, 200),
-            cellWidthPx.coerceIn(1, 128),
-            cellHeightPx.coerceIn(1, 128),
-        )
-        if (sizeRef.get() != next) {
-            sizeRef.set(next)
-            lastResize = null
-        }
+        sizeSync.update(cols, rows, cellWidthPx, cellHeightPx)
     }
 
     /**
@@ -769,7 +750,7 @@ class PocketSession(
     /** Types [text] into the shown pane, after everything typed before it. */
     suspend fun sendText(text: String) {
         if (text.isEmpty()) return
-        input(write(text)).await()
+        enqueueWrite(text).await()
     }
 
     /**
@@ -778,16 +759,17 @@ class PocketSession(
      */
     fun writeBytes(data: ByteArray) {
         if (data.isEmpty()) return
-        input(write(String(data, Charsets.UTF_8)))
+        enqueueWrite(String(data, Charsets.UTF_8))
     }
 
     /** A view may flush its last bytes after the phone has already selected another pane. */
     fun writeBytesTo(sessionId: String, blockId: String, data: ByteArray) {
-        if (data.isNotEmpty()) input(write(String(data, Charsets.UTF_8), sessionId to blockId))
+        if (data.isNotEmpty()) enqueueWrite(String(data, Charsets.UTF_8), sessionId to blockId)
     }
 
     /** [writeBytes], with a way to wait until Rex has the bytes; for tests. */
-    internal fun writeBytesAwaitable(data: ByteArray): CompletableDeferred<Unit> = input(write(String(data, Charsets.UTF_8)))
+    internal fun writeBytesAwaitable(data: ByteArray): CompletableDeferred<Unit> =
+        enqueueWrite(String(data, Charsets.UTF_8))
 
     /**
      * Sends [file] to a pane with Rex's native upload. [sessionId] and [blockId] fix the target when
@@ -818,14 +800,12 @@ class PocketSession(
     suspend fun paste(text: String) {
         if (text.isEmpty()) return
         val (sid, block) = requireBlock()
-        input(
-            InputCall(
-                "block.event",
-                JSONObject()
-                    .put("session_id", sid)
-                    .put("block_id", block)
-                    .put("event", JSONObject().put("type", "paste").put("payload", JSONObject().put("text", text))),
-            ),
+        enqueueInput(
+            "block.event",
+            JSONObject()
+                .put("session_id", sid)
+                .put("block_id", block)
+                .put("event", JSONObject().put("type", "paste").put("payload", JSONObject().put("text", text))),
         ).await()
     }
 
@@ -837,112 +817,55 @@ class PocketSession(
         consumedMods: String = "",
     ) {
         val (sid, block) = requireBlock()
-        input(
-            InputCall(
-                "client.key",
-                JSONObject()
-                    .put("session_id", sid)
-                    .put("block_id", block)
-                    .put(
-                        "key",
-                        JSONObject()
-                            .put("key", code)
-                            .put("mods", mods)
-                            .put("consumed_mods", consumedMods)
-                            .put("text", text)
-                            .put("unshifted_codepoint", codepoint)
-                            .put("composing", false)
-                            .put("action", "press"),
-                    ),
-            ),
+        enqueueInput(
+            "client.key",
+            JSONObject()
+                .put("session_id", sid)
+                .put("block_id", block)
+                .put(
+                    "key",
+                    JSONObject()
+                        .put("key", code)
+                        .put("mods", mods)
+                        .put("consumed_mods", consumedMods)
+                        .put("text", text)
+                        .put("unshifted_codepoint", codepoint)
+                        .put("composing", false)
+                        .put("action", "press"),
+                ),
         ).await()
     }
 
-    private fun write(text: String, target: Pair<String, String> = requireBlock()): InputCall {
+    private fun enqueueWrite(text: String, target: Pair<String, String> = requireBlock()): CompletableDeferred<Unit> {
         val (sid, block) = target
-        return InputCall(
+        return enqueueInput(
             TERMINAL_WRITE,
             JSONObject().put("session_id", sid).put("block_id", block).put("args", JSONObject().put("data", text)),
         )
     }
 
-    /** Queues [call] behind everything typed before it; the result completes once Rex has it. */
-    private fun input(call: InputCall): CompletableDeferred<Unit> {
+    /** Queues an input RPC behind everything typed before it; the result completes once Rex has it. */
+    private fun enqueueInput(method: String, payload: JSONObject): CompletableDeferred<Unit> {
         val client = clientRef.get() ?: throw NotReadyException("Not connected yet")
         if (!attached.value || state.value.phase != Phase.Live) throw NotReadyException("Not connected yet")
-        // Bind queued input to the exact control client as well as the terminal generation.
-        // An enqueue racing the old connection's final drain must never reach a new client.
-        call.connection = client
-        call.generation = inputGeneration.get()
-        input.trySend(call)
-        return call.done
+        return inputQueue.enqueue(client, method, payload)
     }
 
-    /**
-     * Sends queued input one call at a time, each after the reply to the one before. Writes to the
-     * same pane that queued up while the last call was out go together as one write: a swipe over a
-     * full-screen program makes a report per row, and one round trip each held a fling for seconds
-     * over a tailnet. The bytes keep their order, so this changes nothing the program sees.
-     */
     private suspend fun inputLoop(client: RexClient) {
-        val limit = checkNotNull(client.welcome).maxMessageBytes
-        var held: InputCall? = null
-        while (true) {
-            val first = held ?: input.receive()
-            held = null
-            val batch = arrayListOf(first)
-            if (first.isWrite()) {
-                var length = first.data().length.toLong()
-                while (length < limit) {
-                    val next = input.tryReceive().getOrNull() ?: break
-                    if (next.connection === first.connection && next.generation == first.generation &&
-                        next.isWrite() && next.target() == first.target()) {
-                        batch += next
-                        length += next.data().length
-                    } else {
-                        // A key or a paste, or another pane: it goes after this batch, in its turn.
-                        held = next
-                        break
-                    }
+        inputQueue.run(
+            client = client,
+            isLive = { clientRef.get() === it && attached.value },
+            onScriptKey = { activeClient, method, payload, isCurrent ->
+                // Configured Lua may mutate attachments/claims in ANY session; the
+                // reply's handled flag is not proof that no such mutation happened.
+                ownership.withLock {
+                    if (!isCurrent()) throw NotReadyException("Terminal input was cancelled by navigation")
+                    possibleScriptClaims = true
+                    mutationCall(activeClient, method, payload)
                 }
-            }
-            try {
-                inputDispatch.withLock {
-                    fun current() = first.connection === client &&
-                        clientRef.get() === client && attached.value &&
-                        first.generation == inputGeneration.get()
-                    if (!current()) throw NotReadyException("Terminal input was cancelled by navigation")
-                    if (first.isWrite()) {
-                        val text = if (batch.size == 1) first.data() else batch.joinToString("") { it.data() }
-                        client.writeTerminal(first.payload, text, ::current)
-                    } else if (first.method == "client.key") {
-                        // Configured Lua may mutate attachments/claims in ANY session; the
-                        // reply's handled flag is not proof that no such mutation happened.
-                        ownership.withLock {
-                            if (!current()) throw NotReadyException("Terminal input was cancelled by navigation")
-                            possibleScriptClaims = true
-                            mutationCall(client, first.method, first.payload)
-                        }
-                    } else {
-                        client.call(first.method, first.payload)
-                    }
-                }
-                batch.forEach { it.done.complete(Unit) }
-            } catch (e: CancellationException) {
-                batch.forEach { it.done.completeExceptionally(e) }
-                held?.done?.completeExceptionally(e)
-                throw e
-            } catch (e: Exception) {
-                batch.forEach { it.done.completeExceptionally(e) }
-            }
-        }
+            },
+        )
     }
-
-    private fun InputCall.isWrite() = method == TERMINAL_WRITE
-
-    private fun InputCall.target() = payload.optString("session_id") to payload.optString("block_id")
-
-    private fun InputCall.data(): String = payload.optJSONObject("args")?.optString("data").orEmpty()
 
     private suspend fun runConnection() {
         val client = clientFactory()
@@ -1048,11 +971,8 @@ class PocketSession(
                 if (clientRef.get() === client) clientRef.set(null)
             }
             // Input typed for this connection is not replayed on the next one: the pane may be gone.
-            while (true) {
-                val left = input.tryReceive().getOrNull() ?: break
-                left.done.completeExceptionally(ConnectionDroppedException("Connection dropped before the input was sent", null))
-            }
-            lastResize = null
+            inputQueue.failPending(ConnectionDroppedException("Connection dropped before the input was sent", null))
+            sizeSync.invalidate()
         }
     }
 
@@ -1453,42 +1373,26 @@ class PocketSession(
 
     /** Applies the phone's size to the pane whenever it changes, while this phone owns it. */
     private suspend fun sizeLoop(sid: String, blockId: String) {
-        while (true) {
-            val size = sizeRef.get()
-            // A released pane is the desktop's, at the desktop's size. Sending ours would resize it
-            // behind the user's back, which is the one thing release promises not to do.
-            if (blockId in releasedBlocks || !_state.value.owning ||
-                _state.value.activeSessionId != sid || _state.value.view?.focusedBlock()?.id != blockId) {
-                delay(RELEASE_WAIT_MS)
-                continue
-            }
-            if (lastResize != size) {
-                try {
-                    rpc(
-                        "com.superlogical.terminal.resize",
-                        JSONObject().put("session_id", sid).put("block_id", blockId).put(
-                            "args",
-                            JSONObject()
-                                .put("columns", size.cols)
-                                .put("rows", size.rows)
-                                .put("cell_width_px", size.cellWidthPx)
-                                .put("cell_height_px", size.cellHeightPx),
-                        ),
-                    )
-                    lastResize = size
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    // Nothing else starts this loop again, so it must not end here. A call cut short by
-                    // a dropped connection waits for the next one, which forgets lastResize and so
-                    // sends the size again; one Rex turned down is tried again in a moment.
-                    if (attached.value) delay(RESIZE_RETRY_MS) else attached.first { it }
-                    continue
-                }
-            }
-            // setSize forgets lastResize; nothing else changes it, so this is the wait for a new size.
-            while (lastResize == size) delay(100)
-        }
+        sizeSync.run(
+            attached = attached,
+            canResize = {
+                blockId !in releasedBlocks && _state.value.owning &&
+                    _state.value.activeSessionId == sid && _state.value.view?.focusedBlock()?.id == blockId
+            },
+            sendResize = { size ->
+                rpc(
+                    "com.superlogical.terminal.resize",
+                    JSONObject().put("session_id", sid).put("block_id", blockId).put(
+                        "args",
+                        JSONObject()
+                            .put("columns", size.cols)
+                            .put("rows", size.rows)
+                            .put("cell_width_px", size.cellWidthPx)
+                            .put("cell_height_px", size.cellHeightPx),
+                    ),
+                )
+            },
+        )
     }
 
     /**
@@ -1566,7 +1470,7 @@ class PocketSession(
         }
         claimConfirmed = true
         claimEpoch.incrementAndGet()
-        lastResize = null
+        sizeSync.invalidate()
         markOwned()
     }
 
@@ -1591,7 +1495,7 @@ class PocketSession(
                 rpc("session.disown_block", JSONObject().put("session_id", sid)
                     .put("block_ids", JSONArray().put(block)))
             }
-            lastResize = null
+            sizeSync.invalidate()
             markReleased()
         }
     }
@@ -1621,13 +1525,6 @@ class PocketSession(
      * resize that left the program's prompt half drawn. The phone then shows the desktop's screen,
      * like a released pane, and Take over asks for it again.
      */
-    private data class OwnerProbe(
-        val client: RexClient,
-        val epoch: Long,
-        val hadIt: Boolean,
-        val ownedBy: String?,
-    )
-
     private fun probeStillCurrent(probe: OwnerProbe, sid: String, block: String): Boolean {
         val st = state.value
         return clientRef.get() === probe.client && claimEpoch.get() == probe.epoch &&
@@ -1637,85 +1534,56 @@ class PocketSession(
     }
 
     private suspend fun ownershipLoop(sid: String, blockId: String) {
-        var wait = 0L
-        while (true) {
-            active.first { it }
-            if (blockId in releasedBlocks) {
+        PaneOwnershipWatcher.run(
+            sid = sid,
+            blockId = blockId,
+            active = active,
+            isReleased = { blockId in releasedBlocks },
+            syncReleasedState = {
                 if (state.value.activeSessionId == sid && state.value.view?.focusedBlock()?.id == blockId) {
                     if (state.value.owning || !state.value.released) markReleased()
                 }
-                delay(OWNERSHIP_CHECK_MS)
-                continue
-            }
-            val probe = ownership.withLock {
-                val client = clientRef.get()
-                if (client == null || !attached.value || state.value.phase != Phase.Live ||
-                    state.value.activeSessionId != sid) null
-                else OwnerProbe(client, claimEpoch.get(), state.value.owning, ownerClient)
-            }
-            if (probe == null) {
-                delay(OWNERSHIP_CHECK_MS)
-                continue
-            }
-            val mine = probe.client.welcome?.clientId
-            val owner = ownerOnServer(sid, blockId)
-            val take = ownership.withLock {
-                if (!probeStillCurrent(probe, sid, blockId)) return@withLock false
-                if (owner != null && mine != null) {
-                    val owning = owner == Owner.Client(mine)
-                    if (state.value.owning != owning) _state.update { it.copy(owning = owning) }
+            },
+            captureProbe = {
+                ownership.withLock {
+                    val client = clientRef.get()
+                    if (client == null || !attached.value || state.value.phase != Phase.Live ||
+                        state.value.activeSessionId != sid) null
+                    else OwnerProbe(client, claimEpoch.get(), state.value.owning, ownerClient)
                 }
-                when {
-                    owner == null || mine == null || owner == Owner.Client(mine) -> {
-                        wait = 0L
-                        false
+            },
+            queryOwner = { PaneOwnershipWatcher.queryOwner(::rpc, sid, blockId) },
+            evaluateProbe = { probe, owner ->
+                val mine = probe.client.welcome?.clientId
+                ownership.withLock {
+                    // A probe overtaken by newer state decides nothing, and keeps the take-back wait.
+                    if (!probeStillCurrent(probe, sid, blockId)) return@withLock null
+                    if (owner != null && mine != null) {
+                        val owning = owner == PaneOwner.Client(mine)
+                        if (state.value.owning != owning) _state.update { it.copy(owning = owning) }
                     }
-                    owner is Owner.Client && probe.hadIt && probe.ownedBy == mine -> {
-                        // Losing current ownership does NOT remove our queued claim on Rex.
-                        // Actually disown it; otherwise the phone can regain it after navigation.
-                        trace("pane $blockId: taken by ${owner.id}; relinquishing claim")
-                        releasedBlocks.add(blockId)
-                        if (ownedBlock == blockId && ownedSession == sid) releaseTrackedClaim(probe.client)
-                        markReleased()
-                        wait = 0L
-                        false
+                    when {
+                        owner == null || mine == null || owner == PaneOwner.Client(mine) -> false
+                        owner is PaneOwner.Client && probe.hadIt && probe.ownedBy == mine -> {
+                            // Losing current ownership does NOT remove our queued claim on Rex.
+                            // Actually disown it; otherwise the phone can regain it after navigation.
+                            trace("pane $blockId: taken by ${owner.id}; relinquishing claim")
+                            releasedBlocks.add(blockId)
+                            if (ownedBlock == blockId && ownedSession == sid) releaseTrackedClaim(probe.client)
+                            markReleased()
+                            false
+                        }
+                        else -> true
                     }
-                    else -> true
                 }
-            }
-            if (take) {
-                delay(wait)
-                wait = if (wait == 0L) FIRST_TAKE_BACK_MS else (wait * 2).coerceAtMost(TAKE_BACK_MAX_MS)
-                try {
-                    ownership.withLock {
-                        if (probeStillCurrent(probe, sid, blockId)) takePaneLocked(sid, blockId)
-                    }
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    trace("pane $blockId: take retry failed: ${e.message}")
+            },
+            takeBack = { probe ->
+                ownership.withLock {
+                    if (probeStillCurrent(probe, sid, blockId)) takePaneLocked(sid, blockId)
                 }
-            }
-            delay(OWNERSHIP_CHECK_MS)
-        }
-    }
-
-    /** The terminal's authoritative owner, or null if its control link could not be queried. */
-    private suspend fun ownerOnServer(sid: String, blockId: String): Owner? {
-        return try {
-            val owner = rpc("com.superlogical.terminal.size",
-                JSONObject().put("session_id", sid).put("block_id", blockId)).optNullableString("owner")
-            if (owner == null) Owner.Nobody else Owner.Client(owner)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Exception) {
-            null
-        }
-    }
-
-    private sealed interface Owner {
-        data object Nobody : Owner
-        data class Client(val id: String) : Owner
+            },
+            trace = trace,
+        )
     }
 
     private suspend fun disownQuietly() {
@@ -1912,22 +1780,8 @@ private const val MIN_BACKOFF_MS = 400L
 
 private const val MAX_BACKOFF_MS = 8_000L
 
-/** How long to wait before taking a pane the first time, and the longest wait after retries. */
-private const val FIRST_TAKE_BACK_MS = 1_000L
-
-private const val TAKE_BACK_MAX_MS = 30_000L
-
 /** Longest wait between the status reader's sweeps; a new pane in a view ends it sooner. */
 private const val STATUS_IDLE_MS = 30_000L
-
-/** How often a watched pane asks Rex who owns it, so it can take itself back when the desk does. */
-private const val OWNERSHIP_CHECK_MS = 3_000L
-
-/** Wait before a resize Rex turned down is sent again. */
-private const val RESIZE_RETRY_MS = 1_000L
-
-/** How often a released pane looks again at whether it may resume sizing itself. */
-private const val RELEASE_WAIT_MS = 250L
 
 /** Wait before the screen tries its pane again, after the connection or the stream let go. */
 private const val PANE_RETRY_MAX_MS = 5_000L
