@@ -1556,7 +1556,8 @@ class PocketSession(
             evaluateProbe = { probe, owner ->
                 val mine = probe.client.welcome?.clientId
                 ownership.withLock {
-                    if (!probeStillCurrent(probe, sid, blockId)) return@withLock false
+                    // A probe overtaken by newer state decides nothing, and keeps the take-back wait.
+                    if (!probeStillCurrent(probe, sid, blockId)) return@withLock null
                     if (owner != null && mine != null) {
                         val owning = owner == PaneOwner.Client(mine)
                         if (state.value.owning != owning) _state.update { it.copy(owning = owning) }

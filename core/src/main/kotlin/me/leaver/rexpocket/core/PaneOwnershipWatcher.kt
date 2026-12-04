@@ -57,7 +57,8 @@ internal object PaneOwnershipWatcher {
         syncReleasedState: () -> Unit,
         captureProbe: suspend () -> OwnerProbe?,
         queryOwner: suspend () -> PaneOwner?,
-        evaluateProbe: suspend (OwnerProbe, PaneOwner?) -> Boolean,
+        /** True takes the pane back, false leaves it settled, null when the probe has gone stale. */
+        evaluateProbe: suspend (OwnerProbe, PaneOwner?) -> Boolean?,
         takeBack: suspend (OwnerProbe) -> Unit,
         trace: (String) -> Unit,
     ) {
@@ -75,18 +76,21 @@ internal object PaneOwnershipWatcher {
                 continue
             }
             val owner = queryOwner()
-            val take = evaluateProbe(probe, owner)
-            if (!take) {
-                wait = 0L
-            } else {
-                delay(wait)
-                wait = if (wait == 0L) FIRST_TAKE_BACK_MS else (wait * 2).coerceAtMost(TAKE_BACK_MAX_MS)
-                try {
-                    takeBack(probe)
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    trace("pane $blockId: take retry failed: ${e.message}")
+            when (evaluateProbe(probe, owner)) {
+                // A stale probe says nothing about the pane: it neither takes it back nor forgets the
+                // wait that a run of failed takes has built up.
+                null -> Unit
+                false -> wait = 0L
+                true -> {
+                    delay(wait)
+                    wait = if (wait == 0L) FIRST_TAKE_BACK_MS else (wait * 2).coerceAtMost(TAKE_BACK_MAX_MS)
+                    try {
+                        takeBack(probe)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        trace("pane $blockId: take retry failed: ${e.message}")
+                    }
                 }
             }
             delay(OWNERSHIP_CHECK_MS)
