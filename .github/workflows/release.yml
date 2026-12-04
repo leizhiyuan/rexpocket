@@ -6,6 +6,10 @@ name: Release
 #      the body of that commit (`build: release 0.1.16`), so the notes come from the commit itself;
 #   2. `git tag v0.1.16 && git push origin v0.1.16`.
 #
+# A tag ending in `-dev` is not a release and does not run this: a dev build is the `dev` flavour of
+# whatever main carries, published by hand (`gh release create vX.Y.Z-dev --prerelease`) so that it
+# installs beside the app and the Stable channel never offers it.
+#
 # The pipeline refuses a tag that disagrees with versionName, builds the release APK with the
 # signing key from the repository secrets, refuses to publish it unless it carries the same
 # certificate as the releases before it, and creates the GitHub release with the APK attached.
@@ -23,7 +27,9 @@ name: Release
 
 on:
   push:
-    tags: ["v*"]
+    # A dev build is published by hand from the dev flavour, next to the app rather than over it,
+    # so a `-dev` tag must not reach this pipeline.
+    tags: ["v*", "!v*-dev"]
   workflow_dispatch:
     inputs:
       tag:
