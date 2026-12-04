@@ -272,4 +272,17 @@
     <string name="keybar_alt">顯示 Alt 鍵</string>
     <string name="keybar_visible">顯示</string>
     <string name="keybar_hidden">隱藏</string>
+
+    <string name="settings_remote_hosts">遠端主機</string>
+    <string name="settings_themes">配色主題</string>
+    <string name="settings_keyboard">鍵盤</string>
+    <string name="settings_developer">開發者與診斷</string>
+    <string name="settings_font_size">字級</string>
+    <string name="settings_search_hint">搜尋設定</string>
+    <string name="theme_auto">跟隨外觀</string>
+    <string name="theme_merino_light">Merino 淺色</string>
+    <string name="theme_slate_dark">Slate 深色</string>
+    <string name="theme_pure_black">純黑（AMOLED）</string>
+    <string name="theme_solarized_light">Solarized 淺色</string>
+    <string name="theme_tokyo_night">Tokyo Night</string>
 </resources>

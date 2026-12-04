@@ -131,7 +131,7 @@ internal fun TerminalPane(
         }
     }
 
-    val theme = remember(Colors.isDark) { terminalTheme() }
+    val theme = remember(Colors.isDark, Colors.terminalPreset) { terminalTheme() }
     // The keyboard types into this, not into the pane: see TerminalImeView for why the pane cannot
     // hold it itself. It sits under the terminal, so every gesture still lands on the pane.
     val keyboard = remember(context) {

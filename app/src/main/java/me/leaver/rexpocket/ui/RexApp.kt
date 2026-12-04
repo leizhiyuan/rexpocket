@@ -69,6 +69,7 @@ fun RexPocketApp(model: RexViewModel) {
     val tailnetPaths by model.tailnetPaths.collectAsState()
     val alerts by model.alerts.collectAsState()
     val designMode by model.designMode.collectAsState()
+    val terminalThemePreset by model.terminalThemePreset.collectAsState()
     val keyBarShift by model.keyBarShift.collectAsState()
     val keyBarAlt by model.keyBarAlt.collectAsState()
     val keyBar by model.keyBar.collectAsState()
@@ -109,7 +110,7 @@ fun RexPocketApp(model: RexViewModel) {
         if (authUrl.isBlank()) return@LaunchedEffect
         openLink(context, authUrl)
     }
-    RexTheme(designMode) {
+    RexTheme(designMode, terminalThemePreset) {
         Box(Modifier.fillMaxSize().background(Colors.bg)) {
             val window = windowSize()
             // A tablet or a desk window keeps the list beside the pane: a session or a tab is
@@ -147,6 +148,10 @@ fun RexPocketApp(model: RexViewModel) {
                         onAlerts = model::setAlerts,
                         designMode = designMode,
                         onDesignMode = model::setDesignMode,
+                        terminalThemePreset = terminalThemePreset,
+                        onTerminalThemePreset = model::setTerminalThemePreset,
+                        fontScale = font,
+                        onFontScale = model::setFont,
                         keyBarShift = keyBarShift,
                         keyBarAlt = keyBarAlt,
                         onKeyBarShift = model::setKeyBarShift,
@@ -171,8 +176,10 @@ fun RexPocketApp(model: RexViewModel) {
                         view.focusedBlock()?.let { TerminalTarget(id, view.sessionId, it.id) }
                     }
                 }
+                val hostLabel = hosts.firstOrNull { it.id == terminalHostId }?.label
                 key(epoch, target?.hostId, target?.sessionId, target?.blockId) { TermScreen(
                     embedded = embedded,
+                    hostLabel = hostLabel,
                     keyBarWithKeyboard = keyBar,
                     keyBarShift = keyBarShift,
                     keyBarAlt = keyBarAlt,

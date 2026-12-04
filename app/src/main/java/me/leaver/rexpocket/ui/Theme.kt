@@ -23,6 +23,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.DialogWindowProvider
 import androidx.core.view.WindowCompat
 import me.leaver.rexpocket.data.DesignMode
+import me.leaver.rexpocket.data.TerminalThemePreset
 import me.leaver.rexpocket.terminal.TerminalTheme
 
 /**
@@ -192,9 +193,14 @@ object Colors {
     /** True while the night palette is in use. */
     val isDark: Boolean get() = palette.dark
 
-    internal fun use(dark: Boolean) {
+    /** Selected terminal color preset; [TerminalThemePreset.Auto] follows [isDark]. */
+    var terminalPreset by mutableStateOf(TerminalThemePreset.Auto)
+        private set
+
+    internal fun use(dark: Boolean, preset: TerminalThemePreset = TerminalThemePreset.Auto) {
         val next = if (dark) Dark else Light
         if (palette != next) palette = next
+        if (terminalPreset != preset) terminalPreset = preset
     }
 }
 
@@ -204,7 +210,11 @@ object Colors {
  * press, a dialog, a menu - look like the rest of the app.
  */
 @Composable
-fun RexTheme(designMode: DesignMode, content: @Composable () -> Unit) {
+fun RexTheme(
+    designMode: DesignMode,
+    themePreset: TerminalThemePreset = TerminalThemePreset.Auto,
+    content: @Composable () -> Unit,
+) {
     val dark = when (designMode) {
         DesignMode.System -> isSystemInDarkTheme()
         DesignMode.Light -> false
@@ -226,7 +236,7 @@ fun RexTheme(designMode: DesignMode, content: @Composable () -> Unit) {
             surfaceContainerHighest = p.key, error = p.danger, scrim = p.scrim,
         )
     }
-    SideEffect { Colors.use(dark) }
+    SideEffect { Colors.use(dark, themePreset) }
     SystemBarAppearance(dark)
     MaterialTheme(colorScheme = scheme, content = content)
 }
@@ -288,9 +298,58 @@ val labelLeading: TextUnit = 18.sp
  * The terminal's own paper and ink, for the appearance in use: white paper in the day, the page at
  * night. Every palette entry stays the program's; only the defaults a program never sets bend.
  */
-internal fun terminalTheme(): TerminalTheme = TerminalTheme(
-    foreground = Colors.ink.toArgb(),
-    background = Colors.terminal.toArgb(),
-    cursor = Colors.accent.toArgb(),
-    selection = Colors.line.toArgb(),
+internal data class TerminalThemeColors(
+    val background: Color,
+    val foreground: Color,
+    val cursor: Color,
+    val selection: Color,
 )
+
+internal fun TerminalThemePreset.colors(dark: Boolean): TerminalThemeColors = when (this) {
+    TerminalThemePreset.Auto -> TerminalThemeColors(
+        background = if (dark) Dark.terminal else Light.terminal,
+        foreground = if (dark) Dark.ink else Light.ink,
+        cursor = if (dark) Dark.accent else Light.accent,
+        selection = if (dark) Dark.line else Light.line,
+    )
+    TerminalThemePreset.MerinoLight -> TerminalThemeColors(
+        background = Color(0xFFFAF9F6),
+        foreground = Color(0xFF1C1C1E),
+        cursor = Color(0xFF0A62E8),
+        selection = Color(0xFFDCE7FB),
+    )
+    TerminalThemePreset.SlateDark -> TerminalThemeColors(
+        background = Color(0xFF0D1117),
+        foreground = Color(0xFFE6EDF3),
+        cursor = Color(0xFF58A6FF),
+        selection = Color(0xFF264F78),
+    )
+    TerminalThemePreset.PureBlack -> TerminalThemeColors(
+        background = Color(0xFF000000),
+        foreground = Color(0xFFF2F2F7),
+        cursor = Color(0xFF0A84FF),
+        selection = Color(0xFF2C2C2E),
+    )
+    TerminalThemePreset.SolarizedLight -> TerminalThemeColors(
+        background = Color(0xFFFDF6E3),
+        foreground = Color(0xFF073642),
+        cursor = Color(0xFF268BD2),
+        selection = Color(0xFFEEE8D5),
+    )
+    TerminalThemePreset.TokyoNight -> TerminalThemeColors(
+        background = Color(0xFF1A1B26),
+        foreground = Color(0xFFC0CAF5),
+        cursor = Color(0xFF7AA2F7),
+        selection = Color(0xFF33467C),
+    )
+}
+
+internal fun terminalTheme(): TerminalTheme {
+    val c = Colors.terminalPreset.colors(Colors.isDark)
+    return TerminalTheme(
+        foreground = c.foreground.toArgb(),
+        background = c.background.toArgb(),
+        cursor = c.cursor.toArgb(),
+        selection = c.selection.toArgb(),
+    )
+}

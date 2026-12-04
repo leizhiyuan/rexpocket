@@ -168,6 +168,8 @@ internal fun TermScreen(
     keyBarAlt: Boolean = false,
     /** True when this pane shares the window with the list, which is then the way back. */
     embedded: Boolean = false,
+    /** Display label of the host this terminal belongs to, shown in the session grid switcher. */
+    hostLabel: String? = null,
 ) {
     val context = LocalContext.current
     val ime = LocalSoftwareKeyboardController.current
@@ -358,7 +360,9 @@ internal fun TermScreen(
                             focused = focused,
                             status = state.blockStatus,
                             programs = state.programs,
+                            canSplit = state.phase == Phase.Live,
                             onSelect = { block -> onAct { focusBlock(block.id) } },
+                            onSplit = { onAct { split(vertical = false) } },
                         )
                     }
                 }
@@ -448,46 +452,26 @@ internal fun TermScreen(
             }
         }
         Sheet.Navigator -> if (view != null) {
-            ActionSheet(onDismiss = { sheet = null }, title = view.label) {
-                Group {
-                    SheetItem(stringResource(R.string.header_sessions), detail = pluralStringResource(R.plurals.session_count, state.sessions.size, state.sessions.size), icon = R.drawable.ic_sessions) {
-                        sheet = Sheet.Sessions
-                    }
-                }
-                val tabIconSize = 30.dp
-                Group(label = stringResource(R.string.group_tabs), iconWidth = tabIconSize) {
-                    view.windows.forEach { window ->
-                        val title = tabTitle(view, window, state)
-                        SheetItem(
-                            label = title.text,
-                            detail = window.blocks.size.takeIf { it > 1 }?.let { pluralStringResource(R.plurals.pane_count, it, it) },
-                            marked = window.id == tab?.id,
-                            keepPathEnd = title.fromDirectory,
-                            leading = { TabPaneIcons(window, state, size = tabIconSize) },
-                        ) {
-                            if (window.id != view.activeWindowId) onAct { focusWindow(window.id) }
-                        }
-                    }
-                }
-                if (panes.size > 1) {
-                    Group(label = stringResource(R.string.group_panes), icons = false) {
-                        panes.forEachIndexed { index, block ->
-                            SheetItem(
-                                label = "${index + 1}  ${paneTitle(block, state.blockStatus[block.id], state.programs[block.id])}",
-                                detail = state.blockStatus[block.id]?.let { statusWord(it) },
-                                marked = block.id == focused?.id,
-                            ) {
-                                if (block.id != focused?.id) onAct { focusBlock(block.id) }
-                            }
-                        }
-                    }
-                }
-                Group {
-                    SheetItem(stringResource(R.string.menu_new_tab), icon = R.drawable.ic_add) { onAct { newWindow() } }
-                    SheetItem(stringResource(R.string.menu_split_right), icon = R.drawable.ic_split_right) { onAct { split(vertical = false) } }
-                    SheetItem(stringResource(R.string.menu_split_below), icon = R.drawable.ic_split_below) { onAct { split(vertical = true) } }
-                }
-            }
+            SessionGridSheet(
+                state = state,
+                view = view,
+                hostLabel = hostLabel ?: state.endpointLabel,
+                onDismiss = { sheet = null },
+                onSelectTab = { windowId ->
+                    sheet = null
+                    if (windowId != view.activeWindowId) onAct { focusWindow(windowId) }
+                },
+                onTabActions = { windowId -> sheet = Sheet.TabActions(windowId) },
+                onNewTab = {
+                    sheet = null
+                    onAct { newWindow() }
+                },
+                onOpenSession = { id ->
+                    if (id != state.activeSessionId) onOpenSession(id)
+                },
+                onOpenSessionsList = { sheet = Sheet.Sessions },
+                onOpenActions = { sheet = Sheet.Actions },
+            )
         }
         is Sheet.TabActions -> {
             // The tab may close on the desktop while its sheet is open; then the sheet goes too.
@@ -639,7 +623,13 @@ private fun SessionTopBar(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (showBack) {
-            RoundButton(R.drawable.ic_back, stringResource(R.string.action_back), onBack, plate = Colors.key, size = 40.dp)
+            RoundButton(
+                R.drawable.ic_back,
+                stringResource(R.string.action_back),
+                onBack,
+                modifier = Modifier.floating(),
+                size = 42.dp,
+            )
         } else {
             Spacer(Modifier.width(4.dp))
         }
@@ -690,7 +680,13 @@ private fun SessionTopBar(
             HolderChip(state.owning, onHolder)
             Spacer(Modifier.width(4.dp))
         }
-        RoundButton(R.drawable.ic_more, stringResource(R.string.action_more), onMore, plate = Colors.key, size = 40.dp)
+        RoundButton(
+            R.drawable.ic_more,
+            stringResource(R.string.action_more),
+            onMore,
+            modifier = Modifier.floating(),
+            size = 42.dp,
+        )
     }
 }
 
@@ -732,53 +728,72 @@ private fun PaneBar(
     focused: BlockInfo?,
     status: Map<String, ProgramRecord>,
     programs: Map<String, String>,
+    canSplit: Boolean,
     onSelect: (BlockInfo) -> Unit,
+    onSplit: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val blocks = tab?.blocks.orEmpty()
     val scroll = rememberScrollState()
     val selected = stringResource(R.string.state_selected)
     Row(
-        modifier.floating(RoundedCornerShape(50)).horizontalScroll(scroll).padding(horizontal = 4.dp),
+        modifier,
         verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        blocks.forEach { block ->
-            val interactions = remember(block.id) { MutableInteractionSource() }
-            val on = block.id == focused?.id
-            val record = status[block.id]
-            val busy = record?.state == "working" || record?.state == "blocked"
-            Box(
-                Modifier.height(48.dp)
-                    // Keep the full touch target and draw its feedback inside the rounded pane below.
-                    .clickable(interactionSource = interactions, indication = null, role = Role.Tab) { if (!on) onSelect(block) }
-                    .semantics { if (on) stateDescription = selected }
-                    .padding(vertical = 4.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Row(
-                    Modifier.fillMaxHeight().clip(RoundedCornerShape(50))
-                        .then(if (on) Modifier.background(Colors.keyOn) else Modifier)
-                        .indication(interactions, LocalIndication.current)
-                        .padding(start = 6.dp, end = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+        Row(
+            Modifier.weight(1f, fill = false).floating(RoundedCornerShape(50)).horizontalScroll(scroll).padding(horizontal = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            blocks.forEach { block ->
+                val interactions = remember(block.id) { MutableInteractionSource() }
+                val on = block.id == focused?.id
+                val record = status[block.id]
+                val busy = record?.state == "working" || record?.state == "blocked"
+                Box(
+                    Modifier.height(44.dp)
+                        .clickable(interactionSource = interactions, indication = null, role = Role.Tab) { if (!on) onSelect(block) }
+                        .semantics { if (on) stateDescription = selected }
+                        .padding(vertical = 4.dp, horizontal = 2.dp),
+                    contentAlignment = Alignment.Center,
                 ) {
-                    ProgramTile(programs[block.id], size = 24.dp, reportedApp = record?.app)
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        paneTitle(block, record, programs[block.id]),
-                        color = if (on) Colors.accent else Colors.ink,
-                        fontSize = TextStyles.subhead,
-                        fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.widthIn(max = 104.dp),
-                    )
-                    if (busy) {
-                        Spacer(Modifier.width(6.dp))
-                        Dot(statusTint(record), 6.dp)
+                    Row(
+                        Modifier.fillMaxHeight().clip(RoundedCornerShape(50))
+                            .then(if (on) Modifier.background(Colors.keyOn) else Modifier)
+                            .indication(interactions, LocalIndication.current)
+                            .padding(horizontal = if (on) 10.dp else 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        ProgramTile(programs[block.id], size = 24.dp, reportedApp = record?.app)
+                        if (on) {
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                paneTitle(block, record, programs[block.id]),
+                                color = Colors.accent,
+                                fontSize = TextStyles.label,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.widthIn(max = 96.dp),
+                            )
+                        }
+                        if (busy) {
+                            Spacer(Modifier.width(4.dp))
+                            Dot(statusTint(record), 6.dp)
+                        }
                     }
                 }
             }
+        }
+        if (canSplit) {
+            RoundButton(
+                R.drawable.ic_add,
+                stringResource(R.string.menu_split_right),
+                onSplit,
+                modifier = Modifier.floating(),
+                size = 44.dp,
+                iconSize = 20.dp,
+            )
         }
     }
 }

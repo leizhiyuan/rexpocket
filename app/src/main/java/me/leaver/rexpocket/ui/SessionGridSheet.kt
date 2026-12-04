@@ -1,0 +1,412 @@
+package me.leaver.rexpocket.ui
+
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import me.leaver.rexpocket.R
+import me.leaver.rexpocket.core.PocketState
+import me.leaver.rexpocket.core.SessionView
+import me.leaver.rexpocket.core.WindowInfo
+
+/**
+ * Full-screen Material 3 multitasking tab switcher inspired by Rex iOS:
+ * a 2-column grid of terminal-themed tab preview cards, with a bottom host/session pill and
+ * session page dots for jumping directly between sessions.
+ */
+@Composable
+internal fun SessionGridSheet(
+    state: PocketState,
+    view: SessionView,
+    hostLabel: String,
+    onDismiss: () -> Unit,
+    onSelectTab: (String) -> Unit,
+    onTabActions: (String) -> Unit,
+    onNewTab: () -> Unit,
+    onOpenSession: (String) -> Unit,
+    onOpenSessionsList: () -> Unit,
+    onOpenActions: () -> Unit,
+) {
+    val activeTab = view.activeWindow()
+    val activeTitle = activeTab?.let { tabTitle(view, it, state) }
+    val activePath = state.workingDirectory?.displayPath
+    val themeColors = Colors.terminalPreset.colors(Colors.isDark)
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false,
+        ),
+    ) {
+        SystemBarAppearance(Colors.isDark)
+        Column(
+            Modifier
+                .fillMaxSize()
+                .background(Colors.bg)
+                .statusBarsPadding()
+                .navigationBarsPadding(),
+        ) {
+            // Top bar: Close (X), current tab icon + title + session, More (...)
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .height(64.dp)
+                    .padding(horizontal = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                RoundButton(
+                    R.drawable.ic_close,
+                    stringResource(R.string.action_close),
+                    onDismiss,
+                    modifier = Modifier.floating(),
+                    size = 42.dp,
+                )
+                Spacer(Modifier.width(12.dp))
+                TabPaneIcons(activeTab, state, size = 34.dp, outline = Colors.bg)
+                Spacer(Modifier.width(10.dp))
+                Column(Modifier.weight(1f)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        SingleLineLabel(
+                            activeTitle?.text.orEmpty(),
+                            color = Colors.ink,
+                            fontWeight = FontWeight.SemiBold,
+                            keepPathEnd = activeTitle?.fromDirectory == true,
+                            modifier = Modifier.weight(1f, fill = false),
+                        )
+                        if (activePath != null && activeTitle?.fromDirectory != true && activeTitle?.text?.contains(activePath) != true) {
+                            Spacer(Modifier.width(6.dp))
+                            SingleLineLabel(
+                                activePath,
+                                color = Colors.muted,
+                                fontSize = TextStyles.subhead,
+                                keepPathEnd = true,
+                                modifier = Modifier.weight(1f, fill = false),
+                            )
+                        }
+                    }
+                    Text(
+                        view.label,
+                        color = Colors.muted,
+                        fontSize = TextStyles.label,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Spacer(Modifier.width(8.dp))
+                RoundButton(
+                    R.drawable.ic_more,
+                    stringResource(R.string.action_more),
+                    onOpenActions,
+                    modifier = Modifier.floating(),
+                    size = 42.dp,
+                )
+            }
+
+            // 2-column grid of tab preview cards + trailing "+ New tab" card
+            val entries: List<WindowInfo?> = view.windows + listOf(null)
+            val rows = entries.chunked(2)
+            LazyColumn(
+                modifier = Modifier.weight(1f).fillMaxWidth(),
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
+                items(rows) { pair ->
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        for (item in pair) {
+                            Box(Modifier.weight(1f)) {
+                                if (item != null) {
+                                    TabPreviewCard(
+                                        view = view,
+                                        window = item,
+                                        state = state,
+                                        active = item.id == activeTab?.id,
+                                        themeColors = themeColors,
+                                        onClick = { onSelectTab(item.id) },
+                                        onLongClick = { onTabActions(item.id) },
+                                    )
+                                } else {
+                                    NewTabGridCard(onClick = onNewTab)
+                                }
+                            }
+                        }
+                        if (pair.size == 1) {
+                            Spacer(Modifier.weight(1f))
+                        }
+                    }
+                }
+            }
+
+            // Bottom host pill, session label, and session page dots
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Row(
+                    Modifier
+                        .floating(RoundedCornerShape(50))
+                        .clickable(role = Role.Button, onClick = onOpenSessionsList)
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Glyph(R.drawable.ic_host, Colors.ink, size = 18.dp)
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        hostLabel.ifBlank { stringResource(R.string.sessions) },
+                        color = Colors.ink,
+                        fontSize = TextStyles.subhead,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Glyph(R.drawable.ic_swap, Colors.muted, size = 16.dp)
+                }
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    view.label,
+                    color = Colors.muted,
+                    fontSize = TextStyles.label,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (state.sessions.size > 1) {
+                    Spacer(Modifier.height(8.dp))
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        state.sessions.forEach { session ->
+                            val current = session.id == state.activeSessionId
+                            Box(
+                                Modifier
+                                    .size(if (current) 8.dp else 6.dp)
+                                    .clip(CircleShape)
+                                    .background(if (current) Colors.ink else Colors.muted.copy(alpha = 0.45f))
+                                    .clickable { if (!current) onOpenSession(session.id) },
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun TabPreviewCard(
+    view: SessionView,
+    window: WindowInfo,
+    state: PocketState,
+    active: Boolean,
+    themeColors: TerminalThemeColors,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit,
+) {
+    val title = tabTitle(view, window, state)
+    val focusedBlock = window.focusedBlock()
+    val directory = focusedBlock?.id?.let { state.directories[it]?.displayPath }
+    val activity = window.blocks.firstNotNullOfOrNull { state.blockStatus[it.id] }
+    val busy = activity != null && (activity.state == "working" || activity.state == "blocked")
+    val borderColor = if (active) Colors.accent else Colors.line
+    val borderWidth = if (active) 2.dp else 1.dp
+
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(Radius.card))
+            .combinedClickable(
+                role = Role.Button,
+                onClick = onClick,
+                onLongClick = onLongClick,
+            ),
+    ) {
+        // Terminal-themed preview surface
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .height(176.dp)
+                .clip(RoundedCornerShape(Radius.card))
+                .background(themeColors.background)
+                .border(borderWidth, borderColor, RoundedCornerShape(Radius.card))
+                .padding(12.dp),
+            verticalArrangement = Arrangement.SpaceBetween,
+        ) {
+            // Miniature terminal header row
+            Row(
+                Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(
+                    "$ ${tabProgram(window, state) ?: "shell"}",
+                    color = themeColors.foreground.copy(alpha = 0.85f),
+                    fontSize = 11.sp,
+                    fontFamily = FontFamily.Monospace,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                if (window.blocks.size > 1) {
+                    Text(
+                        pluralStringResource(R.plurals.pane_count, window.blocks.size, window.blocks.size),
+                        color = themeColors.foreground.copy(alpha = 0.65f),
+                        fontSize = 10.sp,
+                        fontFamily = FontFamily.Monospace,
+                        maxLines = 1,
+                    )
+                }
+            }
+
+            // Middle structured preview of panes & status inside this tab
+            Column(
+                Modifier.weight(1f).padding(vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                if (directory != null) {
+                    Text(
+                        "cwd: $directory",
+                        color = themeColors.foreground.copy(alpha = 0.55f),
+                        fontSize = 10.sp,
+                        fontFamily = FontFamily.Monospace,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                window.blocks.take(3).forEach { block ->
+                    val rec = state.blockStatus[block.id]
+                    val prog = paneTitle(block, rec, state.programs[block.id])
+                    val word = rec?.let { statusWord(it) }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Dot(rec?.let { statusTint(it) } ?: themeColors.cursor.copy(alpha = 0.6f), 5.dp)
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            if (word != null) "$prog · $word" else prog,
+                            color = themeColors.foreground.copy(alpha = 0.88f),
+                            fontSize = 11.sp,
+                            fontFamily = FontFamily.Monospace,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+
+            // Bottom subtle prompt line
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                val statusColor = activity?.let { statusTint(it) } ?: themeColors.cursor
+                val statusLabel = activity?.let { statusWord(it) }
+                if (statusLabel != null) {
+                    Dot(statusColor, 6.dp)
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        statusLabel,
+                        color = statusColor,
+                        fontSize = 11.sp,
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                } else {
+                    Text(
+                        "> _",
+                        color = themeColors.foreground.copy(alpha = 0.4f),
+                        fontSize = 11.sp,
+                        fontFamily = FontFamily.Monospace,
+                    )
+                }
+            }
+        }
+
+        // Card footer below thumbnail: icon + title + inline path
+        Row(
+            Modifier.fillMaxWidth().padding(top = 8.dp, start = 2.dp, end = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            TabPaneIcons(window, state, size = 22.dp, outline = Colors.bg)
+            Spacer(Modifier.width(8.dp))
+            SingleLineLabel(
+                title.text,
+                color = Colors.ink,
+                fontSize = TextStyles.label,
+                fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
+                keepPathEnd = title.fromDirectory,
+                modifier = Modifier.weight(1f),
+            )
+            if (busy && activity != null) {
+                Spacer(Modifier.width(4.dp))
+                Dot(statusTint(activity), 6.dp)
+            }
+        }
+    }
+}
+
+@Composable
+private fun NewTabGridCard(onClick: () -> Unit) {
+    Column(Modifier.fillMaxWidth()) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .height(176.dp)
+                .clip(RoundedCornerShape(Radius.card))
+                .background(Colors.surface)
+                .border(1.dp, Colors.line, RoundedCornerShape(Radius.card))
+                .clickable(role = Role.Button, onClick = onClick),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
+        ) {
+            Glyph(R.drawable.ic_add, Colors.accent, size = 28.dp)
+            Spacer(Modifier.height(6.dp))
+            Text(
+                stringResource(R.string.menu_new_tab),
+                color = Colors.accent,
+                fontSize = TextStyles.label,
+                fontWeight = FontWeight.Medium,
+            )
+        }
+    }
+}
