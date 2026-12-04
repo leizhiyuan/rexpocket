@@ -1,0 +1,10 @@
+<!-- Material Symbols Rounded "filter_alt", Apache License 2.0 (Google). -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="960"
+    android:viewportHeight="960">
+  <path
+      android:fillColor="#FF000000"
+      android:pathData="M440,800Q423,800 411.5,788.5Q400,777 400,760L400,560L168,264Q153,244 164,222Q175,200 200,200L760,200Q785,200 796,222Q807,244 792,264L560,560L560,760Q560,777 548.5,788.5Q537,800 520,800L440,800Z"/>
+</vector>
