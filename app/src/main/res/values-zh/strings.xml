@@ -85,10 +85,7 @@
     <string name="status_reconnecting">重新连接…</string>
     <string name="status_failed">连接失败</string>
 
-    <string name="header_sessions">会话</string>
     <string name="level_session">会话</string>
-    <string name="level_tab">标签页</string>
-    <string name="level_pane">窗格</string>
     <string name="tab_number">标签 %1$d</string>
     <string name="menu_new_tab">新标签页</string>
     <string name="menu_rename_tab">重命名标签页</string>
@@ -210,8 +207,6 @@
     <string name="action_take_over">接管</string>
     <string name="action_release">交还</string>
     <string name="menu_navigate">标签与窗格</string>
-    <string name="group_tabs">标签页</string>
-    <string name="group_panes">窗格</string>
     <plurals name="pane_count">
         <item quantity="other">%1$d 个窗格</item>
     </plurals>
@@ -272,4 +267,17 @@
     <string name="keybar_alt">显示 Alt 键</string>
     <string name="keybar_visible">显示</string>
     <string name="keybar_hidden">隐藏</string>
+
+    <string name="settings_remote_hosts">远程主机</string>
+    <string name="settings_themes">配色主题</string>
+    <string name="settings_keyboard">键盘</string>
+    <string name="settings_developer">开发者与诊断</string>
+    <string name="settings_font_size">字号</string>
+    <string name="settings_search_hint">搜索设置</string>
+    <string name="theme_auto">跟随外观</string>
+    <string name="theme_merino_light">Merino 浅色</string>
+    <string name="theme_slate_dark">Slate 深色</string>
+    <string name="theme_pure_black">纯黑（AMOLED）</string>
+    <string name="theme_solarized_light">Solarized 浅色</string>
+    <string name="theme_tokyo_night">Tokyo Night</string>
 </resources>

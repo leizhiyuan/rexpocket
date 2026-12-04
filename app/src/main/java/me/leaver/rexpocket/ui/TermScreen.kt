@@ -5,14 +5,21 @@ import android.view.inputmethod.InputMethodManager
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.LocalIndication
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.indication
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Row
@@ -29,6 +36,7 @@ import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -57,7 +65,6 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
-import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -65,7 +72,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.text
 import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
@@ -84,6 +90,7 @@ import me.leaver.rexpocket.core.KeyPress
 import me.leaver.rexpocket.core.keyPressFor
 import me.leaver.rexpocket.core.Phase
 import me.leaver.rexpocket.core.PocketSession
+import me.leaver.rexpocket.core.PanePlacement
 import me.leaver.rexpocket.core.PocketState
 import me.leaver.rexpocket.core.ProgramMark
 import me.leaver.rexpocket.core.programMark
@@ -168,6 +175,10 @@ internal fun TermScreen(
     keyBarAlt: Boolean = false,
     /** True when this pane shares the window with the list, which is then the way back. */
     embedded: Boolean = false,
+    /** Display label of the host this terminal belongs to, shown in the session grid switcher. */
+    hostLabel: String? = null,
+    /** True just after the shown pane changed: draw where the pane sits in its tab for a moment. */
+    paneHint: Boolean = false,
 ) {
     val context = LocalContext.current
     val ime = LocalSoftwareKeyboardController.current
@@ -345,6 +356,12 @@ internal fun TermScreen(
                             .onSizeChanged { panePx = it.height },
                     )
                 }
+                PaneLayoutHint(
+                    placements = tab?.placements.orEmpty(),
+                    shown = shown,
+                    visible = paneHint,
+                    modifier = Modifier.align(Alignment.BottomEnd),
+                )
             }
         }
         // The bottom of the screen, on its own: the pane's size is measured above without it, so the
@@ -358,7 +375,10 @@ internal fun TermScreen(
                             focused = focused,
                             status = state.blockStatus,
                             programs = state.programs,
+                            canSplit = state.phase == Phase.Live,
                             onSelect = { block -> onAct { focusBlock(block.id) } },
+                            onActions = { block -> sheet = Sheet.PaneActions(block.id) },
+                            onSplit = { onAct { split(vertical = false) } },
                         )
                     }
                 }
@@ -409,35 +429,21 @@ internal fun TermScreen(
             onCreate = { onAct { createShell(null) } },
         )
         Sheet.Actions -> ActionSheet(onDismiss = { sheet = null }) {
-            Group(stringResource(R.string.level_pane)) {
-                SheetItem(stringResource(R.string.menu_split_right), icon = R.drawable.ic_split_right) { onAct { split(vertical = false) } }
-                SheetItem(stringResource(R.string.menu_split_below), icon = R.drawable.ic_split_below) { onAct { split(vertical = true) } }
-                if (focused != null) {
-                    SheetItem(stringResource(R.string.menu_rename_pane), icon = R.drawable.ic_edit) { rename = Rename(Level.Pane, focused.id, focused.label) }
-                    SheetItem(stringResource(R.string.menu_close_pane), Colors.danger, icon = R.drawable.ic_close) {
-                        confirm = Confirm(Level.Pane, focused.id, focused.label)
-                    }
-                }
-            }
-            // Paste is here as well as on the key bar, because a keyboard on the desk takes the bar
-            // away and a chord only reaches the program, never the phone's clipboard.
+            // Everything else acts where its object is: the bar's + splits the pane on the right, a
+            // long press on a pane or on a tab card renames or closes it, and the tab grid (the title
+            // bar) is where tabs are chosen, added and reached. What stays here has no other home on
+            // a phone whose keyboard may be a desk's.
             Group {
                 if (upload?.running != true) {
                     SheetItem(stringResource(R.string.upload_attach), icon = R.drawable.ic_attach_file) { filePicker.launch("*/*") }
                 }
+                // Paste is here as well as on the key bar, because a keyboard on the desk takes the bar
+                // away and a chord only reaches the program, never the phone's clipboard.
                 SheetItem(stringResource(R.string.key_paste), icon = R.drawable.ic_paste) { pasteClipboard() }
+                SheetItem(stringResource(R.string.menu_split_below), icon = R.drawable.ic_split_below) { onAct { split(vertical = true) } }
             }
-            Group(stringResource(R.string.level_tab)) {
-                SheetItem(stringResource(R.string.menu_new_tab), icon = R.drawable.ic_add) { onAct { newWindow() } }
-                if (view != null && tab != null) {
-                    val title = tabTitle(view, tab, state).text
-                    SheetItem(stringResource(R.string.menu_rename_tab), icon = R.drawable.ic_edit) { rename = Rename(Level.Tab, tab.id, tab.label) }
-                    SheetItem(stringResource(R.string.menu_close_tab), Colors.danger, icon = R.drawable.ic_close) { confirm = Confirm(Level.Tab, tab.id, title) }
-                }
-            }
-            Group(stringResource(R.string.level_session)) {
-                SheetItem(stringResource(R.string.header_sessions), icon = R.drawable.ic_sessions) { sheet = Sheet.Sessions }
-                if (view != null) {
+            if (view != null) {
+                Group(stringResource(R.string.level_session)) {
                     SheetItem(stringResource(R.string.menu_rename_session), icon = R.drawable.ic_edit) {
                         rename = Rename(Level.Session, view.sessionId, view.label)
                     }
@@ -448,46 +454,26 @@ internal fun TermScreen(
             }
         }
         Sheet.Navigator -> if (view != null) {
-            ActionSheet(onDismiss = { sheet = null }, title = view.label) {
-                Group {
-                    SheetItem(stringResource(R.string.header_sessions), detail = pluralStringResource(R.plurals.session_count, state.sessions.size, state.sessions.size), icon = R.drawable.ic_sessions) {
-                        sheet = Sheet.Sessions
-                    }
-                }
-                val tabIconSize = 30.dp
-                Group(label = stringResource(R.string.group_tabs), iconWidth = tabIconSize) {
-                    view.windows.forEach { window ->
-                        val title = tabTitle(view, window, state)
-                        SheetItem(
-                            label = title.text,
-                            detail = window.blocks.size.takeIf { it > 1 }?.let { pluralStringResource(R.plurals.pane_count, it, it) },
-                            marked = window.id == tab?.id,
-                            keepPathEnd = title.fromDirectory,
-                            leading = { TabPaneIcons(window, state, size = tabIconSize) },
-                        ) {
-                            if (window.id != view.activeWindowId) onAct { focusWindow(window.id) }
-                        }
-                    }
-                }
-                if (panes.size > 1) {
-                    Group(label = stringResource(R.string.group_panes), icons = false) {
-                        panes.forEachIndexed { index, block ->
-                            SheetItem(
-                                label = "${index + 1}  ${paneTitle(block, state.blockStatus[block.id], state.programs[block.id])}",
-                                detail = state.blockStatus[block.id]?.let { statusWord(it) },
-                                marked = block.id == focused?.id,
-                            ) {
-                                if (block.id != focused?.id) onAct { focusBlock(block.id) }
-                            }
-                        }
-                    }
-                }
-                Group {
-                    SheetItem(stringResource(R.string.menu_new_tab), icon = R.drawable.ic_add) { onAct { newWindow() } }
-                    SheetItem(stringResource(R.string.menu_split_right), icon = R.drawable.ic_split_right) { onAct { split(vertical = false) } }
-                    SheetItem(stringResource(R.string.menu_split_below), icon = R.drawable.ic_split_below) { onAct { split(vertical = true) } }
-                }
-            }
+            SessionGridSheet(
+                state = state,
+                view = view,
+                hostLabel = hostLabel ?: state.endpointLabel,
+                onDismiss = { sheet = null },
+                onSelectTab = { windowId ->
+                    sheet = null
+                    if (windowId != view.activeWindowId) onAct { focusWindow(windowId) }
+                },
+                onTabActions = { windowId -> sheet = Sheet.TabActions(windowId) },
+                onNewTab = {
+                    sheet = null
+                    onAct { newWindow() }
+                },
+                onOpenSession = { id ->
+                    if (id != state.activeSessionId) onOpenSession(id)
+                },
+                onOpenSessionsList = { sheet = Sheet.Sessions },
+                onOpenActions = { sheet = Sheet.Actions },
+            )
         }
         is Sheet.TabActions -> {
             // The tab may close on the desktop while its sheet is open; then the sheet goes too.
@@ -639,7 +625,13 @@ private fun SessionTopBar(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (showBack) {
-            RoundButton(R.drawable.ic_back, stringResource(R.string.action_back), onBack, plate = Colors.key, size = 40.dp)
+            RoundButton(
+                R.drawable.ic_back,
+                stringResource(R.string.action_back),
+                onBack,
+                modifier = Modifier.floating(),
+                size = 42.dp,
+            )
         } else {
             Spacer(Modifier.width(4.dp))
         }
@@ -690,7 +682,13 @@ private fun SessionTopBar(
             HolderChip(state.owning, onHolder)
             Spacer(Modifier.width(4.dp))
         }
-        RoundButton(R.drawable.ic_more, stringResource(R.string.action_more), onMore, plate = Colors.key, size = 40.dp)
+        RoundButton(
+            R.drawable.ic_more,
+            stringResource(R.string.action_more),
+            onMore,
+            modifier = Modifier.floating(),
+            size = 42.dp,
+        )
     }
 }
 
@@ -726,59 +724,129 @@ private fun HolderChip(owning: Boolean, onClick: () -> Unit) {
  * in the action colour. Tapping a segment goes there; a horizontal swipe on the pane does the same.
  * Each segment is a full 48 dp target.
  */
+/**
+ * Where the shown pane sits in its tab, for the moment after a switch: the tab's split layout drawn
+ * small and to scale in the corner, the pane on screen filled.
+ */
+@Composable
+private fun PaneLayoutHint(
+    placements: List<PanePlacement>,
+    shown: String?,
+    visible: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    AnimatedVisibility(
+        visible = visible && placements.size > 1,
+        enter = fadeIn(tween(120)),
+        exit = fadeOut(tween(220)),
+        modifier = modifier,
+    ) {
+        BoxWithConstraints(
+            Modifier.padding(12.dp)
+                .floating(RoundedCornerShape(Radius.card))
+                .clearAndSetSemantics {}
+                .padding(8.dp)
+                .size(width = 66.dp, height = 44.dp),
+        ) {
+            val w = maxWidth
+            val h = maxHeight
+            placements.forEach { pane ->
+                Box(
+                    Modifier
+                        .offset(x = w * pane.x + 1.dp, y = h * pane.y + 1.dp)
+                        .size(
+                            width = (w * pane.width - 2.dp).coerceAtLeast(3.dp),
+                            height = (h * pane.height - 2.dp).coerceAtLeast(3.dp),
+                        )
+                        .clip(RoundedCornerShape(2.dp))
+                        .background(if (pane.blockId == shown) Colors.accent else Colors.line),
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun PaneBar(
     tab: WindowInfo?,
     focused: BlockInfo?,
     status: Map<String, ProgramRecord>,
     programs: Map<String, String>,
+    canSplit: Boolean,
     onSelect: (BlockInfo) -> Unit,
+    /** A long press asks what to do with the pane: rename it, or close it. */
+    onActions: (BlockInfo) -> Unit,
+    onSplit: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val blocks = tab?.blocks.orEmpty()
     val scroll = rememberScrollState()
     val selected = stringResource(R.string.state_selected)
     Row(
-        modifier.floating(RoundedCornerShape(50)).horizontalScroll(scroll).padding(horizontal = 4.dp),
+        modifier,
         verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        blocks.forEach { block ->
-            val interactions = remember(block.id) { MutableInteractionSource() }
-            val on = block.id == focused?.id
-            val record = status[block.id]
-            val busy = record?.state == "working" || record?.state == "blocked"
-            Box(
-                Modifier.height(48.dp)
-                    // Keep the full touch target and draw its feedback inside the rounded pane below.
-                    .clickable(interactionSource = interactions, indication = null, role = Role.Tab) { if (!on) onSelect(block) }
-                    .semantics { if (on) stateDescription = selected }
-                    .padding(vertical = 4.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Row(
-                    Modifier.fillMaxHeight().clip(RoundedCornerShape(50))
-                        .then(if (on) Modifier.background(Colors.keyOn) else Modifier)
-                        .indication(interactions, LocalIndication.current)
-                        .padding(start = 6.dp, end = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+        Row(
+            Modifier.weight(1f, fill = false).floating(RoundedCornerShape(50)).horizontalScroll(scroll).padding(horizontal = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            blocks.forEach { block ->
+                val interactions = remember(block.id) { MutableInteractionSource() }
+                val on = block.id == focused?.id
+                val record = status[block.id]
+                val busy = record?.state == "working" || record?.state == "blocked"
+                Box(
+                    Modifier.height(44.dp)
+                        .combinedClickable(
+                            interactionSource = interactions,
+                            indication = null,
+                            role = Role.Tab,
+                            onLongClickLabel = stringResource(R.string.action_more),
+                            onLongClick = { onActions(block) },
+                        ) { if (!on) onSelect(block) }
+                        .semantics { if (on) stateDescription = selected }
+                        .padding(vertical = 4.dp, horizontal = 2.dp),
+                    contentAlignment = Alignment.Center,
                 ) {
-                    ProgramTile(programs[block.id], size = 24.dp, reportedApp = record?.app)
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        paneTitle(block, record, programs[block.id]),
-                        color = if (on) Colors.accent else Colors.ink,
-                        fontSize = TextStyles.subhead,
-                        fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.widthIn(max = 104.dp),
-                    )
-                    if (busy) {
-                        Spacer(Modifier.width(6.dp))
-                        Dot(statusTint(record), 6.dp)
+                    Row(
+                        Modifier.fillMaxHeight().clip(RoundedCornerShape(50))
+                            .then(if (on) Modifier.background(Colors.keyOn) else Modifier)
+                            .indication(interactions, LocalIndication.current)
+                            .padding(horizontal = if (on) 10.dp else 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        ProgramTile(programs[block.id], size = 24.dp, reportedApp = record?.app)
+                        if (on) {
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                paneTitle(block, record, programs[block.id]),
+                                color = Colors.accent,
+                                fontSize = TextStyles.label,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.widthIn(max = 96.dp),
+                            )
+                        }
+                        if (busy) {
+                            Spacer(Modifier.width(4.dp))
+                            Dot(statusTint(record), 6.dp)
+                        }
                     }
                 }
             }
+        }
+        if (canSplit) {
+            RoundButton(
+                R.drawable.ic_add,
+                stringResource(R.string.menu_split_right),
+                onSplit,
+                modifier = Modifier.floating(),
+                size = 44.dp,
+                iconSize = 20.dp,
+            )
         }
     }
 }

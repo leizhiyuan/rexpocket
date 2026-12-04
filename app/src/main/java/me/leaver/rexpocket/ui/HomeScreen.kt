@@ -81,6 +81,7 @@ import me.leaver.rexpocket.core.TailnetPath
 import me.leaver.rexpocket.core.UpdateChannel
 import me.leaver.rexpocket.core.WindowInfo
 import me.leaver.rexpocket.data.DesignMode
+import me.leaver.rexpocket.data.TerminalThemePreset
 import me.leaver.rexpocket.data.SavedHost
 import me.leaver.rexpocket.data.TailscaleSettings
 import me.leaver.rexpocket.update.UpdateState
@@ -163,6 +164,10 @@ internal fun HomeScreen(
     onAlerts: (Boolean) -> Unit,
     designMode: DesignMode,
     onDesignMode: (DesignMode) -> Unit,
+    terminalThemePreset: TerminalThemePreset,
+    onTerminalThemePreset: (TerminalThemePreset) -> Unit,
+    fontScale: Float,
+    onFontScale: (Float) -> Unit,
     keyBarShift: Boolean,
     keyBarAlt: Boolean,
     onKeyBarShift: (Boolean) -> Unit,
@@ -387,8 +392,14 @@ internal fun HomeScreen(
                     }
                 }
                 if (!searchOpen) {
+                    val hasAnyActivity = hostStates.values.any { st ->
+                        st.phase == Phase.Live && st.views.values.any { v ->
+                            v.windows.any { w -> w.blocks.any { st.activityOf(it) != null } }
+                        }
+                    }
                     FloatingControls(
                         activeOnly = activeOnly,
+                        hasAnyActivity = hasAnyActivity,
                         hostFilterMode = hostFilter.mode,
                         onHostFilter = { onBrowse(); hostFilterOpen = true },
                         onSettings = { onBrowse(); settings = true },
@@ -454,6 +465,16 @@ internal fun HomeScreen(
 
     if (settings) {
         SettingsSheet(
+            hosts = hosts,
+            hostStates = hostStates,
+            onAddHost = {
+                settings = false
+                creating = true
+            },
+            onEditHost = { host ->
+                settings = false
+                editing = host
+            },
             tailscale = tailscale,
             tailscaleStatus = tailscaleStatus,
             tailnetError = tailnetError,
@@ -466,6 +487,10 @@ internal fun HomeScreen(
             onAlerts = toggleAlerts,
             designMode = designMode,
             onDesignMode = onDesignMode,
+            terminalThemePreset = terminalThemePreset,
+            onTerminalThemePreset = onTerminalThemePreset,
+            fontScale = fontScale,
+            onFontScale = onFontScale,
             keyBarShift = keyBarShift,
             keyBarAlt = keyBarAlt,
             onKeyBarShift = onKeyBarShift,
@@ -680,12 +705,14 @@ private fun TabCard(
                 Box(Modifier.padding(start = KEY_TEXT).fillMaxWidth().height(1.dp).background(Colors.line))
             }
             val activity = window.blocks.firstNotNullOfOrNull { state.activityOf(it) }
+            val focusedBlockId = window.focusedBlock()?.id
+            val directory = focusedBlockId?.let { state.directories[it]?.displayPath }
             TabRow(
                 title = row.view?.let { tabTitle(it, window, state) } ?: TabTitle(window.label),
+                directory = directory,
                 window = window,
                 state = state,
-                detail = detailFor(window, activity),
-                busy = activity != null,
+                activity = activity,
                 opening = opening?.blocks(Opening.Existing(hostId, row.session.id, window.id)) == true,
                 open = open && window.id == state.view?.activeWindowId,
                 onOpen = { onOpen(window.id) },
@@ -694,31 +721,35 @@ private fun TabCard(
     }
 }
 
-@Composable
-private fun detailFor(window: WindowInfo, activity: ProgramRecord?): String {
-    val panes = pluralStringResource(R.plurals.pane_count, window.blocks.size, window.blocks.size)
-    val word = activity?.let { statusWord(it) }
-    return if (word != null) "$panes · $word" else panes
-}
-
 /**
- * One tab with its panes' icons, a title, and a chevron. The stack gets a blue badge while a pane works.
+ * One tab row styled in Material 3 with Rex iOS's information density: stacked pane tile + live
+ * badge on the left, primary title + inline muted working directory on one line, and an optional
+ * compact attention/multi-pane subtitle only when relevant.
  */
 @Composable
 private fun TabRow(
     title: TabTitle,
+    directory: String?,
     window: WindowInfo,
     state: PocketState,
-    detail: String,
-    busy: Boolean,
+    activity: ProgramRecord?,
     opening: Boolean,
     /** True for the tab the pane beside the list is showing. */
     open: Boolean,
     onOpen: () -> Unit,
 ) {
     val selected = stringResource(R.string.state_selected)
+    val busy = activity != null
+    val waitingWord = activity?.takeIf { it.state == "blocked" }?.let { statusWord(it) }
+    // The working directory rides beside the title when it says something the title does not.
+    val inlinePath = directory?.takeIf { !title.fromDirectory && !title.text.contains(it) }
+    val secondaryText = buildList {
+        if (window.blocks.size > 1) add(pluralStringResource(R.plurals.pane_count, window.blocks.size, window.blocks.size))
+        activity?.let { statusWord(it) }?.let { add(it) }
+    }.joinToString(" · ")
+
     Row(
-        Modifier.fillMaxWidth().heightIn(min = 64.dp)
+        Modifier.fillMaxWidth().heightIn(min = 60.dp)
             .background(if (open) Colors.keyOn else Color.Transparent)
             .clickable(enabled = !opening, role = Role.Button, onClick = onOpen)
             .semantics { if (open) stateDescription = selected }
@@ -728,19 +759,47 @@ private fun TabRow(
         Box {
             val surface = if (open) Colors.keyOn else Colors.surface
             TabPaneIcons(window, state, size = TILE, outline = surface)
-            if (busy) Dot(Colors.accent, 8.dp, Modifier.align(Alignment.TopEnd).offset(4.dp, (-4).dp), ring = surface)
+            if (busy) {
+                Dot(if (activity.state == "blocked") Colors.amber else Colors.accent, 8.dp,
+                    Modifier.align(Alignment.TopEnd).offset(4.dp, (-4).dp), ring = surface)
+            }
         }
         Spacer(Modifier.width(KEY_TEXT - KEY_MARK - TILE))
         Column(Modifier.weight(1f).padding(vertical = 10.dp)) {
-            SingleLineLabel(
-                title.text,
-                color = Colors.ink,
-                fontWeight = FontWeight.Medium,
-                keepPathEnd = title.fromDirectory,
-            )
-            Text(detail, color = if (busy) Colors.accent else Colors.muted, fontSize = TextStyles.label, maxLines = 1)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                SingleLineLabel(
+                    title.text,
+                    color = Colors.ink,
+                    fontWeight = FontWeight.Medium,
+                    keepPathEnd = title.fromDirectory,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                if (inlinePath != null) {
+                    Spacer(Modifier.width(6.dp))
+                    SingleLineLabel(
+                        inlinePath,
+                        color = Colors.muted,
+                        fontSize = TextStyles.subhead,
+                        keepPathEnd = true,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                }
+            }
+            if (secondaryText.isNotEmpty()) {
+                Text(
+                    secondaryText,
+                    color = when {
+                        waitingWord != null -> Colors.amber
+                        busy -> Colors.accent
+                        else -> Colors.muted
+                    },
+                    fontSize = TextStyles.label,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
-        Glyph(R.drawable.ic_chevron_right, Colors.muted, size = 24.dp)
+        Glyph(R.drawable.ic_chevron_right, Colors.muted, size = 22.dp)
     }
 }
 
@@ -794,13 +853,14 @@ private fun NotFound(text: String, onReset: () -> Unit) {
 }
 
 /**
- * The controls of the reference, floating over the list: a pill with settings and the activity
- * filter at the bottom left, search on its own at the bottom right. Both are 56 dp, the height of
- * the platform's floating action button, and stand on the page margin.
+ * Bottom floating controls inspired by Rex iOS in Material 3 style: a standalone circular Settings
+ * button on the bottom-left, paired with a Search + Filter pill and a standalone circular Active-only
+ * Eye button (with a live activity dot) on the bottom-right.
  */
 @Composable
 private fun FloatingControls(
     activeOnly: Boolean,
+    hasAnyActivity: Boolean,
     hostFilterMode: HostFilterMode,
     onHostFilter: () -> Unit,
     onSettings: () -> Unit,
@@ -810,45 +870,65 @@ private fun FloatingControls(
 ) {
     val on = stringResource(R.string.filter_on)
     val off = stringResource(R.string.filter_off)
+    val filtered = hostFilterMode != HostFilterMode.All
+    val filterLabel = hostFilterLabel(hostFilterMode)
     Box(modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = PAGE, vertical = 16.dp)) {
+        RoundButton(
+            R.drawable.ic_settings,
+            stringResource(R.string.settings),
+            onSettings,
+            modifier = Modifier.align(Alignment.BottomStart).floating(),
+            size = 56.dp,
+            iconSize = 24.dp,
+        )
         Row(
-            Modifier.align(Alignment.BottomStart).floating(RoundedCornerShape(50)).padding(4.dp),
+            Modifier.align(Alignment.BottomEnd),
             verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            RoundButton(R.drawable.ic_settings, stringResource(R.string.settings), onSettings, size = 48.dp, iconSize = 24.dp)
-            val filtered = hostFilterMode != HostFilterMode.All
-            val filterLabel = hostFilterLabel(hostFilterMode)
-            RoundButton(
-                R.drawable.ic_filter,
-                stringResource(R.string.host_filter_title),
-                onHostFilter,
-                modifier = Modifier.semantics { stateDescription = filterLabel },
-                tint = if (filtered) Colors.accent else Colors.ink,
-                plate = if (filtered) Colors.keyOn else null,
-                size = 48.dp,
-                iconSize = 24.dp,
-            )
+            Row(
+                Modifier.floating(RoundedCornerShape(50)).padding(4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                RoundButton(
+                    R.drawable.ic_search,
+                    stringResource(R.string.action_search),
+                    onSearch,
+                    size = 48.dp,
+                    iconSize = 24.dp,
+                )
+                RoundButton(
+                    R.drawable.ic_filter,
+                    stringResource(R.string.host_filter_title),
+                    onHostFilter,
+                    modifier = Modifier.semantics { stateDescription = filterLabel },
+                    tint = if (filtered) Colors.accent else Colors.ink,
+                    plate = if (filtered) Colors.keyOn else null,
+                    size = 48.dp,
+                    iconSize = 24.dp,
+                )
+            }
             Box {
                 RoundButton(
                     if (activeOnly) R.drawable.ic_eye_filled else R.drawable.ic_eye,
                     stringResource(R.string.action_show_active),
                     onEye,
-                    modifier = Modifier.semantics { stateDescription = if (activeOnly) on else off },
+                    modifier = Modifier.floating().semantics { stateDescription = if (activeOnly) on else off },
                     tint = if (activeOnly) Colors.accent else Colors.ink,
                     plate = if (activeOnly) Colors.keyOn else null,
-                    size = 48.dp,
+                    size = 56.dp,
                     iconSize = 24.dp,
                 )
+                if (hasAnyActivity && !activeOnly) {
+                    Dot(
+                        Colors.accent,
+                        8.dp,
+                        Modifier.align(Alignment.TopEnd).offset((-8).dp, 8.dp),
+                        ring = Colors.raised,
+                    )
+                }
             }
         }
-        RoundButton(
-            R.drawable.ic_search,
-            stringResource(R.string.action_search),
-            onSearch,
-            modifier = Modifier.align(Alignment.BottomEnd).floating(),
-            size = 56.dp,
-            iconSize = 24.dp,
-        )
     }
 }
 

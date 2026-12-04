@@ -26,6 +26,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.delay
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -45,6 +46,9 @@ import me.leaver.rexpocket.update.UpdateState
 
 // The app root: lays the list and the pane out for the window in hand, and hosts the dialogs that
 // float over both.
+
+/** How long the shown pane's place in its tab stays up after a switch: long enough to read at a glance. */
+private const val PANE_HINT_MS = 1600L
 
 @Composable
 fun RexPocketApp(model: RexViewModel) {
@@ -69,6 +73,7 @@ fun RexPocketApp(model: RexViewModel) {
     val tailnetPaths by model.tailnetPaths.collectAsState()
     val alerts by model.alerts.collectAsState()
     val designMode by model.designMode.collectAsState()
+    val terminalThemePreset by model.terminalThemePreset.collectAsState()
     val keyBarShift by model.keyBarShift.collectAsState()
     val keyBarAlt by model.keyBarAlt.collectAsState()
     val keyBar by model.keyBar.collectAsState()
@@ -109,7 +114,7 @@ fun RexPocketApp(model: RexViewModel) {
         if (authUrl.isBlank()) return@LaunchedEffect
         openLink(context, authUrl)
     }
-    RexTheme(designMode) {
+    RexTheme(designMode, terminalThemePreset) {
         Box(Modifier.fillMaxSize().background(Colors.bg)) {
             val window = windowSize()
             // A tablet or a desk window keeps the list beside the pane: a session or a tab is
@@ -147,6 +152,10 @@ fun RexPocketApp(model: RexViewModel) {
                         onAlerts = model::setAlerts,
                         designMode = designMode,
                         onDesignMode = model::setDesignMode,
+                        terminalThemePreset = terminalThemePreset,
+                        onTerminalThemePreset = model::setTerminalThemePreset,
+                        fontScale = font,
+                        onFontScale = model::setFont,
                         keyBarShift = keyBarShift,
                         keyBarAlt = keyBarAlt,
                         onKeyBarShift = model::setKeyBarShift,
@@ -171,8 +180,26 @@ fun RexPocketApp(model: RexViewModel) {
                         view.focusedBlock()?.let { TerminalTarget(id, view.sessionId, it.id) }
                     }
                 }
+                val hostLabel = hosts.firstOrNull { it.id == terminalHostId }?.label
+                // A pane switch inside a split shows where the pane sits for a moment. The terminal
+                // below is recreated for every pane, so the switch has to be noticed above that key.
+                var paneHint by remember { mutableStateOf(false) }
+                var lastTarget by remember { mutableStateOf<TerminalTarget?>(null) }
+                LaunchedEffect(target) {
+                    val previous = lastTarget
+                    lastTarget = target
+                    val switched = previous?.hostId == target?.hostId &&
+                        previous?.sessionId == target?.sessionId &&
+                        previous?.blockId != target?.blockId
+                    if (!switched) return@LaunchedEffect
+                    paneHint = true
+                    delay(PANE_HINT_MS)
+                    paneHint = false
+                }
                 key(epoch, target?.hostId, target?.sessionId, target?.blockId) { TermScreen(
                     embedded = embedded,
+                    hostLabel = hostLabel,
+                    paneHint = paneHint,
                     keyBarWithKeyboard = keyBar,
                     keyBarShift = keyBarShift,
                     keyBarAlt = keyBarAlt,

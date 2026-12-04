@@ -21,6 +21,33 @@ class RexModelsTest {
         assertEquals(1, view.windows.size)
     }
 
+    /**
+     * The pane bar lists the panes flat; the hint that says where the shown pane sits needs the shapes
+     * Rex laid them out in, which only the layout tree carries.
+     */
+    @Test
+    fun readsWhereEachPaneSitsFromTheLayoutTree() {
+        val json = org.json.JSONObject(
+            """
+            {"revision":1,"session_id":"session:s","label":"work","active_window_id":"window:w",
+             "windows":[{"window_id":"window:w","label":"shell","focused_block_id":"b2","layers":[
+               {"bounds":[0,0,1,1],"layout":{"rect":[0,0,1,1],"split":{"direction":"horizontal","ratio":0.5,
+                 "before":{"rect":[0,0,0.5,1],"block_id":"b1"},
+                 "after":{"rect":[0.5,0,0.5,1],"split":{"direction":"vertical","ratio":0.5,
+                   "before":{"rect":[0.5,0,0.5,0.5],"block_id":"b2"},
+                   "after":{"rect":[0.5,0.5,0.5,0.5],"block_id":"b3"}}}}},
+                "blocks":[{"block_id":"b1"},{"block_id":"b2"},{"block_id":"b3"}]}
+             ]}]}
+            """.trimIndent(),
+        )
+        val window = parseView(json).windows.single()
+        assertEquals(listOf("b1", "b2", "b3"), window.blocks.map { it.id })
+        assertEquals(
+            listOf("b1" to listOf(0f, 0f, 0.5f, 1f), "b2" to listOf(0.5f, 0f, 0.5f, 0.5f), "b3" to listOf(0.5f, 0.5f, 0.5f, 0.5f)),
+            window.placements.map { it.blockId to listOf(it.x, it.y, it.width, it.height) },
+        )
+    }
+
     @Test
     fun shownPaneIsTheActiveTabsFocusedPane() {
         val view = view(

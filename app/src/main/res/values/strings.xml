@@ -86,10 +86,7 @@
     <string name="status_reconnecting">Reconnecting…</string>
     <string name="status_failed">Failed</string>
 
-    <string name="header_sessions">Sessions</string>
     <string name="level_session">Session</string>
-    <string name="level_tab">Tab</string>
-    <string name="level_pane">Pane</string>
     <string name="tab_number">Tab %1$d</string>
     <string name="menu_new_tab">New tab</string>
     <string name="menu_rename_tab">Rename tab</string>
@@ -212,8 +209,6 @@
     <string name="action_take_over">Take over</string>
     <string name="action_release">Release</string>
     <string name="menu_navigate">Tabs and panes</string>
-    <string name="group_tabs">Tabs</string>
-    <string name="group_panes">Panes</string>
     <plurals name="pane_count">
         <item quantity="one">%1$d pane</item>
         <item quantity="other">%1$d panes</item>
@@ -276,4 +271,17 @@
     <string name="keybar_alt">Show Alt key</string>
     <string name="keybar_visible">Shown</string>
     <string name="keybar_hidden">Hidden</string>
+
+    <string name="settings_remote_hosts">Remote hosts</string>
+    <string name="settings_themes">Themes</string>
+    <string name="settings_keyboard">Keyboard</string>
+    <string name="settings_developer">Developer</string>
+    <string name="settings_font_size">Font size</string>
+    <string name="settings_search_hint">Search settings</string>
+    <string name="theme_auto">Auto</string>
+    <string name="theme_merino_light">Merino Light</string>
+    <string name="theme_slate_dark">Slate Dark</string>
+    <string name="theme_pure_black">Pure Black (AMOLED)</string>
+    <string name="theme_solarized_light">Solarized Light</string>
+    <string name="theme_tokyo_night">Tokyo Night</string>
 </resources>
