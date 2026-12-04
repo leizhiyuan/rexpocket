@@ -197,4 +197,3 @@ private val DesignMode.label: Int
         DesignMode.Light -> R.string.design_light
         DesignMode.Dark -> R.string.design_dark
     }
-

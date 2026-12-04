@@ -1,7 +1,6 @@
 package me.leaver.rexpocket.ui
 
 import android.app.Application
-import android.graphics.Typeface
 import android.net.Uri
 import android.util.Log
 import me.leaver.rexpocket.BuildConfig
@@ -13,7 +12,6 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import me.leaver.rexpocket.core.Endpoint
 import me.leaver.rexpocket.core.FileUpload
-import me.leaver.rexpocket.core.UploadPhase
 import me.leaver.rexpocket.R
 import me.leaver.rexpocket.alerts.Alert
 import me.leaver.rexpocket.alerts.AlertTarget
@@ -40,19 +38,8 @@ import me.leaver.rexpocket.core.toProblem
 import me.leaver.rexpocket.core.RexClient
 import me.leaver.rexpocket.data.DesignMode
 import me.leaver.rexpocket.data.HostStore
-import me.leaver.rexpocket.data.FontFiles
-import me.leaver.rexpocket.data.FontCatalog
-import me.leaver.rexpocket.data.FontImportException
-import me.leaver.rexpocket.data.IMPORTED_FONT_PREFIX
-import me.leaver.rexpocket.data.ImportedFonts
-import me.leaver.rexpocket.data.TerminalFontAction
-import me.leaver.rexpocket.data.TerminalFontError
-import me.leaver.rexpocket.data.SYSTEM_FONT
-import me.leaver.rexpocket.data.TerminalFontState
-import me.leaver.rexpocket.data.downloadedTypeface
 import me.leaver.rexpocket.data.SavedHost
 import me.leaver.rexpocket.data.TailscaleSettings
-import me.leaver.rexpocket.core.ReportedFact
 import me.leaver.rexpocket.diagnostics.Diagnostics
 import me.leaver.rexpocket.net.NetworkWatcher
 import me.leaver.rexpocket.net.TailscaleBox
@@ -93,7 +80,6 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
-import java.io.File
 
 // One control connection per monitored host; terminal selection is independent of monitoring.
 
