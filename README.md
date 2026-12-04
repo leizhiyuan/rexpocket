@@ -208,7 +208,9 @@ which erases the app's hosts and tailnet login.
    and signs the APK on GitHub and publishes the GitHub release with `RexPocket-<version>.apk`
    attached; the release notes are the body of the release commit. A version with a pre-release part
    (`-alpha1`, `-beta2`, `-rc1`) is marked a pre-release, which is what keeps an installed finished
-   build away from it. Do not replace the APK of a published release - a new fix is a new version.
+   build away from it. Do not replace the APK of a published release - a new fix is a new version,
+   and the workflow stops when the tag already has a release; a manual run with `replace` set is the
+   only way past that.
 4. The workflow takes the key from the repository secrets, set once in Settings → Secrets and
    variables → Actions: `REXPOCKET_KEYSTORE_BASE64` (the keystore file, base64-encoded),
    `REXPOCKET_KEYSTORE_PASSWORD`, `REXPOCKET_KEY_ALIAS` and `REXPOCKET_KEY_PASSWORD`, plus a

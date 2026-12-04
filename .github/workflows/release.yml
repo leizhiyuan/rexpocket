@@ -9,6 +9,8 @@ name: Release
 # The pipeline refuses a tag that disagrees with versionName, builds the release APK with the
 # signing key from the repository secrets, refuses to publish it unless it carries the same
 # certificate as the releases before it, and creates the GitHub release with the APK attached.
+# A release whose tag already has one is left alone: a fix is a new version. Running the workflow
+# by hand with `replace` set is the only way past that.
 #
 # Repository secrets (Settings → Secrets and variables → Actions → Secrets):
 #   REXPOCKET_KEYSTORE_BASE64    the keystore file, base64-encoded
@@ -25,8 +27,12 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Tag to publish again, for example v0.1.16
+        description: Tag to publish, for example v0.1.16
         required: true
+      replace:
+        description: Replace the APK of a release that already exists
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -43,6 +49,7 @@ jobs:
     env:
       NDK_VERSION: "27.2.12479018"
       TAG: ${{ github.event.inputs.tag || github.ref_name }}
+      REPLACE: ${{ github.event.inputs.replace || 'false' }}
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     steps:
       - name: Checkout
@@ -173,7 +180,12 @@ jobs:
             kind=(--prerelease=false)
           fi
           if gh release view "$TAG" >/dev/null 2>&1; then
-            # A tag pushed again, or a manual re-run: replace the asset and the notes, not the release.
+            # A published release keeps its APK: a fix is a new version. Replacing one is a
+            # deliberate act, so it needs the manual run with replace=true.
+            if [ "$REPLACE" != "true" ]; then
+              echo "::error::a release for $TAG already exists. A fix is a new version: bump versionCode and versionName, commit, tag again. To replace this one on purpose, run this workflow by hand with replace=true."
+              exit 1
+            fi
             gh release upload "$TAG" "RexPocket-$VERSION.apk" --clobber
             gh release edit "$TAG" --title "RexPocket $VERSION" --notes-file "$notes" "${kind[@]}"
           else
@@ -197,6 +209,7 @@ jobs:
             echo
             echo "- versionCode: $VERSION_CODE"
             if [ "$PRERELEASE" = 1 ]; then echo "- pre-release: yes"; else echo "- pre-release: no"; fi
+            if [ "$REPLACE" = "true" ]; then echo "- replaced an existing release"; fi
             echo "- signing certificate SHA-256: \`$CERT_SHA256\`"
             echo "- APK SHA-256: \`$APK_SHA256\`"
             echo "- release: https://github.com/${{ github.repository }}/releases/tag/$TAG"

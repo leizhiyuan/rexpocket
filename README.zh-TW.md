@@ -159,7 +159,7 @@ arm64-v8a。`app/libs/tailnet.aar` 已經放在儲存庫裡，它由 `tailnet/` 
    REXPOCKET_KEY_PASSWORD=...
    ```
 2. 在 `app/build.gradle.kts` 裡提高 `versionCode` 和 `versionName`，以 `build: release <version>` 提交。
-3. 推送標籤：`git tag v<version> && git push origin v<version>`。`Release` 工作流在 GitHub 上建置並簽署 APK，然後發布帶 `RexPocket-<version>.apk` 的 GitHub release；release 內容取自發布提交的提交說明。帶預發布後綴的版本（`-alpha1`、`-beta2`、`-rc1`）會標為 pre-release：已安裝的正式版只接受正式版。不要取代已發布 release 的 APK，修正就發新版本。
+3. 推送標籤：`git tag v<version> && git push origin v<version>`。`Release` 工作流在 GitHub 上建置並簽署 APK，然後發布帶 `RexPocket-<version>.apk` 的 GitHub release；release 內容取自發布提交的提交說明。帶預發布後綴的版本（`-alpha1`、`-beta2`、`-rc1`）會標為 pre-release：已安裝的正式版只接受正式版。不要取代已發布 release 的 APK，修正就發新版本；標籤上已經有 release 時工作流會中止，只有手動執行並勾選 `replace` 才能越過。
 4. 工作流從儲存庫 secrets 取得金鑰，在 Settings → Secrets and variables → Actions 裡設定一次：`REXPOCKET_KEYSTORE_BASE64`（金鑰庫檔案的 base64）、`REXPOCKET_KEYSTORE_PASSWORD`、`REXPOCKET_KEY_ALIAS` 與 `REXPOCKET_KEY_PASSWORD`，再加一個 `REXPOCKET_CERT_SHA256` 變數存放憑證的 SHA-256。標籤與 `versionName` 不一致會中止，APK 憑證與該摘要不一致也不會發布，所以不可能用一把無法覆蓋安裝的金鑰發版。在自己電腦上建置發布版仍按第 1 步。
 
 ## 致謝
