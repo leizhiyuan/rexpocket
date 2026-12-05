@@ -298,7 +298,5 @@
     <string name="command_tabs_overview">标签页总览</string>
     <string name="rename_restore_default_hint">留空以恢复默认名称。</string>
     <string name="host_already_saved">“%1$s”已在主机列表中。</string>
-    <string name="level_pane">窗格</string>
     <string name="level_tab">标签页</string>
-    <string name="level_tools">输入与工具</string>
 </resources>

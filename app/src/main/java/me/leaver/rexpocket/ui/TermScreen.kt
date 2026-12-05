@@ -524,8 +524,10 @@ internal fun TermScreen(
             onCreate = { onAct { createShell(null) } },
         )
         Sheet.Actions -> ActionSheet(onDismiss = { sheet = null }) {
-            // Grouped overflow menu aligned with Rex iOS: Pane, Tab, Input & Tools, Session, and Settings.
-            Group(stringResource(R.string.level_pane)) {
+            // Rex for iOS's menu: the pane's actions, the tab's, Settings, the session's - four cards
+            // in that order, no caption over any of them. One row per action a phone cannot reach
+            // elsewhere; what the key bar already carries is not repeated while it is on screen.
+            Group {
                 SheetItem(stringResource(R.string.menu_split_right), icon = R.drawable.ic_split_right) { onAct { split(vertical = false) } }
                 SheetItem(stringResource(R.string.menu_split_below), icon = R.drawable.ic_split_below) { onAct { split(vertical = true) } }
                 if (focused != null) {
@@ -541,7 +543,7 @@ internal fun TermScreen(
             }
             if (view != null && tab != null) {
                 val activeTabTitle = tabTitle(view, tab, state).text
-                Group(stringResource(R.string.level_tab)) {
+                Group {
                     SheetItem(stringResource(R.string.menu_new_tab), icon = R.drawable.ic_add) { onAct { newWindow() } }
                     SheetItem(stringResource(R.string.menu_rename_tab), icon = R.drawable.ic_edit) {
                         rename = Rename(Level.Tab, tab.id, tab.label)
@@ -551,16 +553,13 @@ internal fun TermScreen(
                     }
                 }
             }
-            Group(stringResource(R.string.level_tools)) {
-                SheetItem(stringResource(R.string.compose_toggle), icon = R.drawable.ic_compose) { toggleCompose() }
-                SheetItem(stringResource(R.string.command_palette), icon = R.drawable.ic_bolt) { sheet = Sheet.CommandPalette }
-                SheetItem(stringResource(R.string.key_paste), icon = R.drawable.ic_paste) { pasteClipboard() }
-                if (upload?.running != true) {
-                    SheetItem(stringResource(R.string.upload_attach), icon = R.drawable.ic_attach_file) { filePicker.launch("*/*") }
+            if (onOpenSettings != null) {
+                Group {
+                    SheetItem(stringResource(R.string.settings), icon = R.drawable.ic_settings) { onOpenSettings() }
                 }
             }
             if (view != null) {
-                Group(stringResource(R.string.level_session)) {
+                Group {
                     SheetItem(stringResource(R.string.menu_rename_session), icon = R.drawable.ic_edit) {
                         rename = Rename(Level.Session, view.sessionId, view.label)
                     }
@@ -569,9 +568,15 @@ internal fun TermScreen(
                     }
                 }
             }
-            if (onOpenSettings != null) {
+            // The bar's keys are the only way to these while it is there; a hardware keyboard takes
+            // the bar away for good, and then this card is that way.
+            if (!dock) {
                 Group {
-                    SheetItem(stringResource(R.string.settings), icon = R.drawable.ic_settings) { onOpenSettings() }
+                    SheetItem(stringResource(R.string.command_palette), icon = R.drawable.ic_bolt) { sheet = Sheet.CommandPalette }
+                    SheetItem(stringResource(R.string.key_paste), icon = R.drawable.ic_paste) { pasteClipboard() }
+                    if (upload?.running != true) {
+                        SheetItem(stringResource(R.string.upload_attach), icon = R.drawable.ic_attach_file) { filePicker.launch("*/*") }
+                    }
                 }
             }
         }

@@ -298,7 +298,5 @@
     <string name="command_tabs_overview">分頁總覽</string>
     <string name="rename_restore_default_hint">留空以還原預設名稱。</string>
     <string name="host_already_saved">「%1$s」已在主機清單中。</string>
-    <string name="level_pane">窗格</string>
     <string name="level_tab">分頁</string>
-    <string name="level_tools">輸入與工具</string>
 </resources>
