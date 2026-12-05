@@ -26,6 +26,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import me.leaver.rexpocket.R
@@ -49,6 +50,7 @@ import me.leaver.rexpocket.data.TailscaleSettings
 internal fun HostDialog(
     initial: SavedHost?,
     tailscale: TailscaleSettings,
+    existingHosts: List<SavedHost> = emptyList(),
     onDismiss: () -> Unit,
     onDelete: (() -> Unit)?,
     onSave: (SavedHost) -> Unit,
@@ -77,6 +79,24 @@ internal fun HostDialog(
     var useKey by remember { mutableStateOf(!initial?.sshPrivateKey.isNullOrEmpty()) }
     val parsed = remember(address) { HostAddressParser.parse(address) }
     val ssh = parsed?.viaSsh == true
+    val duplicateHost = remember(parsed, existingHosts, initial) {
+        if (parsed == null) null
+        else existingHosts.firstOrNull { existing ->
+            existing.id != initial?.id &&
+                existing.host.equals(parsed.host, ignoreCase = true) &&
+                existing.port == parsed.port &&
+                existing.viaSsh == parsed.viaSsh
+        }
+    }
+    var exampleIndex by remember { mutableStateOf(0) }
+    if (initial == null && address.isEmpty()) {
+        LaunchedEffect(Unit) {
+            while (true) {
+                delay(2_600)
+                exampleIndex = (exampleIndex + 1) % ADDRESS_EXAMPLES.size
+            }
+        }
+    }
     // The account can be in the address or in its own field; the address wins when it names one.
     LaunchedEffect(parsed?.sshUser) {
         val fromAddress = parsed?.sshUser
@@ -144,8 +164,15 @@ internal fun HostDialog(
                 Field(
                     stringResource(R.string.field_address),
                     address,
-                    placeholder = stringResource(R.string.field_address_placeholder),
+                    placeholder = if (initial == null) ADDRESS_EXAMPLES[exampleIndex] else stringResource(R.string.field_address_placeholder),
                 ) { address = it }
+                if (duplicateHost != null) {
+                    Text(
+                        stringResource(R.string.host_already_saved, duplicateHost.label),
+                        color = Colors.amber,
+                        fontSize = TextStyles.label,
+                    )
+                }
                 if (parsed != null) {
                     Text(
                         listOfNotNull(
@@ -289,4 +316,11 @@ internal fun asSavedHost(
     sshPrivateKey = if (parsed.viaSsh) sshPrivateKey else "",
     sshPassphrase = if (parsed.viaSsh) sshPassphrase else "",
     sshHostKey = if (parsed.viaSsh) sshHostKey else "",
+)
+
+private val ADDRESS_EXAMPLES = listOf(
+    "studio.local:7297",
+    "studio.tail1234.ts.net",
+    "ssh://you@studio.local",
+    "192.168.1.20:7297",
 )

@@ -133,9 +133,13 @@ The whole screen is the terminal's paper; nothing sits on a band of a second gre
 1. **The top bar.** 64 dp: a 40 dp round back arrow on a `key` plate, then one title block - the
    36 dp program tile of the shown pane (a ringed accent dot while the desk holds the pane), the
    tab's title or working directory, and the session below it with its state dot and chevron.
-   The vertical `more` is on a matching plate. The title block opens the session's tabs and panes,
-   with the session list at its top. The menu starts with Release / Take over and the current
-   holder, followed by pane, tab and session actions, each with its icon.
+   The vertical `more` is on a matching plate, and the holder chip beside it is Release / Take over.
+   The title block opens the session's tabs and panes, with the session list at its top. Its menu is
+   four cards of rows with icons and no caption over any of them - the pane's actions, the tab's,
+   Settings, the session's - as Rex for iOS's is: a card already says what it groups, and a caption
+   over four of them makes the sheet a screenful. A row whose action has a key on the bar is left out
+   while the bar is there; a hardware keyboard takes the bar away, and then Command palette, Paste
+   and Attach are in the menu.
 2. **The pane.** Full width, 10 dp of inset for its text. On a split the pane bar floats under it:
    one pill, a 48 dp segment per pane with its 24 dp program tile and name, the one on screen on a
    `keyOn` plate in `accent`. Tap a segment or swipe the pane left and right.

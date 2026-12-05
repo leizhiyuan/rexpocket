@@ -280,4 +280,23 @@
     <string name="theme_pure_black">纯黑（AMOLED）</string>
     <string name="theme_solarized_light">Solarized 浅色</string>
     <string name="theme_tokyo_night">Tokyo Night</string>
+
+    <string name="compose_toggle">消息输入框</string>
+    <string name="compose_hint">向 %1$s 发送消息</string>
+    <string name="compose_send">发送</string>
+    <string name="command_palette">命令面板</string>
+    <string name="command_palette_search">搜索命令、会话…</string>
+    <string name="command_group_navigation">导航</string>
+    <string name="command_group_tabs">标签页</string>
+    <string name="command_group_panes">窗格</string>
+    <string name="command_group_terminal">终端</string>
+    <string name="command_prev_tab">上一个标签页</string>
+    <string name="command_next_tab">下一个标签页</string>
+    <string name="command_scroll_top">滚动到顶部</string>
+    <string name="command_scroll_bottom">滚动到底部</string>
+    <string name="command_switch_session">切换会话</string>
+    <string name="command_tabs_overview">标签页总览</string>
+    <string name="rename_restore_default_hint">留空以恢复默认名称。</string>
+    <string name="host_already_saved">“%1$s”已在主机列表中。</string>
+    <string name="level_tab">标签页</string>
 </resources>

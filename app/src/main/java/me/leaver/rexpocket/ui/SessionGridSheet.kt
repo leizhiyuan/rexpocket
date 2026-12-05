@@ -5,6 +5,16 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -137,11 +147,43 @@ internal fun SessionGridSheet(
                 )
             }
 
-            // 2-column grid of tab preview cards + trailing "+ New tab" card
+            // 2-column grid of tab preview cards + trailing "+ New tab" card.
+            // Horizontal swipe switches between sessions (aligned with Rex iOS's session pager).
             val entries: List<WindowInfo?> = view.windows + listOf(null)
             val rows = entries.chunked(2)
+            val haptics = LocalHapticFeedback.current
+            val swipeThresholdPx = with(LocalDensity.current) { 72.dp.toPx() }
+            val currentSessions by rememberUpdatedState(state.sessions)
+            val currentSessionId by rememberUpdatedState(state.activeSessionId)
+            val currentOpenSession by rememberUpdatedState(onOpenSession)
+            var dragTotal by remember { mutableFloatStateOf(0f) }
             LazyColumn(
-                modifier = Modifier.weight(1f).fillMaxWidth(),
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .pointerInput(swipeThresholdPx) {
+                        detectHorizontalDragGestures(
+                            onDragStart = { dragTotal = 0f },
+                            onDragCancel = { dragTotal = 0f },
+                            onDragEnd = {
+                                val list = currentSessions
+                                if (list.size > 1 && kotlin.math.abs(dragTotal) >= swipeThresholdPx) {
+                                    val idx = list.indexOfFirst { it.id == currentSessionId }
+                                    if (idx >= 0) {
+                                        val next = if (dragTotal < 0f) idx + 1 else idx - 1
+                                        if (next in list.indices) {
+                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            currentOpenSession(list[next].id)
+                                        }
+                                    }
+                                }
+                                dragTotal = 0f
+                            },
+                            onHorizontalDrag = { _, dragAmount ->
+                                dragTotal += dragAmount
+                            },
+                        )
+                    },
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
