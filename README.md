@@ -4,7 +4,7 @@
 
 # RexPocket
 
-An Android client for [Rex](https://rex.app), the terminal multiplexer. It shows every session on
+An Android client for [Rex](https://www.superlogical.com/rex), the terminal multiplexer. It shows every session on
 your own Rex servers, down to the tab, and opens any pane as a full-screen terminal you type into
 directly. It talks to your Rex and nothing else - on the local network, over your tailnet through a
 Tailscale node built into the app, or through the computer's own SSH daemon.
