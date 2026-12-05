@@ -284,4 +284,25 @@
     <string name="theme_pure_black">Pure Black (AMOLED)</string>
     <string name="theme_solarized_light">Solarized Light</string>
     <string name="theme_tokyo_night">Tokyo Night</string>
+
+    <string name="compose_toggle">Compose input</string>
+    <string name="compose_hint">Message %1$s</string>
+    <string name="compose_send">Send</string>
+    <string name="command_palette">Command palette</string>
+    <string name="command_palette_search">Search commands, sessions…</string>
+    <string name="command_group_navigation">Navigation</string>
+    <string name="command_group_tabs">Tabs</string>
+    <string name="command_group_panes">Panes</string>
+    <string name="command_group_terminal">Terminal</string>
+    <string name="command_prev_tab">Previous tab</string>
+    <string name="command_next_tab">Next tab</string>
+    <string name="command_scroll_top">Scroll to top</string>
+    <string name="command_scroll_bottom">Scroll to bottom</string>
+    <string name="command_switch_session">Switch session</string>
+    <string name="command_tabs_overview">Tabs overview</string>
+    <string name="rename_restore_default_hint">Leave empty to restore the default.</string>
+    <string name="host_already_saved">\"%1$s\" is already in your hosts.</string>
+    <string name="level_pane">Pane</string>
+    <string name="level_tab">Tab</string>
+    <string name="level_tools">Input &amp; tools</string>
 </resources>

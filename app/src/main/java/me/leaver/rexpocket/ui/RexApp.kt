@@ -1,6 +1,12 @@
 package me.leaver.rexpocket.ui
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.core.content.ContextCompat
+import me.leaver.rexpocket.alerts.Alerts
+import me.leaver.rexpocket.diagnostics.Diagnostics
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -82,6 +88,25 @@ fun RexPocketApp(model: RexViewModel) {
     val updateChannel by model.updateChannel.collectAsState()
     val context = LocalContext.current
     var tailscaleOpen by remember { mutableStateOf(false) }
+    var settingsOpen by remember { mutableStateOf(false) }
+    var creatingHost by remember { mutableStateOf(false) }
+    var editingHost by remember { mutableStateOf<SavedHost?>(null) }
+    var diagnosticsOpen by remember { mutableStateOf(false) }
+    var recording by remember { mutableStateOf(Diagnostics.capture(context) != null) }
+    var reportPreview by remember { mutableStateOf<String?>(null) }
+    val askNotifications = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) model.setAlerts(true) else toast(context, context.getString(R.string.alerts_blocked))
+    }
+    val toggleAlerts = {
+        when {
+            alerts -> model.setAlerts(false)
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED ->
+                askNotifications.launch(Manifest.permission.POST_NOTIFICATIONS)
+            !Alerts.allowed(context) -> toast(context, context.getString(R.string.alerts_blocked))
+            else -> model.setAlerts(true)
+        }
+    }
     // Each offer is shown once per app run; the settings row still has it afterwards.
     var offeredOnce by remember { mutableStateOf(emptySet<String>()) }
     LaunchedEffect(Unit) { model.restore() }
@@ -129,9 +154,6 @@ fun RexPocketApp(model: RexViewModel) {
                         hosts = hosts,
                         selectedHostId = selectedHostId,
                         hostStates = hostStates,
-                        tailscale = tailscale,
-                        tailscaleStatus = tailscaleStatus,
-                        tailnetError = tailnetError,
                         tailnetPaths = tailnetPaths,
                         opening = opening,
                         cachedSessions = model::cachedSessions,
@@ -145,29 +167,9 @@ fun RexPocketApp(model: RexViewModel) {
                         onRetry = model::retryNow,
                         onProbePath = model::probeTailnetPath,
                         onDismissHostNotice = model::dismissHostNotice,
-                        onSave = model::saveHost,
-                        onDelete = model::deleteHost,
-                        onTailscale = { tailscaleOpen = true },
-                        alerts = alerts,
-                        onAlerts = model::setAlerts,
-                        designMode = designMode,
-                        onDesignMode = model::setDesignMode,
-                        terminalThemePreset = terminalThemePreset,
-                        onTerminalThemePreset = model::setTerminalThemePreset,
-                        fontScale = font,
-                        onFontScale = model::setFont,
-                        keyBarShift = keyBarShift,
-                        keyBarAlt = keyBarAlt,
-                        onKeyBarShift = model::setKeyBarShift,
-                        onKeyBarAlt = model::setKeyBarAlt,
-                        keyBar = keyBar,
-                        onKeyBar = model::setKeyBar,
-                        onFontSettings = { fontSettingsOpen = true },
-                        onDiagnosticsReport = model::buildDiagnosticReport,
-                        update = update,
-                        onUpdate = { updateTapped(update) },
-                        updateChannel = updateChannel,
-                        onUpdateChannel = model::setUpdateChannel,
+                        onAddHost = { creatingHost = true },
+                        onEditHost = { editingHost = it },
+                        onOpenSettings = { settingsOpen = true },
                     )
                 }
             }
@@ -218,6 +220,7 @@ fun RexPocketApp(model: RexViewModel) {
                     onCancelUpload = { model.cancelUpload(epoch, target) },
                     onDismissUpload = { model.dismissUpload(epoch, target) },
                     onRetryUpload = { model.retryUpload(epoch, target) },
+                    onOpenSettings = { settingsOpen = true },
                 ) }
             }
             when (layoutFor(window, hasHosts = hosts.isNotEmpty(), terminalOpen = route == Route.Term)) {
@@ -266,6 +269,82 @@ fun RexPocketApp(model: RexViewModel) {
                 fontSettingsOpen = false
                 model.clearTerminalFontError()
             }
+        }
+        if (creatingHost || editingHost != null) {
+            HostDialog(
+                initial = editingHost,
+                tailscale = tailscale,
+                existingHosts = hosts,
+                onDismiss = { creatingHost = false; editingHost = null },
+                onDelete = editingHost?.let { host -> { model.deleteHost(host.id); creatingHost = false; editingHost = null } },
+                onSave = {
+                    model.saveHost(it)
+                    creatingHost = false
+                    editingHost = null
+                },
+                onJoinTailnet = {
+                    creatingHost = false
+                    editingHost = null
+                    tailscaleOpen = true
+                },
+            )
+        }
+        if (settingsOpen) {
+            SettingsSheet(
+                hosts = hosts,
+                hostStates = hostStates,
+                onAddHost = {
+                    settingsOpen = false
+                    creatingHost = true
+                },
+                onEditHost = { host ->
+                    settingsOpen = false
+                    editingHost = host
+                },
+                tailscale = tailscale,
+                tailscaleStatus = tailscaleStatus,
+                tailnetError = tailnetError,
+                onDismiss = { settingsOpen = false },
+                onTailscale = {
+                    settingsOpen = false
+                    tailscaleOpen = true
+                },
+                alerts = alerts,
+                onAlerts = toggleAlerts,
+                designMode = designMode,
+                onDesignMode = model::setDesignMode,
+                terminalThemePreset = terminalThemePreset,
+                onTerminalThemePreset = model::setTerminalThemePreset,
+                fontScale = font,
+                onFontScale = model::setFont,
+                keyBarShift = keyBarShift,
+                keyBarAlt = keyBarAlt,
+                onKeyBarShift = model::setKeyBarShift,
+                onKeyBarAlt = model::setKeyBarAlt,
+                keyBar = keyBar,
+                onKeyBar = model::setKeyBar,
+                onFontSettings = { fontSettingsOpen = true },
+                recording = recording,
+                onDiagnostics = {
+                    settingsOpen = false
+                    diagnosticsOpen = true
+                },
+                update = update,
+                onUpdate = { updateTapped(update) },
+                channel = updateChannel,
+                onChannel = model::setUpdateChannel,
+            )
+        }
+        if (diagnosticsOpen) {
+            DiagnosticsSheet(
+                onDismiss = { diagnosticsOpen = false },
+                buildReport = model::buildDiagnosticReport,
+                onReview = { reportPreview = it },
+                onRecordingChanged = { recording = it },
+            )
+        }
+        reportPreview?.let { text ->
+            ReportPreviewSheet(text = text, onDismiss = { reportPreview = null }, buildReport = model::buildDiagnosticReport)
         }
         if (tailscaleOpen) {
             TailscaleDialog(

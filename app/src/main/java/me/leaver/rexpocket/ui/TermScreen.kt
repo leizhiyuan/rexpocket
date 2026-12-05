@@ -7,8 +7,10 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -148,6 +150,7 @@ internal sealed interface Sheet {
     data object Sessions : Sheet
     data object Actions : Sheet
     data object Navigator : Sheet
+    data object CommandPalette : Sheet
     data class TabActions(val windowId: String) : Sheet
     data class PaneActions(val blockId: String) : Sheet
 }
@@ -179,6 +182,8 @@ internal fun TermScreen(
     hostLabel: String? = null,
     /** True just after the shown pane changed: draw where the pane sits in its tab for a moment. */
     paneHint: Boolean = false,
+    /** Opens the app settings sheet directly from the terminal overflow menu or command palette. */
+    onOpenSettings: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val ime = LocalSoftwareKeyboardController.current
@@ -191,6 +196,8 @@ internal fun TermScreen(
     var rename by remember { mutableStateOf<Rename?>(null) }
     var confirm by remember { mutableStateOf<Confirm?>(null) }
     var termSession by remember { mutableStateOf<TerminalSession?>(null) }
+    var composeOpen by remember { mutableStateOf(false) }
+    var composeDraft by remember { mutableStateOf("") }
     // The pane's editor: what the keyboard key raises, and what Back and the session list drop.
     var keyboard by remember { mutableStateOf<TerminalImeView?>(null) }
     SideEffect { keyboard?.setKeyModifiers(mods.any) }
@@ -240,24 +247,56 @@ internal fun TermScreen(
         return true
     }
 
-    // Typing goes straight to the terminal, as it does on the desktop: the keyboard key raises the
-    // IME for the pane, and the key row stays above it. There is no composer between them.
+    fun sendComposed(text: String) {
+        val payload = text.trimEnd('\r', '\n')
+        if (payload.isBlank()) return
+        composeDraft = ""
+        onAct {
+            paste(payload)
+            sendKey("enter", mods = "", text = "", codepoint = 0, consumedMods = "")
+        }
+    }
+
+    fun toggleCompose() {
+        if (composeOpen) {
+            composeOpen = false
+        } else {
+            keyboard?.finishInput()
+            keyboard?.clearFocus()
+            composeOpen = true
+            ime?.show()
+        }
+    }
+
+    val imeUp = imeShown()
+
+    // Typing goes straight to the terminal, or through the optional Compose Input box when toggled.
     fun toggleKeyboard() {
+        if (composeOpen) {
+            if (imeUp) {
+                ime?.hide()
+            } else {
+                ime?.show()
+            }
+            return
+        }
         val target = keyboard ?: return
-        val ime = context.getSystemService(InputMethodManager::class.java)
+        val imm = context.getSystemService(InputMethodManager::class.java)
         // Whether the keyboard is up, not whether the pane has focus: the IME can be showing while
         // focus sits in its own window, and then the same key must put it away.
         val showing = ViewCompat.getRootWindowInsets(target)?.isVisible(WindowInsetsCompat.Type.ime()) == true
         if (showing) {
-            ime?.hideSoftInputFromWindow(target.windowToken, 0)
+            imm?.hideSoftInputFromWindow(target.windowToken, 0)
             target.clearFocus()
         } else {
             target.showIme()
         }
     }
 
-    // An open sheet handles Back itself and closes.
-    BackHandler(onBack = onBack)
+    // Close compose input first on Back; otherwise leave the terminal.
+    BackHandler(onBack = {
+        if (composeOpen) composeOpen = false else onBack()
+    })
 
     // The keyboard belongs to the pane that is on screen: leaving the terminal drops it, so the
     // session list does not come back with a keyboard over it.
@@ -360,26 +399,75 @@ internal fun TermScreen(
                     placements = tab?.placements.orEmpty(),
                     shown = shown,
                     visible = paneHint,
-                    modifier = Modifier.align(Alignment.BottomEnd),
+                    onSelect = { blockId -> if (blockId != shown) onAct { focusBlock(blockId) } },
+                    modifier = Modifier.align(Alignment.TopEnd),
                 )
             }
         }
         // The bottom of the screen, on its own: the pane's size is measured above without it, so the
         // keyboard can lift this stack without the terminal ever changing shape.
+        // Aligned with Rex iOS: the key bar hides when the soft keyboard is closed to maximize
+        // reading space, unless Compose Input is open or "Always shown" is enabled in Settings.
+        val showKeyBar = dock && (imeUp || composeOpen || keyBarWithKeyboard)
+        val composeTarget = if (view != null && tab != null) tabTitle(view, tab, state).text else stringResource(R.string.app_name)
         Box(Modifier.align(Alignment.BottomCenter).imePadding()) {
             Column(Modifier.onSizeChanged { bottomPx = it.height }) {
-                if (panes.size > 1) {
-                    Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(top = 8.dp), contentAlignment = Alignment.Center) {
+                if (composeOpen) {
+                    ReachableWidth {
+                        ComposeInputBar(
+                            targetName = composeTarget,
+                            text = composeDraft,
+                            onTextChange = { composeDraft = it },
+                            attachReady = upload?.running != true,
+                            onAttach = { filePicker.launch("*/*") },
+                            onSend = { sendComposed(composeDraft) },
+                        )
+                    }
+                } else if (panes.size > 1) {
+                    Box(
+                        Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(top = 8.dp, bottom = if (showKeyBar) 0.dp else 10.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
                         PaneBar(
                             tab = tab,
                             focused = focused,
                             status = state.blockStatus,
                             programs = state.programs,
                             canSplit = state.phase == Phase.Live,
+                            showKeyboardButton = dock && !showKeyBar,
                             onSelect = { block -> onAct { focusBlock(block.id) } },
                             onActions = { block -> sheet = Sheet.PaneActions(block.id) },
                             onSplit = { onAct { split(vertical = false) } },
+                            onKeyboard = { toggleKeyboard() },
                         )
+                    }
+                } else if (!showKeyBar) {
+                    // Clean minimal floating controls when the keyboard is down (aligned with Rex iOS).
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        if (state.phase == Phase.Live) {
+                            RoundButton(
+                                R.drawable.ic_add,
+                                stringResource(R.string.menu_split_right),
+                                { onAct { split(vertical = false) } },
+                                modifier = Modifier.floating(),
+                                size = 44.dp,
+                                iconSize = 20.dp,
+                            )
+                        }
+                        if (dock) {
+                            RoundButton(
+                                R.drawable.ic_keyboard,
+                                stringResource(R.string.key_keyboard),
+                                { toggleKeyboard() },
+                                modifier = Modifier.floating(),
+                                size = 44.dp,
+                                iconSize = 20.dp,
+                            )
+                        }
                     }
                 }
                 upload?.let {
@@ -392,7 +480,11 @@ internal fun TermScreen(
                         )
                     }
                 }
-                if (dock) {
+                AnimatedVisibility(
+                    visible = showKeyBar,
+                    enter = fadeIn(tween(140)) + expandVertically(tween(160)),
+                    exit = fadeOut(tween(120)) + shrinkVertically(tween(140)),
+                ) {
                     // The dock is one hand's reach wide, whatever the window is: a tablet or a desk
                     // window keeps the keys together in the middle instead of spreading them across
                     // the bottom edge.
@@ -400,7 +492,10 @@ internal fun TermScreen(
                         KeyBar(
                             mods = mods,
                             busy = status?.state == "working" || status?.state == "blocked",
-                            imeUp = imeShown(),
+                            imeUp = imeUp,
+                            composeOpen = composeOpen,
+                            onCommandPalette = { sheet = Sheet.CommandPalette },
+                            onComposeToggle = { toggleCompose() },
                             onMod = {
                                 keyboard?.finishInput()
                                 mods = mods.tap(it, SystemClock.uptimeMillis())
@@ -429,18 +524,40 @@ internal fun TermScreen(
             onCreate = { onAct { createShell(null) } },
         )
         Sheet.Actions -> ActionSheet(onDismiss = { sheet = null }) {
-            // Everything else acts where its object is: the bar's + splits the pane on the right, a
-            // long press on a pane or on a tab card renames or closes it, and the tab grid (the title
-            // bar) is where tabs are chosen, added and reached. What stays here has no other home on
-            // a phone whose keyboard may be a desk's.
-            Group {
+            // Grouped overflow menu aligned with Rex iOS: Pane, Tab, Input & Tools, Session, and Settings.
+            Group(stringResource(R.string.level_pane)) {
+                SheetItem(stringResource(R.string.menu_split_right), icon = R.drawable.ic_split_right) { onAct { split(vertical = false) } }
+                SheetItem(stringResource(R.string.menu_split_below), icon = R.drawable.ic_split_below) { onAct { split(vertical = true) } }
+                if (focused != null) {
+                    SheetItem(stringResource(R.string.menu_rename_pane), icon = R.drawable.ic_edit) {
+                        rename = Rename(Level.Pane, focused.id, focused.label)
+                    }
+                }
+                if (focused != null && panes.size > 1) {
+                    SheetItem(stringResource(R.string.menu_close_pane), Colors.danger, icon = R.drawable.ic_close) {
+                        confirm = Confirm(Level.Pane, focused.id, paneTitle(focused, status, state.programs[focused.id]))
+                    }
+                }
+            }
+            if (view != null && tab != null) {
+                val activeTabTitle = tabTitle(view, tab, state).text
+                Group(stringResource(R.string.level_tab)) {
+                    SheetItem(stringResource(R.string.menu_new_tab), icon = R.drawable.ic_add) { onAct { newWindow() } }
+                    SheetItem(stringResource(R.string.menu_rename_tab), icon = R.drawable.ic_edit) {
+                        rename = Rename(Level.Tab, tab.id, tab.label)
+                    }
+                    SheetItem(stringResource(R.string.menu_close_tab), Colors.danger, icon = R.drawable.ic_close) {
+                        confirm = Confirm(Level.Tab, tab.id, activeTabTitle)
+                    }
+                }
+            }
+            Group(stringResource(R.string.level_tools)) {
+                SheetItem(stringResource(R.string.compose_toggle), icon = R.drawable.ic_compose) { toggleCompose() }
+                SheetItem(stringResource(R.string.command_palette), icon = R.drawable.ic_bolt) { sheet = Sheet.CommandPalette }
+                SheetItem(stringResource(R.string.key_paste), icon = R.drawable.ic_paste) { pasteClipboard() }
                 if (upload?.running != true) {
                     SheetItem(stringResource(R.string.upload_attach), icon = R.drawable.ic_attach_file) { filePicker.launch("*/*") }
                 }
-                // Paste is here as well as on the key bar, because a keyboard on the desk takes the bar
-                // away and a chord only reaches the program, never the phone's clipboard.
-                SheetItem(stringResource(R.string.key_paste), icon = R.drawable.ic_paste) { pasteClipboard() }
-                SheetItem(stringResource(R.string.menu_split_below), icon = R.drawable.ic_split_below) { onAct { split(vertical = true) } }
             }
             if (view != null) {
                 Group(stringResource(R.string.level_session)) {
@@ -452,6 +569,83 @@ internal fun TermScreen(
                     }
                 }
             }
+            if (onOpenSettings != null) {
+                Group {
+                    SheetItem(stringResource(R.string.settings), icon = R.drawable.ic_settings) { onOpenSettings() }
+                }
+            }
+        }
+        Sheet.CommandPalette -> {
+            val navGroup = stringResource(R.string.command_group_navigation)
+            val tabsGroup = stringResource(R.string.command_group_tabs)
+            val panesGroup = stringResource(R.string.command_group_panes)
+            val termGroup = stringResource(R.string.command_group_terminal)
+            val sessionGroup = stringResource(R.string.level_session)
+            val tabTitles = view?.windows?.associate { it.id to tabTitle(view, it, state).text }.orEmpty()
+            val commands = buildList {
+                if (view != null) {
+                    add(PaletteCommand(navGroup, stringResource(R.string.command_tabs_overview), icon = R.drawable.ic_sessions, keywords = "tabs grid switcher") { sheet = Sheet.Navigator })
+                }
+                add(PaletteCommand(navGroup, stringResource(R.string.command_switch_session), icon = R.drawable.ic_swap, keywords = "sessions go to") { sheet = Sheet.Sessions })
+                add(PaletteCommand(navGroup, stringResource(R.string.session_new), icon = R.drawable.ic_add, keywords = "new session shell") { onAct { createShell(null) } })
+                state.sessions.filter { it.id != state.activeSessionId }.forEach { s ->
+                    add(PaletteCommand(navGroup, s.label, detail = stringResource(R.string.level_session), icon = R.drawable.ic_sessions, keywords = "session ${s.label}") { onOpenSession(s.id) })
+                }
+                if (view != null) {
+                    add(PaletteCommand(tabsGroup, stringResource(R.string.menu_new_tab), icon = R.drawable.ic_add, keywords = "new tab window") { onAct { newWindow() } })
+                    if (view.windows.size > 1 && tab != null) {
+                        val idx = view.windows.indexOfFirst { it.id == tab.id }
+                        if (idx > 0) {
+                            add(PaletteCommand(tabsGroup, stringResource(R.string.command_prev_tab), icon = R.drawable.ic_arrow_left, keywords = "previous tab left") { onAct { focusWindow(view.windows[idx - 1].id) } })
+                        }
+                        if (idx in 0 until view.windows.lastIndex) {
+                            add(PaletteCommand(tabsGroup, stringResource(R.string.command_next_tab), icon = R.drawable.ic_arrow_right, keywords = "next tab right") { onAct { focusWindow(view.windows[idx + 1].id) } })
+                        }
+                        view.windows.filter { it.id != tab.id }.forEach { w ->
+                            val title = tabTitles[w.id].orEmpty()
+                            add(PaletteCommand(tabsGroup, title, detail = stringResource(R.string.level_tab), icon = R.drawable.ic_chevron_right, keywords = "tab $title") { onAct { focusWindow(w.id) } })
+                        }
+                    }
+                    if (tab != null) {
+                        val activeTabTitle = tabTitles[tab.id].orEmpty()
+                        add(PaletteCommand(tabsGroup, stringResource(R.string.menu_rename_tab), icon = R.drawable.ic_edit, keywords = "rename tab") { rename = Rename(Level.Tab, tab.id, tab.label) })
+                        add(PaletteCommand(tabsGroup, stringResource(R.string.menu_close_tab), icon = R.drawable.ic_close, danger = true, keywords = "close tab") { confirm = Confirm(Level.Tab, tab.id, activeTabTitle) })
+                    }
+                }
+                add(PaletteCommand(panesGroup, stringResource(R.string.menu_split_right), icon = R.drawable.ic_split_right, keywords = "split pane right horizontal") { onAct { split(vertical = false) } })
+                add(PaletteCommand(panesGroup, stringResource(R.string.menu_split_below), icon = R.drawable.ic_split_below, keywords = "split pane below vertical") { onAct { split(vertical = true) } })
+                if (focused != null) {
+                    add(PaletteCommand(panesGroup, stringResource(R.string.menu_rename_pane), icon = R.drawable.ic_edit, keywords = "rename pane") { rename = Rename(Level.Pane, focused.id, focused.label) })
+                }
+                if (focused != null && panes.size > 1) {
+                    add(PaletteCommand(panesGroup, stringResource(R.string.menu_close_pane), icon = R.drawable.ic_close, danger = true, keywords = "close pane") {
+                        confirm = Confirm(Level.Pane, focused.id, paneTitle(focused, status, state.programs[focused.id]))
+                    })
+                }
+                add(PaletteCommand(termGroup, stringResource(R.string.compose_toggle), icon = R.drawable.ic_compose, keywords = "compose message input") { toggleCompose() })
+                add(PaletteCommand(termGroup, stringResource(R.string.key_paste), icon = R.drawable.ic_paste, keywords = "paste clipboard") { pasteClipboard() })
+                if (upload?.running != true) {
+                    add(PaletteCommand(termGroup, stringResource(R.string.upload_attach), icon = R.drawable.ic_attach_file, keywords = "attach upload file image") { filePicker.launch("*/*") })
+                }
+                add(PaletteCommand(termGroup, stringResource(R.string.command_scroll_top), icon = R.drawable.ic_arrow_up, keywords = "scroll top") { termSession?.scroll(-100_000) })
+                add(PaletteCommand(termGroup, stringResource(R.string.command_scroll_bottom), icon = R.drawable.ic_arrow_down, keywords = "scroll bottom") { termSession?.scrollToBottom() })
+                if (state.phase == Phase.Live) {
+                    add(PaletteCommand(termGroup, stringResource(if (state.owning) R.string.action_release else R.string.action_take_over), icon = R.drawable.ic_host, keywords = "take over release holder") {
+                        if (state.owning) onAct { releasePane() } else onAct { takeOver() }
+                    })
+                }
+                if (view != null) {
+                    add(PaletteCommand(sessionGroup, stringResource(R.string.menu_rename_session), icon = R.drawable.ic_edit, keywords = "rename session") { rename = Rename(Level.Session, view.sessionId, view.label) })
+                    add(PaletteCommand(sessionGroup, stringResource(R.string.menu_kill_session), icon = R.drawable.ic_delete, danger = true, keywords = "close end kill session") { confirm = Confirm(Level.Session, view.sessionId, view.label) })
+                }
+                if (onOpenSettings != null) {
+                    add(PaletteCommand(termGroup, stringResource(R.string.settings), icon = R.drawable.ic_settings, keywords = "settings preferences theme font keyboard") { onOpenSettings() })
+                }
+            }
+            CommandPaletteSheet(
+                commands = commands,
+                onDismiss = { sheet = null },
+            )
         }
         Sheet.Navigator -> if (view != null) {
             SessionGridSheet(
@@ -530,12 +724,24 @@ internal fun TermScreen(
                     color = Colors.ink,
                 )
             },
-            text = { Field(stringResource(R.string.field_name), text, autoFocus = true) { text = it } },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Field(stringResource(R.string.field_name), text, autoFocus = true) { text = it }
+                    if (target.kind != Level.Session) {
+                        Text(
+                            stringResource(R.string.rename_restore_default_hint),
+                            color = Colors.muted,
+                            fontSize = TextStyles.label,
+                        )
+                    }
+                }
+            },
             confirmButton = {
                 TextButton(onClick = {
                     rename = null
                     val label = text.trim()
-                    if (label.isEmpty() || label == target.current) return@TextButton
+                    if (label == target.current) return@TextButton
+                    if (target.kind == Level.Session && label.isEmpty()) return@TextButton
                     onAct {
                         when (target.kind) {
                             Level.Tab -> renameWindow(label, target.id)
@@ -733,6 +939,7 @@ private fun PaneLayoutHint(
     placements: List<PanePlacement>,
     shown: String?,
     visible: Boolean,
+    onSelect: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     AnimatedVisibility(
@@ -744,22 +951,23 @@ private fun PaneLayoutHint(
         BoxWithConstraints(
             Modifier.padding(12.dp)
                 .floating(RoundedCornerShape(Radius.card))
-                .clearAndSetSemantics {}
                 .padding(8.dp)
-                .size(width = 66.dp, height = 44.dp),
+                .size(width = 72.dp, height = 48.dp),
         ) {
             val w = maxWidth
             val h = maxHeight
             placements.forEach { pane ->
+                val active = pane.blockId == shown
                 Box(
                     Modifier
                         .offset(x = w * pane.x + 1.dp, y = h * pane.y + 1.dp)
                         .size(
-                            width = (w * pane.width - 2.dp).coerceAtLeast(3.dp),
-                            height = (h * pane.height - 2.dp).coerceAtLeast(3.dp),
+                            width = (w * pane.width - 2.dp).coerceAtLeast(4.dp),
+                            height = (h * pane.height - 2.dp).coerceAtLeast(4.dp),
                         )
-                        .clip(RoundedCornerShape(2.dp))
-                        .background(if (pane.blockId == shown) Colors.accent else Colors.line),
+                        .clip(RoundedCornerShape(3.dp))
+                        .background(if (active) Colors.accent else Colors.line)
+                        .clickable(role = Role.Button) { onSelect(pane.blockId) },
                 )
             }
         }
@@ -774,10 +982,12 @@ private fun PaneBar(
     status: Map<String, ProgramRecord>,
     programs: Map<String, String>,
     canSplit: Boolean,
+    showKeyboardButton: Boolean = false,
     onSelect: (BlockInfo) -> Unit,
     /** A long press asks what to do with the pane: rename it, or close it. */
     onActions: (BlockInfo) -> Unit,
     onSplit: () -> Unit,
+    onKeyboard: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val blocks = tab?.blocks.orEmpty()
@@ -843,6 +1053,16 @@ private fun PaneBar(
                 R.drawable.ic_add,
                 stringResource(R.string.menu_split_right),
                 onSplit,
+                modifier = Modifier.floating(),
+                size = 44.dp,
+                iconSize = 20.dp,
+            )
+        }
+        if (showKeyboardButton) {
+            RoundButton(
+                R.drawable.ic_keyboard,
+                stringResource(R.string.key_keyboard),
+                onKeyboard,
                 modifier = Modifier.floating(),
                 size = 44.dp,
                 iconSize = 20.dp,

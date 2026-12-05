@@ -28,7 +28,16 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -101,6 +110,9 @@ internal fun KeyBar(
     /** True while the program in the pane works or waits: C-c is then the key that stops it. */
     busy: Boolean,
     imeUp: Boolean,
+    composeOpen: Boolean = false,
+    onCommandPalette: () -> Unit = {},
+    onComposeToggle: () -> Unit = {},
     onMod: (Mod) -> Unit,
     onKey: (key: KeyPress, own: String) -> Unit,
     onNewLine: () -> Unit,
@@ -116,10 +128,30 @@ internal fun KeyBar(
     val scroll = rememberScrollState()
     val pill = RoundedCornerShape(50)
     Row(
-        Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+        Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp),
         horizontalArrangement = Arrangement.spacedBy(GROUP_GAP),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        // Left utility capsule: Command Palette + Compose Input toggle (Android-native Material icons).
+        Row(
+            Modifier.height(BAR_HEIGHT).floating(pill).padding(horizontal = PILL_PAD),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Key(
+                label = stringResource(R.string.command_palette),
+                modifier = Modifier.width(SIDE_KEY_WIDTH),
+                icon = R.drawable.ic_bolt,
+            ) { onCommandPalette() }
+            Key(
+                label = stringResource(R.string.compose_toggle),
+                modifier = Modifier.width(SIDE_KEY_WIDTH),
+                color = if (composeOpen) Colors.accent else Colors.ink,
+                plate = if (composeOpen) Colors.keyOn else Colors.clear,
+                icon = R.drawable.ic_compose,
+            ) { onComposeToggle() }
+        }
+
+        // Center scrollable key capsule: clear Android/PC labels and common terminal symbols.
         Box(Modifier.weight(1f).height(BAR_HEIGHT).floating(pill)) {
             Row(
                 Modifier.fillMaxSize().horizontalScroll(scroll).padding(horizontal = PILL_PAD),
@@ -127,24 +159,15 @@ internal fun KeyBar(
             ) {
                 val key = Modifier.size(KEY_SIZE)
                 Key(stringResource(R.string.key_escape), key) { onKey(KeyPress("escape", 0), "") }
+                Key(stringResource(R.string.key_tab), key, icon = R.drawable.ic_tab_key) { onKey(KeyPress("tab", 0), "") }
+                CtrlKey(mods[Mod.Ctrl], key, onTap = { onMod(Mod.Ctrl) }) { letter ->
+                    onKey(KeyPress("key_$letter", letter.code, text = letter.toString()), "ctrl")
+                }
                 // Always named for the chord it sends; red says the program would take it as a stop.
                 Key(stringResource(R.string.key_ctrl_c), key, color = if (busy) Colors.danger else Colors.ink) {
                     onKey(KeyPress("key_c", 'c'.code, text = "c"), "ctrl")
                 }
-                Key(stringResource(R.string.key_tab), key, icon = R.drawable.ic_tab_key) { onKey(KeyPress("tab", 0), "") }
-                Key(
-                    stringResource(R.string.action_enter),
-                    key,
-                    icon = R.drawable.ic_return,
-                    onLongClick = {
-                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                        onNewLine()
-                    },
-                ) { onKey(KeyPress("enter", 0), "") }
-                CtrlKey(mods[Mod.Ctrl], key, onTap = { onMod(Mod.Ctrl) }) { letter ->
-                    onKey(KeyPress("key_$letter", letter.code, text = letter.toString()), "ctrl")
-                }
-                for (mod in listOfNotNull(if (showShift) Mod.Shift else null, if (showAlt) Mod.Alt else null)) {
+                for (mod in listOfNotNull(if (showAlt) Mod.Alt else null, if (showShift) Mod.Shift else null)) {
                     val isShift = mod == Mod.Shift
                     val latch = mods[mod]
                     val description = modState(latch)
@@ -156,6 +179,20 @@ internal fun KeyBar(
                         icon = if (isShift) R.drawable.ic_shift else null,
                     ) { onMod(mod) }
                 }
+                Key(
+                    stringResource(R.string.action_enter),
+                    key,
+                    icon = R.drawable.ic_return,
+                    onLongClick = {
+                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                        onNewLine()
+                    },
+                ) { onKey(KeyPress("enter", 0), "") }
+                // Quick terminal symbols for shells and AI coding agents (aligned with Rex iOS's symbol strip).
+                Key("/", key) { onKey(KeyPress("slash", '/'.code, text = "/"), "") }
+                Key("-", key) { onKey(KeyPress("minus", '-'.code, text = "-"), "") }
+                Key("|", key) { onKey(KeyPress("backslash", '\\'.code, shifted = true, text = "\\"), "") }
+                Key("~", key) { onKey(KeyPress("backquote", '`'.code, shifted = true, text = "`"), "") }
                 Key(stringResource(R.string.key_paste), key, icon = R.drawable.ic_paste) { onPaste() }
                 Key(
                     stringResource(R.string.upload_attach),
@@ -163,33 +200,115 @@ internal fun KeyBar(
                     icon = R.drawable.ic_attach_file,
                     color = if (attachReady) Colors.ink else Colors.muted,
                 ) { if (attachReady) onAttach() }
-                // A slash opens pi's command menu; the stick then walks it.
-                Key("/", key) { onKey(KeyPress("slash", '/'.code, text = "/"), "") }
             }
             // The pill goes on under this fade, so the key half under it reads as more to swipe to.
             if (scroll.canScrollForward) {
                 Box(
-                    Modifier.align(Alignment.CenterEnd).width(28.dp).fillMaxHeight()
+                    Modifier.align(Alignment.CenterEnd).width(24.dp).fillMaxHeight()
                         .background(Brush.horizontalGradient(listOf(Colors.clear, Colors.raised))),
                 )
             }
             if (scroll.canScrollBackward) {
                 Box(
-                    Modifier.align(Alignment.CenterStart).width(28.dp).fillMaxHeight()
+                    Modifier.align(Alignment.CenterStart).width(24.dp).fillMaxHeight()
                         .background(Brush.horizontalGradient(listOf(Colors.raised, Colors.clear))),
                 )
             }
         }
+
+        // Right control capsule: directional stick + keyboard toggle.
         Row(
             Modifier.height(BAR_HEIGHT).floating(pill).padding(horizontal = PILL_PAD),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            ArrowStick(Modifier.size(KEY_SIZE)) { code -> onKey(KeyPress(code, 0), "") }
+            ArrowStick(Modifier.width(SIDE_KEY_WIDTH).height(KEY_HEIGHT)) { code -> onKey(KeyPress(code, 0), "") }
             Key(
                 stringResource(R.string.key_keyboard),
-                Modifier.size(KEY_SIZE),
+                Modifier.width(SIDE_KEY_WIDTH),
                 icon = if (imeUp) R.drawable.ic_keyboard_hide else R.drawable.ic_keyboard,
             ) { onKeyboard() }
+        }
+    }
+}
+
+/**
+ * Floating multiline compose bar above the key bar (aligned with Rex iOS's Compose Input):
+ * lets users draft prompts with full Android IME, voice input, and multiline editing before
+ * sending them cleanly to the active terminal or coding agent.
+ */
+@Composable
+internal fun ComposeInputBar(
+    targetName: String,
+    text: String,
+    onTextChange: (String) -> Unit,
+    attachReady: Boolean,
+    onAttach: () -> Unit,
+    onSend: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val focus = remember { FocusRequester() }
+    val canSend = text.isNotBlank()
+    LaunchedEffect(Unit) {
+        focus.requestFocus()
+    }
+    Column(
+        modifier
+            .fillMaxWidth()
+            .padding(horizontal = 10.dp)
+            .padding(top = 6.dp)
+            .floating(RoundedCornerShape(Radius.card))
+            .padding(start = 14.dp, end = 10.dp, top = 12.dp, bottom = 8.dp),
+    ) {
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .heightIn(min = 32.dp, max = 112.dp),
+            contentAlignment = Alignment.CenterStart,
+        ) {
+            if (text.isEmpty()) {
+                Text(
+                    stringResource(R.string.compose_hint, targetName),
+                    color = Colors.muted,
+                    fontSize = TextStyles.body,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            BasicTextField(
+                value = text,
+                onValueChange = onTextChange,
+                textStyle = TextStyle(color = Colors.ink, fontSize = TextStyles.body),
+                cursorBrush = SolidColor(Colors.accent),
+                maxLines = 4,
+                modifier = Modifier.fillMaxWidth().focusRequester(focus),
+            )
+        }
+        Spacer(Modifier.height(6.dp))
+        Row(
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            RoundButton(
+                icon = R.drawable.ic_add,
+                spoken = stringResource(R.string.upload_attach),
+                onClick = { if (attachReady) onAttach() },
+                plate = Colors.key,
+                tint = if (attachReady) Colors.ink else Colors.muted,
+                size = 34.dp,
+                iconSize = 20.dp,
+                enabled = attachReady,
+            )
+            RoundButton(
+                icon = R.drawable.ic_arrow_up,
+                spoken = stringResource(R.string.compose_send),
+                onClick = { if (canSend) onSend() },
+                plate = if (canSend) Colors.accent else Colors.key,
+                tint = if (canSend) Colors.onAccent else Colors.muted,
+                size = 34.dp,
+                iconSize = 20.dp,
+                enabled = canSend,
+            )
         }
     }
 }
@@ -454,11 +573,12 @@ private fun StickFace(direction: String?, knob: Offset, deadZone: Float) {
 internal val CTRL_CHORDS = listOf('d', 'z', 'r', 'l', 'a', 'e', 'w', 'u', 'j')
 
 /** The bar's groups, and the keys in them: a 48 dp target each, as the platform asks. */
-private val BAR_HEIGHT = 56.dp
-private val KEY_SIZE = 48.dp
-private val KEY_HEIGHT = KEY_SIZE
+private val BAR_HEIGHT = 52.dp
+private val KEY_SIZE = 44.dp
+private val SIDE_KEY_WIDTH = 42.dp
+private val KEY_HEIGHT = 44.dp
 private val PILL_PAD = 4.dp
-private val GROUP_GAP = 8.dp
+private val GROUP_GAP = 6.dp
 private val KEY_PAD = 2.dp
 
 private val STICK_FACE = 96.dp

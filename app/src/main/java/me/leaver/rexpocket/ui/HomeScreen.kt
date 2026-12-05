@@ -1,12 +1,5 @@
 package me.leaver.rexpocket.ui
 
-import android.Manifest
-import android.content.pm.PackageManager
-import android.os.Build
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
-import androidx.core.content.ContextCompat
-import me.leaver.rexpocket.alerts.Alerts
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
@@ -55,7 +48,6 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -78,15 +70,8 @@ import me.leaver.rexpocket.core.PocketState
 import me.leaver.rexpocket.core.ProgramRecord
 import me.leaver.rexpocket.core.SessionView
 import me.leaver.rexpocket.core.TailnetPath
-import me.leaver.rexpocket.core.UpdateChannel
 import me.leaver.rexpocket.core.WindowInfo
-import me.leaver.rexpocket.data.DesignMode
-import me.leaver.rexpocket.data.TerminalThemePreset
 import me.leaver.rexpocket.data.SavedHost
-import me.leaver.rexpocket.data.TailscaleSettings
-import me.leaver.rexpocket.update.UpdateState
-import me.leaver.rexpocket.diagnostics.Diagnostics
-import me.leaver.rexpocket.net.TailscaleStatus
 
 // The hosts, each with its sessions under it and their tabs under those: one list to search, one
 // place to connect from.
@@ -141,9 +126,6 @@ internal fun HomeScreen(
     hostStates: Map<String, PocketState>,
     /** True while the open pane stands beside this list, so the tab on the right carries a mark. */
     detail: Boolean = false,
-    tailscale: TailscaleSettings,
-    tailscaleStatus: TailscaleStatus,
-    tailnetError: String?,
     tailnetPaths: Map<String, TailnetPath>,
     opening: Opening?,
     cachedSessions: (String) -> List<ListedSession>,
@@ -157,56 +139,10 @@ internal fun HomeScreen(
     onRetry: (String) -> Unit,
     onProbePath: (String) -> Unit,
     onDismissHostNotice: (String, Long) -> Unit,
-    onSave: (SavedHost) -> Unit,
-    onDelete: (String) -> Unit,
-    onTailscale: () -> Unit,
-    alerts: Boolean,
-    onAlerts: (Boolean) -> Unit,
-    designMode: DesignMode,
-    onDesignMode: (DesignMode) -> Unit,
-    terminalThemePreset: TerminalThemePreset,
-    onTerminalThemePreset: (TerminalThemePreset) -> Unit,
-    fontScale: Float,
-    onFontScale: (Float) -> Unit,
-    keyBarShift: Boolean,
-    keyBarAlt: Boolean,
-    onKeyBarShift: (Boolean) -> Unit,
-    onKeyBarAlt: (Boolean) -> Unit,
-    /** True when the key bar is kept on screen with a keyboard attached, which is not the default. */
-    keyBar: Boolean,
-    onKeyBar: (Boolean) -> Unit,
-    onFontSettings: () -> Unit,
-    /** Builds the diagnostics report when the person asks for one, kept to [limit] characters. */
-    onDiagnosticsReport: BuildReport,
-    /** The newer build the app found, if it found one, and the tap that acts on it. */
-    update: UpdateState,
-    onUpdate: () -> Unit,
-    /** Which builds the updater offers, and the tap on the other one. */
-    updateChannel: UpdateChannel,
-    onUpdateChannel: (UpdateChannel) -> Unit,
+    onAddHost: () -> Unit,
+    onEditHost: (SavedHost) -> Unit,
+    onOpenSettings: () -> Unit,
 ) {
-    val context = LocalContext.current
-    // Android 13 asks for notifications at run time; alerts come on once the person allows them.
-    // The request lives here, not in the settings sheet: the sheet is gone before the answer comes.
-    val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (granted) onAlerts(true) else toast(context, context.getString(R.string.alerts_blocked))
-    }
-    val toggleAlerts = {
-        when {
-            alerts -> onAlerts(false)
-            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-                ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED ->
-                ask.launch(Manifest.permission.POST_NOTIFICATIONS)
-            !Alerts.allowed(context) -> toast(context, context.getString(R.string.alerts_blocked))
-            else -> onAlerts(true)
-        }
-    }
-    var editing by remember { mutableStateOf<SavedHost?>(null) }
-    var creating by remember { mutableStateOf(false) }
-    var settings by remember { mutableStateOf(false) }
-    var diagnostics by remember { mutableStateOf(false) }
-    var recording by remember { mutableStateOf(Diagnostics.capture(context) != null) }
-    var reportPreview by remember { mutableStateOf<String?>(null) }
     var menuHost by remember { mutableStateOf<SavedHost?>(null) }
     var hostFilterOpen by remember { mutableStateOf(false) }
     // What the person was looking at survives the window being rebuilt under it, which a resize in
@@ -235,7 +171,7 @@ internal fun HomeScreen(
     BackHandler(enabled = searchOpen, onBack = closeSearch)
 
     if (hosts.isEmpty()) {
-        EmptyHome(onAdd = { creating = true })
+        EmptyHome(onAdd = onAddHost)
     } else {
         val listState = rememberLazyListState()
         // A user's drag supersedes automatic restore. Restoring the list position or
@@ -387,7 +323,7 @@ internal fun HomeScreen(
                     if (!searchOpen && hosts.isNotEmpty()) {
                         item(key = "add-host") {
                             Spacer(Modifier.height(12.dp))
-                            AddHostRow(onClick = { onBrowse(); creating = true })
+                            AddHostRow(onClick = { onBrowse(); onAddHost() })
                         }
                     }
                 }
@@ -402,7 +338,7 @@ internal fun HomeScreen(
                         hasAnyActivity = hasAnyActivity,
                         hostFilterMode = hostFilter.mode,
                         onHostFilter = { onBrowse(); hostFilterOpen = true },
-                        onSettings = { onBrowse(); settings = true },
+                        onSettings = { onBrowse(); onOpenSettings() },
                         onEye = { onBrowse(); activeOnly = !activeOnly },
                         onSearch = { onBrowse(); searchOpen = true },
                         modifier = Modifier.align(Alignment.BottomCenter),
@@ -423,25 +359,6 @@ internal fun HomeScreen(
         )
     }
 
-    if (creating || editing != null) {
-        HostDialog(
-            initial = editing,
-            tailscale = tailscale,
-            onDismiss = { creating = false; editing = null },
-            onDelete = editing?.let { host -> { onDelete(host.id); creating = false; editing = null } },
-            onSave = {
-                onSave(it)
-                creating = false
-                editing = null
-            },
-            onJoinTailnet = {
-                creating = false
-                editing = null
-                onTailscale()
-            },
-        )
-    }
-
     menuHost?.let { host ->
         ActionSheet(onDismiss = { menuHost = null }, title = host.label) {
             Group {
@@ -451,7 +368,7 @@ internal fun HomeScreen(
                 }
                 SheetItem(stringResource(R.string.action_edit_host), icon = R.drawable.ic_edit) {
                     menuHost = null
-                    editing = host
+                    onEditHost(host)
                 }
                 if (host.id in hostStates) {
                     SheetItem(stringResource(R.string.action_disconnect), Colors.danger, icon = R.drawable.ic_disconnect) {
@@ -461,65 +378,6 @@ internal fun HomeScreen(
                 }
             }
         }
-    }
-
-    if (settings) {
-        SettingsSheet(
-            hosts = hosts,
-            hostStates = hostStates,
-            onAddHost = {
-                settings = false
-                creating = true
-            },
-            onEditHost = { host ->
-                settings = false
-                editing = host
-            },
-            tailscale = tailscale,
-            tailscaleStatus = tailscaleStatus,
-            tailnetError = tailnetError,
-            onDismiss = { settings = false },
-            onTailscale = {
-                settings = false
-                onTailscale()
-            },
-            alerts = alerts,
-            onAlerts = toggleAlerts,
-            designMode = designMode,
-            onDesignMode = onDesignMode,
-            terminalThemePreset = terminalThemePreset,
-            onTerminalThemePreset = onTerminalThemePreset,
-            fontScale = fontScale,
-            onFontScale = onFontScale,
-            keyBarShift = keyBarShift,
-            keyBarAlt = keyBarAlt,
-            onKeyBarShift = onKeyBarShift,
-            onKeyBarAlt = onKeyBarAlt,
-            keyBar = keyBar,
-            onKeyBar = onKeyBar,
-            onFontSettings = onFontSettings,
-            recording = recording,
-            onDiagnostics = {
-                settings = false
-                diagnostics = true
-            },
-            update = update,
-            onUpdate = { onUpdate() },
-            channel = updateChannel,
-            onChannel = onUpdateChannel,
-        )
-    }
-
-    if (diagnostics) {
-        DiagnosticsSheet(
-            onDismiss = { diagnostics = false },
-            buildReport = onDiagnosticsReport,
-            onReview = { reportPreview = it },
-            onRecordingChanged = { recording = it },
-        )
-    }
-    reportPreview?.let { text ->
-        ReportPreviewSheet(text = text, onDismiss = { reportPreview = null }, buildReport = onDiagnosticsReport)
     }
 }
 

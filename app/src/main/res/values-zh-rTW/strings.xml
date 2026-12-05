@@ -280,4 +280,25 @@
     <string name="theme_pure_black">純黑（AMOLED）</string>
     <string name="theme_solarized_light">Solarized 淺色</string>
     <string name="theme_tokyo_night">Tokyo Night</string>
+
+    <string name="compose_toggle">訊息輸入框</string>
+    <string name="compose_hint">向 %1$s 傳送訊息</string>
+    <string name="compose_send">傳送</string>
+    <string name="command_palette">命令面板</string>
+    <string name="command_palette_search">搜尋命令、工作階段…</string>
+    <string name="command_group_navigation">導覽</string>
+    <string name="command_group_tabs">分頁</string>
+    <string name="command_group_panes">窗格</string>
+    <string name="command_group_terminal">終端機</string>
+    <string name="command_prev_tab">上一個分頁</string>
+    <string name="command_next_tab">下一個分頁</string>
+    <string name="command_scroll_top">捲動至頂部</string>
+    <string name="command_scroll_bottom">捲動至底部</string>
+    <string name="command_switch_session">切換工作階段</string>
+    <string name="command_tabs_overview">分頁總覽</string>
+    <string name="rename_restore_default_hint">留空以還原預設名稱。</string>
+    <string name="host_already_saved">「%1$s」已在主機清單中。</string>
+    <string name="level_pane">窗格</string>
+    <string name="level_tab">分頁</string>
+    <string name="level_tools">輸入與工具</string>
 </resources>
