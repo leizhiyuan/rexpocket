@@ -22,6 +22,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.DialogWindowProvider
 import androidx.core.view.WindowCompat
+import me.leaver.rexpocket.R
 import me.leaver.rexpocket.data.DesignMode
 import me.leaver.rexpocket.data.TerminalThemePreset
 import me.leaver.rexpocket.terminal.TerminalTheme
@@ -304,6 +305,20 @@ internal data class TerminalThemeColors(
     val cursor: Color,
     val selection: Color,
 )
+
+/**
+ * The mark each preset wears in Settings. One family with the rest of the icons - Material Symbols
+ * Rounded, 24 dp, one weight - so the list reads as settings, not as a row of colour chips.
+ */
+internal val TerminalThemePreset.mark: Int
+    get() = when (this) {
+        TerminalThemePreset.Auto -> R.drawable.ic_brightness_auto
+        TerminalThemePreset.MerinoLight -> R.drawable.ic_light_mode
+        TerminalThemePreset.SlateDark -> R.drawable.ic_dark_mode
+        TerminalThemePreset.PureBlack -> R.drawable.ic_nightlight
+        TerminalThemePreset.SolarizedLight -> R.drawable.ic_wb_twilight
+        TerminalThemePreset.TokyoNight -> R.drawable.ic_nights_stay
+    }
 
 internal fun TerminalThemePreset.colors(dark: Boolean): TerminalThemeColors = when (this) {
     TerminalThemePreset.Auto -> TerminalThemeColors(

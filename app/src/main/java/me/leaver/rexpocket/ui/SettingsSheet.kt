@@ -193,8 +193,7 @@ internal fun SettingsSheet(
                     add {
                         CategoryNavRow(
                             label = designLabel,
-                            icon = R.drawable.ic_eye,
-                            badgeColor = Color(0xFF2563EB),
+                            icon = R.drawable.ic_contrast,
                             detail = stringResource(designMode.label),
                             onClick = { page = SettingsPage.Appearance; search = "" },
                         )
@@ -205,8 +204,7 @@ internal fun SettingsSheet(
                     add {
                         CategoryNavRow(
                             label = themesLabel,
-                            icon = R.drawable.ic_edit,
-                            badgeColor = Color(0xFFD97706),
+                            icon = R.drawable.ic_palette,
                             detail = stringResource(terminalThemePreset.label),
                             onClick = { page = SettingsPage.Themes; search = "" },
                         )
@@ -245,7 +243,6 @@ internal fun SettingsSheet(
                         CategoryNavRow(
                             label = hostsLabel,
                             icon = R.drawable.ic_host,
-                            badgeColor = Color(0xFF7C3AED),
                             count = hosts.size,
                             onClick = { page = SettingsPage.RemoteHosts; search = "" },
                         )
@@ -265,65 +262,57 @@ internal fun SettingsSheet(
         } else {
             when (page) {
                 SettingsPage.Root -> {
-                    Group(iconWidth = 28.dp) {
+                    Group {
                         CategoryNavRow(
                             label = stringResource(R.string.settings_group_general),
                             icon = R.drawable.ic_settings,
-                            badgeColor = Color(0xFF64748B),
                             onClick = { page = SettingsPage.General },
                         )
                         CategoryNavRow(
                             label = stringResource(R.string.settings_remote_hosts),
                             icon = R.drawable.ic_host,
-                            badgeColor = Color(0xFF7C3AED),
                             count = hosts.size,
                             onClick = { page = SettingsPage.RemoteHosts },
                         )
                     }
-                    Group(iconWidth = 28.dp) {
+                    Group {
                         CategoryNavRow(
                             label = stringResource(R.string.settings_design),
-                            icon = R.drawable.ic_eye,
-                            badgeColor = Color(0xFF2563EB),
+                            icon = R.drawable.ic_contrast,
                             detail = stringResource(designMode.label),
                             onClick = { page = SettingsPage.Appearance },
                         )
                         CategoryNavRow(
                             label = stringResource(R.string.settings_themes),
-                            icon = R.drawable.ic_edit,
-                            badgeColor = Color(0xFFD97706),
+                            icon = R.drawable.ic_palette,
                             detail = stringResource(terminalThemePreset.label),
                             onClick = { page = SettingsPage.Themes },
                         )
                     }
-                    Group(iconWidth = 28.dp) {
+                    Group {
                         CategoryNavRow(
                             label = stringResource(R.string.settings_group_terminal),
                             icon = R.drawable.ic_sessions,
-                            badgeColor = Color(0xFF0F766E),
                             onClick = { page = SettingsPage.Terminal },
                         )
                         CategoryNavRow(
                             label = stringResource(R.string.settings_keyboard),
                             icon = R.drawable.ic_keyboard,
-                            badgeColor = Color(0xFF475569),
                             onClick = { page = SettingsPage.Keyboard },
                         )
                     }
-                    Group(iconWidth = 28.dp) {
+                    Group {
                         CategoryNavRow(
                             label = stringResource(R.string.settings_developer),
                             icon = R.drawable.ic_build,
-                            badgeColor = Color(0xFF0284C7),
                             detail = stringResource(if (recording) R.string.diagnostics_state_on else R.string.diagnostics_state_off),
                             onClick = onDiagnostics,
                         )
                     }
-                    Group(iconWidth = 28.dp) {
+                    Group {
                         CategoryNavRow(
                             label = stringResource(R.string.settings_group_about),
-                            icon = R.drawable.ic_open_in_new,
-                            badgeColor = Color(0xFFDB2777),
+                            icon = R.drawable.ic_info,
                             detail = BuildConfig.VERSION_NAME,
                             onClick = { page = SettingsPage.About },
                         )
@@ -386,30 +375,14 @@ internal fun SettingsSheet(
                 }
 
                 SettingsPage.Themes -> {
-                    Group(iconWidth = 28.dp) {
+                    Group {
                         for (preset in TerminalThemePreset.entries) {
                             val swatch = preset.colors(Colors.isDark)
                             SheetItem(
                                 label = stringResource(preset.label),
                                 marked = preset == terminalThemePreset,
                                 keepOpen = true,
-                                leading = {
-                                    Box(
-                                        Modifier
-                                            .size(28.dp)
-                                            .clip(CircleShape)
-                                            .background(swatch.background)
-                                            .border(1.dp, Colors.line, CircleShape),
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        Box(
-                                            Modifier
-                                                .size(10.dp)
-                                                .clip(CircleShape)
-                                                .background(swatch.cursor),
-                                        )
-                                    }
-                                },
+                                icon = preset.mark,
                                 onClick = { onTerminalThemePreset(preset) },
                             )
                         }
@@ -575,7 +548,6 @@ internal fun SettingsSheet(
 private fun CategoryNavRow(
     label: String,
     @DrawableRes icon: Int,
-    badgeColor: Color,
     detail: String? = null,
     count: Int? = null,
     onClick: () -> Unit,
@@ -588,15 +560,7 @@ private fun CategoryNavRow(
             .padding(horizontal = 16.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(
-            Modifier
-                .size(28.dp)
-                .clip(RoundedCornerShape(8.dp))
-                .background(badgeColor),
-            contentAlignment = Alignment.Center,
-        ) {
-            Glyph(icon, Color.White, size = 18.dp)
-        }
+        Glyph(icon, Colors.muted, size = 24.dp)
         Spacer(Modifier.width(16.dp))
         Text(
             label,
