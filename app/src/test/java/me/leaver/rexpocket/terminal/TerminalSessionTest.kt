@@ -1,6 +1,7 @@
 package me.leaver.rexpocket.terminal
 
 import android.view.KeyEvent
+import java.util.Base64
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -337,6 +338,160 @@ class TerminalSessionTest {
         val pixels = ByteArray(1 * 40 * 4) { -1 }
         session.feedOutput(("\u001b[?25l\u001b[2;1H" + kittyImage(9, 1, 40, pixels, ",C=1") + "\u001b[1;1H").toByteArray())
         assertEquals(3, session.frameOf().contentBottomRow())
+    }
+
+    private fun b64(text: String): String = Base64.getEncoder().encodeToString(text.toByteArray(Charsets.UTF_8))
+
+    private class FakeClipboard(var current: String? = null) : TerminalSession.Clipboard {
+        val writes = mutableListOf<String>()
+
+        override fun write(text: String): Boolean {
+            writes += text
+            current = text
+            return true
+        }
+
+        override fun read(): String? = current
+    }
+
+    private class FakeTransport : TerminalSession.Transport {
+        val inputs = mutableListOf<String>()
+        val replies = mutableListOf<String>()
+
+        override fun sendInput(data: ByteArray) {
+            inputs += String(data, Charsets.UTF_8)
+        }
+
+        override fun sendReply(data: ByteArray) {
+            replies += String(data, Charsets.UTF_8)
+        }
+
+        override fun sendResize(columns: Int, rows: Int, widthPixels: Int, heightPixels: Int) = Unit
+    }
+
+    @Test
+    fun osc52WritesStandardAndSelectionToClipboard() {
+        val session = terminal(40, 4)
+        val clipboard = FakeClipboard("initial")
+        session.clipboard = clipboard
+
+        session.feedOutput("\u001b]52;c;${b64("osc52-test")}\u0007".toByteArray())
+        session.feedOutput("\u001b]52;;${b64("你好🦀")}\u001b\\".toByteArray())
+        session.feedOutput("\u001b]52;s;${b64("selection")}\u0007".toByteArray())
+        // Primary selection, empty clears, and malformed base64 must not overwrite the clipboard.
+        session.feedOutput("\u001b]52;p;${b64("primary")}\u0007".toByteArray())
+        session.feedOutput("\u001b]52;c;\u0007".toByteArray())
+        session.feedOutput("\u001b]52;c;!!!not-base64!!!\u0007".toByteArray())
+
+        assertEquals(listOf("osc52-test", "你好🦀", "selection"), clipboard.writes)
+        assertEquals("selection", clipboard.current)
+    }
+
+    @Test
+    fun osc52OversizedWriteIsIgnoredWithoutCrashing() {
+        val session = terminal(20, 2)
+        val clipboard = FakeClipboard("keep")
+        session.clipboard = clipboard
+
+        val oversized = "a".repeat(512 * 1024 + 1)
+        session.feedOutput("\u001b]52;c;${b64(oversized)}\u0007ok".toByteArray())
+
+        assertTrue(clipboard.writes.isEmpty())
+        assertEquals("keep", clipboard.current)
+        assertEquals("ok", session.frameOf().rowText(0).trimEnd())
+    }
+
+    @Test
+    fun osc52ReadsClipboardAndAnswersWithMatchingTerminator() {
+        val session = terminal(20, 2)
+        val transport = FakeTransport()
+        val clipboard = FakeClipboard("hello 你好")
+        session.transport = transport
+        session.clipboard = clipboard
+
+        session.feedOutput("\u001b]52;c;?\u0007".toByteArray())
+        session.feedOutput("\u001b]52;c;?\u001b\\".toByteArray())
+        clipboard.current = null
+        session.feedOutput("\u001b]52;c;?\u0007".toByteArray())
+        clipboard.current = "ignored-for-primary"
+        session.feedOutput("\u001b]52;p;?\u0007".toByteArray())
+
+        assertEquals(
+            listOf(
+                "\u001b]52;c;${b64("hello 你好")}\u0007",
+                "\u001b]52;c;${b64("hello 你好")}\u001b\\",
+                "\u001b]52;c;\u0007",
+                "\u001b]52;p;\u0007",
+            ),
+            transport.replies,
+        )
+
+        // Detaching the clipboard makes read queries silent.
+        transport.replies.clear()
+        session.clipboard = null
+        session.feedOutput("\u001b]52;c;?\u0007".toByteArray())
+        assertTrue(transport.replies.isEmpty())
+    }
+
+    @Test
+    fun iterm2AndKittyClipboardProtocolsShareTheClipboardChannel() {
+        val session = terminal(40, 4)
+        val transport = FakeTransport()
+        val clipboard = FakeClipboard()
+        session.transport = transport
+        session.clipboard = clipboard
+
+        session.feedOutput("\u001b]1337;Copy=:${b64("from-iterm2")}\u0007".toByteArray())
+        session.feedOutput(
+            (
+                "\u001b]5522;type=write:id=1\u001b\\" +
+                    "\u001b]5522;type=wdata:mime=${b64("text/plain")};${b64("from-kitty")}\u001b\\" +
+                    "\u001b]5522;type=wdata\u001b\\"
+                ).toByteArray(),
+        )
+        session.feedOutput("\u001b]5522;type=read:id=2;${b64("text/plain")}\u0007".toByteArray())
+
+        assertEquals(listOf("from-iterm2", "from-kitty"), clipboard.writes)
+        assertEquals(
+            listOf(
+                "\u001b]5522;type=write:status=DONE:id=1\u001b\\",
+                "\u001b]5522;type=read:status=OK:id=2\u0007" +
+                    "\u001b]5522;type=read:status=DATA:id=2:mime=${b64("text/plain")};${b64("from-kitty")}\u0007" +
+                    "\u001b]5522;type=read:status=DONE:id=2\u0007",
+            ),
+            transport.replies,
+        )
+    }
+
+    @Test
+    fun nonClipboardTerminalQueriesRemainSilent() {
+        val session = terminal(20, 2)
+        val transport = FakeTransport()
+        val clipboard = FakeClipboard("clip")
+        session.transport = transport
+        session.clipboard = clipboard
+
+        session.feedOutput("\u001b[c\u001b[6n\u001b[?2004\$p".toByteArray())
+        assertTrue(transport.replies.isEmpty())
+        assertTrue(transport.inputs.isEmpty())
+
+        session.feedOutput("\u001b[c\u001b]52;c;?\u0007hi".toByteArray())
+        assertEquals(listOf("\u001b]52;c;${b64("clip")}\u0007"), transport.replies)
+        assertTrue(transport.inputs.isEmpty())
+        assertEquals("hi", session.frameOf().rowText(0).trimEnd())
+    }
+
+    @Test
+    fun restoringASnapshotDoesNotTriggerClipboardCallbacks() {
+        val stream = javaClass.getResourceAsStream("/rex-stream.bin")!!.readBytes()
+        val session = requireNotNull(TerminalSession.restore(stream.copyOfRange(0, SNAPSHOT_BYTES))) { "did not restore" }
+        sessions += session
+        val clipboard = FakeClipboard()
+        session.clipboard = clipboard
+
+        assertTrue(clipboard.writes.isEmpty())
+        session.feedOutput("\u001b]52;c;${b64("after-restore")}\u0007".toByteArray())
+        assertEquals(listOf("after-restore"), clipboard.writes)
     }
 
     private companion object {

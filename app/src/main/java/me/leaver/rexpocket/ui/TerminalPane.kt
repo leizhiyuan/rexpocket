@@ -1,5 +1,9 @@
 package me.leaver.rexpocket.ui
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.os.Build
 import android.os.Handler
 import android.os.SystemClock
 import android.os.Looper
@@ -77,6 +81,10 @@ internal fun TerminalPane(
     onError: (Exception) -> Unit = {},
 ) {
     val context = LocalContext.current
+    // Pre-fetch ClipboardManager on the main thread so its internal Handler binds to the main
+    // looper and primaryClip can be read synchronously from Dispatchers.Default.
+    val clipboardManager = remember(context) { context.getSystemService(ClipboardManager::class.java) }
+    val mainHandler = remember { Handler(Looper.getMainLooper()) }
     // Replaced when Rex sends a new snapshot: a reconnect, or a pane whose stream started over.
     var session by remember(blockId) { mutableStateOf<TerminalSession?>(null) }
     // Collected again from the top when the user asks for the picture again.
@@ -110,7 +118,7 @@ internal fun TerminalPane(
                             Diagnostics.event(CONN_TAG, "pane $blockId: the snapshot did not restore")
                             return@collect
                         }
-                        bind(restored, input, currentTyped, currentResize)
+                        bind(restored, input, currentTyped, currentResize, currentInput, clipboardManager, mainHandler, context)
                         // The old emulator goes only after the new one is ready, so nothing flashes.
                         val previous = session
                         session = restored
@@ -198,6 +206,7 @@ internal fun TerminalPane(
             onKeyboard(null)
             session?.let { s ->
                 s.transport = null
+                s.clipboard = null
                 s.close()
             }
             session = null
@@ -211,6 +220,10 @@ private fun bind(
     input: InputBatcher,
     typed: androidx.compose.runtime.State<(ByteArray, () -> Unit) -> Boolean>,
     resize: androidx.compose.runtime.State<(Int, Int, Int, Int) -> Unit>,
+    rawInput: androidx.compose.runtime.State<(ByteArray) -> Unit>,
+    clipboardManager: ClipboardManager?,
+    mainHandler: Handler,
+    context: Context,
 ) {
     session.transport = object : TerminalSession.Transport {
         override fun sendInput(data: ByteArray) {
@@ -220,12 +233,40 @@ private fun bind(
             input.post(data)
         }
 
+        override fun sendReply(data: ByteArray) {
+            mainHandler.post { rawInput.value(data) }
+        }
+
         override fun sendResize(columns: Int, rows: Int, widthPixels: Int, heightPixels: Int) {
             Diagnostics.event(CONN_TAG, "resize to ${columns}x$rows")
             resize.value(columns, rows, widthPixels, heightPixels)
         }
     }
+    session.clipboard = object : TerminalSession.Clipboard {
+        override fun write(text: String): Boolean {
+            if (clipboardManager == null || text.toByteArray(Charsets.UTF_8).size > MAX_CLIPBOARD_BYTES) {
+                return false
+            }
+            mainHandler.post {
+                val ok = runCatching {
+                    clipboardManager.setPrimaryClip(ClipData.newPlainText("rex", text))
+                }.isSuccess
+                // Android 13+ already shows a system clipboard confirmation overlay.
+                if (ok && Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+                    toast(context, context.getString(R.string.toast_copied))
+                }
+            }
+            return true
+        }
+
+        override fun read(): String? = runCatching {
+            val clip = clipboardManager?.primaryClip ?: return@runCatching null
+            if (clip.itemCount <= 0) null else clip.getItemAt(0).coerceToText(context)?.toString()
+        }.getOrNull()
+    }
 }
+
+private const val MAX_CLIPBOARD_BYTES = 512 * 1024
 
 /** What a pane shows before Rex has sent its first snapshot: a line of state, and a way to ask again. */
 @Composable

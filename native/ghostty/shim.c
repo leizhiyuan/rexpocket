@@ -10,7 +10,7 @@ typedef struct RpTerminal {
   GhosttyRenderStateRowIterator rows;
   GhosttyRenderStateRowCells cells;
   GhosttyRenderStateImageIterator images;
-  ApcFn callback;
+  RpWriteCallbacks callbacks;
   void *userdata;
 } RpTerminal;
 
@@ -28,13 +28,131 @@ static void unknown(GhosttyTerminal terminal, void *userdata,
   (void)terminal;
   RpTerminal *t = userdata;
   if (sequence->tag == GHOSTTY_TERMINAL_UNKNOWN_SEQUENCE_APC &&
-      !sequence->value.apc.truncated && t->callback) {
+      !sequence->value.apc.truncated && t->callbacks.apc) {
     GhosttyString s = sequence->value.apc.content;
-    t->callback(t->userdata, (const uint8_t *)s.ptr, s.len);
+    t->callbacks.apc(t->userdata, (const uint8_t *)s.ptr, s.len);
   }
+}
+static int ascii_eq_ignore_case(const uint8_t *a, size_t len, const char *b) {
+  for (size_t i = 0; i < len; i++) {
+    uint8_t ca = a[i];
+    uint8_t cb = (uint8_t)b[i];
+    if (cb == '\0') return 0;
+    if (ca >= 'A' && ca <= 'Z') ca += 'a' - 'A';
+    if (cb >= 'A' && cb <= 'Z') cb += 'a' - 'A';
+    if (ca != cb) return 0;
+  }
+  return b[len] == '\0';
+}
+static int is_text_plain_mime(GhosttyString mime) {
+  if (!mime.ptr || mime.len < 10) return 0;
+  if (!ascii_eq_ignore_case(mime.ptr, 10, "text/plain")) return 0;
+  return mime.len == 10 || mime.ptr[10] == ';';
+}
+static int wants_text_plain_mime(const GhosttyString *mimes, size_t mimes_len) {
+  if (mimes_len == 0 || !mimes) return 1;
+  for (size_t i = 0; i < mimes_len; i++) {
+    GhosttyString m = mimes[i];
+    if (is_text_plain_mime(m)) return 1;
+    if (m.ptr && (ascii_eq_ignore_case(m.ptr, m.len, "text/*") ||
+                  ascii_eq_ignore_case(m.ptr, m.len, "*") ||
+                  ascii_eq_ignore_case(m.ptr, m.len, "*/*"))) {
+      return 1;
+    }
+  }
+  return 0;
+}
+static int is_clipboard_pty_reply(const uint8_t *bytes, size_t len) {
+  if (!bytes) return 0;
+  if (len >= 5 && memcmp(bytes, "\x1b]52;", 5) == 0) return 1;
+  if (len >= 7 && memcmp(bytes, "\x1b]5522;", 7) == 0) return 1;
+  return 0;
+}
+static void on_write_pty(GhosttyTerminal terminal, void *userdata, const uint8_t *bytes, size_t len) {
+  (void)terminal;
+  RpTerminal *t = userdata;
+  if (t && t->callbacks.pty_reply && is_clipboard_pty_reply(bytes, len)) {
+    t->callbacks.pty_reply(t->userdata, bytes, len);
+  }
+}
+static void on_clipboard_write(GhosttyTerminal terminal, void *userdata,
+                               const GhosttyClipboardWrite *write) {
+  (void)terminal;
+  RpTerminal *t = userdata;
+  if (!t || !write || !t->callbacks.clipboard_write) return;
+  GhosttyClipboardWriteReply reply = GHOSTTY_INIT_SIZED(GhosttyClipboardWriteReply);
+  if (write->location != GHOSTTY_CLIPBOARD_LOCATION_STANDARD &&
+      write->location != GHOSTTY_CLIPBOARD_LOCATION_SELECTION) {
+    reply.result = GHOSTTY_CLIPBOARD_WRITE_RESULT_UNSUPPORTED;
+  } else if (write->contents_len == 0) {
+    // Ignore clear requests on mobile so remote programs don't wipe the user's clipboard.
+    reply.result = GHOSTTY_CLIPBOARD_WRITE_RESULT_SUCCESS;
+  } else {
+    const GhosttyClipboardContent *text = NULL;
+    for (size_t i = 0; i < write->contents_len; i++) {
+      if (is_text_plain_mime(write->contents[i].mime)) {
+        text = &write->contents[i];
+        break;
+      }
+    }
+    if (!text) {
+      reply.result = GHOSTTY_CLIPBOARD_WRITE_RESULT_UNSUPPORTED;
+    } else if (text->data.len > RP_CLIPBOARD_MAX_BYTES) {
+      reply.result = GHOSTTY_CLIPBOARD_WRITE_RESULT_INVALID_DATA;
+    } else if (text->data.len == 0) {
+      reply.result = GHOSTTY_CLIPBOARD_WRITE_RESULT_SUCCESS;
+    } else {
+      int ok = t->callbacks.clipboard_write(t->userdata, (int)write->location,
+                                            text->data.ptr, text->data.len);
+      reply.result = ok ? GHOSTTY_CLIPBOARD_WRITE_RESULT_SUCCESS
+                        : GHOSTTY_CLIPBOARD_WRITE_RESULT_IO_ERROR;
+    }
+  }
+  write->reply(write, &reply);
+}
+static void on_clipboard_read(GhosttyTerminal terminal, void *userdata,
+                              const GhosttyClipboardRead *read) {
+  (void)terminal;
+  RpTerminal *t = userdata;
+  if (!t || !read || !t->callbacks.clipboard_read) return;
+  GhosttyClipboardReadReply reply = GHOSTTY_INIT_SIZED(GhosttyClipboardReadReply);
+  uint8_t *owned = NULL;
+  size_t owned_len = 0;
+  GhosttyString text_mime = { .ptr = (const uint8_t *)"text/plain", .len = 10 };
+  GhosttyClipboardContent content;
+  if (read->location != GHOSTTY_CLIPBOARD_LOCATION_STANDARD &&
+      read->location != GHOSTTY_CLIPBOARD_LOCATION_SELECTION) {
+    reply.result = GHOSTTY_CLIPBOARD_READ_RESULT_UNSUPPORTED;
+  } else if (!read->list && !wants_text_plain_mime(read->mimes, read->mimes_len)) {
+    reply.result = GHOSTTY_CLIPBOARD_READ_RESULT_UNSUPPORTED;
+  } else {
+    int ok = t->callbacks.clipboard_read(t->userdata, (int)read->location,
+                                         read->list ? 1 : 0, &owned, &owned_len);
+    if (owned && owned_len > RP_CLIPBOARD_MAX_BYTES) {
+      reply.result = GHOSTTY_CLIPBOARD_READ_RESULT_IO_ERROR;
+    } else if (read->list) {
+      reply.result = GHOSTTY_CLIPBOARD_READ_RESULT_SUCCESS;
+      if (ok) {
+        reply.available = &text_mime;
+        reply.available_len = 1;
+      }
+    } else {
+      reply.result = GHOSTTY_CLIPBOARD_READ_RESULT_SUCCESS;
+      if (ok && owned && owned_len > 0) {
+        content.mime = text_mime;
+        content.data.ptr = owned;
+        content.data.len = owned_len;
+        reply.contents = &content;
+        reply.contents_len = 1;
+      }
+    }
+  }
+  read->reply(read, &reply);
+  free(owned);
 }
 static int configure(RpTerminal *t) {
   size_t limit = 65536;
+  size_t clip_limit = RP_CLIPBOARD_MAX_BYTES;
   int r = ghostty_terminal_set(t->terminal, GHOSTTY_TERMINAL_OPT_USERDATA, t);
   if (r == 0) r = ghostty_terminal_set(t->terminal,
       GHOSTTY_TERMINAL_OPT_UNKNOWN_SEQUENCE, (const void *)unknown);
@@ -42,6 +160,16 @@ static int configure(RpTerminal *t) {
       GHOSTTY_TERMINAL_OPT_UNKNOWN_MAX_BYTES, &limit);
   if (r == 0) r = ghostty_terminal_set(t->terminal,
       GHOSTTY_TERMINAL_OPT_CONTINUATION_MAX_BYTES, &limit);
+  // WRITE_PTY only forwards clipboard protocol replies (OSC 52 read, OSC 5522);
+  // all other terminal queries remain answered by the server's canonical terminal.
+  if (r == 0) r = ghostty_terminal_set(t->terminal,
+      GHOSTTY_TERMINAL_OPT_WRITE_PTY, (const void *)on_write_pty);
+  if (r == 0) r = ghostty_terminal_set(t->terminal,
+      GHOSTTY_TERMINAL_OPT_CLIPBOARD_WRITE, (const void *)on_clipboard_write);
+  if (r == 0) r = ghostty_terminal_set(t->terminal,
+      GHOSTTY_TERMINAL_OPT_CLIPBOARD_READ, (const void *)on_clipboard_read);
+  if (r == 0) r = ghostty_terminal_set(t->terminal,
+      GHOSTTY_TERMINAL_OPT_CLIPBOARD_WRITE_MAX_BYTES, &clip_limit);
   const GhosttyTerminalData defaults[] = {GHOSTTY_TERMINAL_DATA_COLOR_FOREGROUND_DEFAULT,
       GHOSTTY_TERMINAL_DATA_COLOR_BACKGROUND_DEFAULT};
   const GhosttyTerminalOption color_options[] = {GHOSTTY_TERMINAL_OPT_COLOR_FOREGROUND,
@@ -54,7 +182,6 @@ static int configure(RpTerminal *t) {
       r=ghostty_terminal_set(t->terminal,color_options[i],&value);
     } else if(present!=0) r=present;
   }
-  // No WRITE_PTY callback: the server's canonical terminal answers queries.
   if (r == 0) r = ghostty_render_state_new(NULL, &t->render);
   if (r == 0) r = ghostty_render_state_row_iterator_new(NULL, &t->rows);
   if (r == 0) r = ghostty_render_state_row_cells_new(NULL, &t->cells);
@@ -87,13 +214,14 @@ int rp_decode(const uint8_t *bytes, size_t len, RpTerminal **out, size_t *offset
   return 0;
 }
 int rp_write(RpTerminal *t, const uint8_t *bytes, size_t len, size_t *consumed,
-             ApcFn callback, void *userdata) {
-  t->callback = callback;
+             const RpWriteCallbacks *callbacks, void *userdata) {
+  if (callbacks) t->callbacks = *callbacks;
+  else memset(&t->callbacks, 0, sizeof(t->callbacks));
   t->userdata = userdata;
   GhosttyTerminalWriteStop stop = GHOSTTY_INIT_SIZED(GhosttyTerminalWriteStop);
   int r = ghostty_terminal_vt_write_until(t->terminal, bytes, len,
       GHOSTTY_TERMINAL_BOUNDARY_APC_END, &stop);
-  t->callback = NULL;
+  memset(&t->callbacks, 0, sizeof(t->callbacks));
   t->userdata = NULL;
   if (r == GHOSTTY_NO_VALUE) { *consumed = len; return 0; }
   *consumed = stop.consumed;

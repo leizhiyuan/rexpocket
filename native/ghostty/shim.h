@@ -6,6 +6,26 @@
 #include <stdint.h>
 
 typedef void (*ApcFn)(void *, const uint8_t *, size_t);
+// Clipboard destinations (matching GhosttyClipboardLocation) and per-payload byte cap.
+#define RP_CLIPBOARD_STANDARD  0
+#define RP_CLIPBOARD_SELECTION 1
+#define RP_CLIPBOARD_PRIMARY   2
+#define RP_CLIPBOARD_MAX_BYTES (512u * 1024u)
+
+// Clipboard write callback: borrowed UTF-8 text bytes; returns non-zero on success.
+typedef int (*ClipboardWriteFn)(void *userdata, int location, const uint8_t *data, size_t len);
+// Clipboard read callback: sets *out_data (malloc'd, freed by caller) and *out_len; returns non-zero if text is available.
+// When list_only is non-zero, returning non-zero indicates text/plain is available (*out_data may remain NULL).
+typedef int (*ClipboardReadFn)(void *userdata, int location, int list_only, uint8_t **out_data, size_t *out_len);
+// PTY reply bytes produced strictly by clipboard protocol responses (OSC 52 read, OSC 5522).
+typedef void (*PtyReplyFn)(void *userdata, const uint8_t *bytes, size_t len);
+
+typedef struct {
+  ApcFn apc;
+  ClipboardWriteFn clipboard_write;
+  ClipboardReadFn clipboard_read;
+  PtyReplyFn pty_reply;
+} RpWriteCallbacks;
 typedef void (*CellFn)(void *, uint16_t, uint16_t, const uint32_t *, size_t,
                        const uint8_t *, const uint8_t *, uint32_t, uint8_t, const uint8_t *, size_t);
 // One Kitty graphics placement on screen, as the render state works it out. Positions are cells of
@@ -50,7 +70,8 @@ typedef struct RpTerminal RpTerminal;
 int rp_new(uint16_t cols, uint16_t rows, RpTerminal **out);
 int rp_decode(const uint8_t *bytes, size_t len, RpTerminal **out, size_t *offset);
 void rp_free(RpTerminal *t);
-int rp_write(RpTerminal *t, const uint8_t *bytes, size_t len, size_t *consumed, ApcFn callback, void *userdata);
+int rp_write(RpTerminal *t, const uint8_t *bytes, size_t len, size_t *consumed,
+             const RpWriteCallbacks *callbacks, void *userdata);
 int rp_resize(RpTerminal *t, uint16_t cols, uint16_t rows, uint32_t cw, uint32_t ch);
 int rp_color(RpTerminal *t, int which, const uint8_t *rgb);
 void rp_scroll(RpTerminal *t, int32_t lines, int bottom);
