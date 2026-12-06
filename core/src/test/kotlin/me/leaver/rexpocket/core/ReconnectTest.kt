@@ -15,6 +15,7 @@ import org.junit.Test
 import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.concurrent.thread
 
@@ -23,7 +24,7 @@ class ReconnectTest {
     @Test
     fun aConnectThatNeverAnswersKeepsRetrying() = runBlocking {
         ServerSocket(0).use { server ->
-            val held = ArrayList<Socket>()
+            val held = CopyOnWriteArrayList<Socket>()
             thread(isDaemon = true) { runCatching { while (true) held += server.accept() } }
             val attempts = AtomicInteger()
             val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -39,7 +40,8 @@ class ReconnectTest {
             } finally {
                 session.stop()
                 scope.cancel()
-                held.forEach { it.close() }
+                runCatching { server.close() }
+                held.forEach { runCatching { it.close() } }
             }
         }
     }
