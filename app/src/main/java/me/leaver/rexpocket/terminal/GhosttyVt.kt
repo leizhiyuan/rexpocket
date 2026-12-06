@@ -16,8 +16,21 @@ internal object GhosttyVt {
     @JvmStatic external fun nativeRestore(snapshot: ByteArray): Long
     @JvmStatic external fun nativeFree(handle: Long)
 
+    /** Bridge invoked synchronously during [nativeWrite] for program-initiated clipboard access. */
+    interface ClipboardBridge {
+        fun onWrite(location: Int, data: ByteArray): Boolean
+        fun onRead(location: Int, listOnly: Boolean): ByteArray?
+        fun onReply(bytes: ByteArray)
+    }
+
     /** libghostty's result code: 0 on success. */
-    @JvmStatic external fun nativeWrite(handle: Long, data: ByteArray, offset: Int, length: Int): Int
+    @JvmStatic external fun nativeWrite(
+        handle: Long,
+        data: ByteArray,
+        offset: Int,
+        length: Int,
+        clipboard: ClipboardBridge?,
+    ): Int
     @JvmStatic external fun nativeResize(handle: Long, columns: Int, rows: Int, cellWidthPx: Int, cellHeightPx: Int): Int
 
     /** [which] is [COLOR_FOREGROUND] or [COLOR_BACKGROUND]; the alpha of [argb] is ignored. */

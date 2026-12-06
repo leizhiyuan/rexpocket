@@ -19,6 +19,9 @@
 static JavaVM *vm;
 static jclass vt_class;
 static jmethodID decode_png_method;
+static jmethodID clipboard_write_method;
+static jmethodID clipboard_read_method;
+static jmethodID clipboard_reply_method;
 
 static bool decode_png(void *userdata, const GhosttyAllocator *allocator, const uint8_t *data,
                        size_t data_len, GhosttySysImage *out) {
@@ -71,6 +74,13 @@ JNIEXPORT jint JNI_OnLoad(JavaVM *loaded, void *reserved) {
   (*env)->DeleteLocalRef(env, local);
   decode_png_method = (*env)->GetStaticMethodID(env, vt_class, "decodePng", "([B)[I");
   if (!vt_class || !decode_png_method) return JNI_ERR;
+  jclass bridge_cls = (*env)->FindClass(env, "me/leaver/rexpocket/terminal/GhosttyVt$ClipboardBridge");
+  if (!bridge_cls) return JNI_ERR;
+  clipboard_write_method = (*env)->GetMethodID(env, bridge_cls, "onWrite", "(I[B)Z");
+  clipboard_read_method = (*env)->GetMethodID(env, bridge_cls, "onRead", "(IZ)[B");
+  clipboard_reply_method = (*env)->GetMethodID(env, bridge_cls, "onReply", "([B)V");
+  (*env)->DeleteLocalRef(env, bridge_cls);
+  if (!clipboard_write_method || !clipboard_read_method || !clipboard_reply_method) return JNI_ERR;
   vm = loaded;
   if (ghostty_sys_set(GHOSTTY_SYS_OPT_DECODE_PNG, (const void *)decode_png) != 0) return JNI_ERR;
   return JNI_VERSION_1_6;
@@ -113,17 +123,97 @@ static void ignore_apc(void *userdata, const uint8_t *bytes, size_t len) {
   (void)userdata; (void)bytes; (void)len;
 }
 
-JNIEXPORT jint JNICALL FN(nativeWrite)(JNIEnv *env, jclass cls, jlong handle, jbyteArray data, jint offset, jint length) {
+typedef struct {
+  JNIEnv *env;
+  jobject clipboard;
+} WriteCtx;
+
+static int jni_clipboard_write(void *userdata, int location, const uint8_t *data, size_t len) {
+  WriteCtx *ctx = userdata;
+  if (!ctx || !ctx->clipboard || len > 0x7fffffff) return 0;
+  JNIEnv *env = ctx->env;
+  jbyteArray arr = (*env)->NewByteArray(env, (jsize)len);
+  if (!arr) { (*env)->ExceptionClear(env); return 0; }
+  if (len > 0) (*env)->SetByteArrayRegion(env, arr, 0, (jsize)len, (const jbyte *)data);
+  jboolean ok = (*env)->CallBooleanMethod(env, ctx->clipboard, clipboard_write_method, (jint)location, arr);
+  (*env)->DeleteLocalRef(env, arr);
+  if ((*env)->ExceptionCheck(env)) { (*env)->ExceptionClear(env); return 0; }
+  return ok ? 1 : 0;
+}
+
+static int jni_clipboard_read(void *userdata, int location, int list_only,
+                              uint8_t **out_data, size_t *out_len) {
+  WriteCtx *ctx = userdata;
+  *out_data = NULL;
+  *out_len = 0;
+  if (!ctx || !ctx->clipboard) return 0;
+  JNIEnv *env = ctx->env;
+  jbyteArray arr = (jbyteArray)(*env)->CallObjectMethod(
+      env, ctx->clipboard, clipboard_read_method, (jint)location, list_only ? JNI_TRUE : JNI_FALSE);
+  if ((*env)->ExceptionCheck(env)) { (*env)->ExceptionClear(env); return 0; }
+  if (!arr) return 0;
+  if (list_only) {
+    (*env)->DeleteLocalRef(env, arr);
+    return 1;
+  }
+  jsize len = (*env)->GetArrayLength(env, arr);
+  if (len <= 0 || (size_t)len > RP_CLIPBOARD_MAX_BYTES) {
+    (*env)->DeleteLocalRef(env, arr);
+    return 0;
+  }
+  uint8_t *buf = malloc((size_t)len);
+  if (!buf) {
+    (*env)->DeleteLocalRef(env, arr);
+    return 0;
+  }
+  (*env)->GetByteArrayRegion(env, arr, 0, len, (jbyte *)buf);
+  (*env)->DeleteLocalRef(env, arr);
+  if ((*env)->ExceptionCheck(env)) {
+    (*env)->ExceptionClear(env);
+    free(buf);
+    return 0;
+  }
+  *out_data = buf;
+  *out_len = (size_t)len;
+  return 1;
+}
+
+static void jni_pty_reply(void *userdata, const uint8_t *bytes, size_t len) {
+  WriteCtx *ctx = userdata;
+  if (!ctx || !ctx->clipboard || !bytes || len == 0 || len > 0x7fffffff) return;
+  JNIEnv *env = ctx->env;
+  jbyteArray arr = (*env)->NewByteArray(env, (jsize)len);
+  if (!arr) { (*env)->ExceptionClear(env); return; }
+  (*env)->SetByteArrayRegion(env, arr, 0, (jsize)len, (const jbyte *)bytes);
+  (*env)->CallVoidMethod(env, ctx->clipboard, clipboard_reply_method, arr);
+  (*env)->DeleteLocalRef(env, arr);
+  if ((*env)->ExceptionCheck(env)) (*env)->ExceptionClear(env);
+}
+
+JNIEXPORT jint JNICALL FN(nativeWrite)(JNIEnv *env, jclass cls, jlong handle, jbyteArray data,
+                                       jint offset, jint length, jobject clipboard) {
   (void)cls;
-  // Not a critical region: a Kitty image sent as PNG is decoded by calling back into Java.
+  if (!data) return GHOSTTY_INVALID_VALUE;
+  jsize total = (*env)->GetArrayLength(env, data);
+  if (offset < 0 || length < 0 || offset > total || length > total - offset) {
+    return GHOSTTY_INVALID_VALUE;
+  }
+  // Not a critical region: writing may call back into Java for PNG decoding or clipboard access.
   jbyte *bytes = (*env)->GetByteArrayElements(env, data, NULL);
   if (!bytes) return GHOSTTY_OUT_OF_MEMORY;
+  WriteCtx ctx = {.env = env, .clipboard = clipboard};
+  RpWriteCallbacks cb = {.apc = ignore_apc};
+  if (clipboard) {
+    cb.clipboard_write = jni_clipboard_write;
+    cb.clipboard_read = jni_clipboard_read;
+    cb.pty_reply = jni_pty_reply;
+  }
   const uint8_t *p = (const uint8_t *)bytes + offset;
   size_t left = (size_t)length;
   int r = 0;
   while (left > 0) {
     size_t consumed = 0;
-    r = rp_write(TERM(handle), p, left, &consumed, ignore_apc, NULL);
+    r = rp_write(TERM(handle), p, left, &consumed, &cb, &ctx);
     if (r != 0 || consumed == 0) { if (r == 0) r = GHOSTTY_INVALID_VALUE; break; }
     p += consumed;
     left -= consumed;
