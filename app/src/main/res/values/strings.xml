@@ -225,7 +225,8 @@
     <string name="filter_off">Off</string>
     <string name="action_clear">Clear</string>
     <string name="state_selected">Selected</string>
-    <string name="holder_phone">This phone</string>
+    <string name="holder_other_title">Sized by another client</string>
+    <string name="holder_other_action">Tap to take it back for this phone</string>
     <string name="key_ctrl_chords">Control shortcuts</string>
     <string name="mod_off">Off</string>
     <string name="mod_once">On for the next key</string>

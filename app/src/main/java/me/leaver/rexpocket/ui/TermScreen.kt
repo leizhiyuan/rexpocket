@@ -340,7 +340,6 @@ internal fun TermScreen(
                 onBack = onBack,
                 showBack = !embedded,
                 onNavigate = { if (view != null) sheet = Sheet.Navigator },
-                onHolder = { if (state.owning) onAct { releasePane() } else onAct { takeOver() } },
                 onMore = { sheet = Sheet.Actions },
             )
             TermBanner(state, onRetry = onRetry, onDismiss = onDismissNotice)
@@ -395,6 +394,11 @@ internal fun TermScreen(
                             .onSizeChanged { panePx = it.height },
                     )
                 }
+                OtherHolderNotice(
+                    visible = state.phase == Phase.Live && !state.owning,
+                    onClick = { onAct { takeOver() } },
+                    modifier = Modifier.align(Alignment.TopCenter),
+                )
                 PaneLayoutHint(
                     placements = tab?.placements.orEmpty(),
                     shown = shown,
@@ -820,7 +824,6 @@ private fun SessionTopBar(
     /** False while the list stands beside this pane: there the pane has no way back to leave. */
     showBack: Boolean,
     onNavigate: () -> Unit,
-    onHolder: () -> Unit,
     onMore: () -> Unit,
 ) {
     val program = tab?.let { tabProgram(it, state) }
@@ -889,10 +892,6 @@ private fun SessionTopBar(
                 }
             }
         }
-        if (state.phase == Phase.Live) {
-            HolderChip(state.owning, onHolder)
-            Spacer(Modifier.width(4.dp))
-        }
         RoundButton(
             R.drawable.ic_more,
             stringResource(R.string.action_more),
@@ -904,28 +903,60 @@ private fun SessionTopBar(
 }
 
 /**
- * Who holds the pane, and the one tap that changes it. While the desk holds it the chip is the
- * action colour and says "Take over"; while this phone does it is quiet and says so, and tapping
- * it hands the pane back. The pane has the holder's size, so this is what decides how it looks.
+ * The pane another client holds, said over the terminal the way desktop Rex says it: the grid is
+ * that client's, so this phone draws it scaled, and one tap takes it back at this phone's size.
+ * There is no chip while this phone holds the pane - owning it is the ordinary case, and the
+ * command palette still has Release for handing it back on purpose.
+ *
+ * A take in flight leaves [visible] false for a moment; the wait keeps a claim from flashing it.
  */
 @Composable
-private fun HolderChip(owning: Boolean, onClick: () -> Unit) {
-    val label = stringResource(if (owning) R.string.holder_phone else R.string.action_take_over)
-    val action = stringResource(if (owning) R.string.action_release else R.string.action_take_over)
-    Box(
-        Modifier.height(40.dp).clip(RoundedCornerShape(50))
-            .background(if (owning) Colors.key else Colors.accent)
-            .clickable(role = Role.Button, onClickLabel = action, onClick = onClick)
-            .padding(horizontal = 14.dp),
-        contentAlignment = Alignment.Center,
+private fun OtherHolderNotice(
+    visible: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    var shown by remember { mutableStateOf(false) }
+    LaunchedEffect(visible) {
+        if (visible) {
+            // Only an ownership that stays elsewhere is worth saying: the first claim is not.
+            delay(700)
+            shown = true
+        } else {
+            shown = false
+        }
+    }
+    val action = stringResource(R.string.action_take_over)
+    AnimatedVisibility(
+        visible = visible && shown,
+        enter = fadeIn(tween(140)),
+        exit = fadeOut(tween(180)),
+        modifier = modifier.padding(top = 10.dp),
     ) {
-        Text(
-            label,
-            color = if (owning) Colors.muted else Colors.onAccent,
-            fontSize = TextStyles.label,
-            fontWeight = FontWeight.SemiBold,
-            maxLines = 1,
-        )
+        Row(
+            Modifier.floating(RoundedCornerShape(Radius.card))
+                .clickable(role = Role.Button, onClickLabel = action, onClick = onClick)
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Glyph(R.drawable.ic_host, Colors.accent, size = 18.dp)
+            Spacer(Modifier.width(8.dp))
+            Column {
+                Text(
+                    stringResource(R.string.holder_other_title),
+                    color = Colors.ink,
+                    fontSize = TextStyles.label,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                )
+                Text(
+                    stringResource(R.string.holder_other_action),
+                    color = Colors.muted,
+                    fontSize = TextStyles.label,
+                    maxLines = 1,
+                )
+            }
+        }
     }
 }
 
