@@ -94,6 +94,72 @@ class PocketSessionTest {
     }
 
     /**
+     * A desktop taking the pane is reported as an event, and the phone hands the pane back and
+     * leaves it alone: no three-second poll decides this, and the phone does not take it back.
+     */
+    @Test
+    fun aDesktopTakeHandsThePaneBackWithoutTakingItAgain() {
+        val endpoint = testEndpoint()
+        assumeTrue(
+            "rex plaintext listener on ${endpoint.host}:${endpoint.port} (REX_TEST_HOST/REX_TEST_PORT)",
+            portOpen(endpoint.host, endpoint.port),
+        )
+        runBlocking {
+            val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+            val session = PocketSession(endpoint)
+            val desktop = RexClient()
+            var sessionId: String? = null
+            try {
+                session.start(scope, preferredSessionId = null)
+                withTimeout(15_000) { session.awaitReady() }
+                session.setSize(80, 24, 8, 16)
+                session.createShell("rexpocket-test-yield-" + System.currentTimeMillis())
+                val created = session.state.value
+                sessionId = created.activeSessionId
+                val block = created.view?.focusedBlock()?.id
+                assertNotNull("focused block missing", block)
+                val watch = scope.launch(Dispatchers.Default) { session.watchPane(block!!).collect { } }
+                try {
+                    withTimeout(15_000) { session.state.first { it.owning } }
+                    assertEquals(created.clientId, ownerOf(endpoint, sessionId!!, block!!))
+
+                    val deskId = desktop.connect(endpoint).clientId
+                    desktop.call("session.attach", JSONObject().put("session_id", sessionId))
+                    val reply = desktop.call(
+                        "session.own_block",
+                        JSONObject().put("session_id", sessionId)
+                            .put("block_ids", JSONArray().put(block))
+                            .put("mode", "take"),
+                    )
+                    assertEquals(
+                        deskId,
+                        reply.getJSONArray("blocks").getJSONObject(0).getString("owner"),
+                    )
+
+                    val taken = System.nanoTime()
+                    withTimeout(2_000) { session.state.first { it.released && !it.owning } }
+                    val yieldedMs = (System.nanoTime() - taken) / 1_000_000
+                    assertTrue("yielded after $yieldedMs ms", yieldedMs < 1_000)
+                    // The event carried the new owner, so the cached view needed no round trip.
+                    assertEquals(deskId, session.state.value.view?.focusedBlock()?.owner)
+
+                    // No take-back: the phone shows the desktop's screen until asked again.
+                    delay(1_500)
+                    assertFalse("the phone took the pane back", session.state.value.owning)
+                    assertEquals(deskId, ownerOf(endpoint, sessionId!!, block))
+                } finally {
+                    watch.cancel()
+                }
+            } finally {
+                desktop.close()
+                session.stop()
+                scope.cancel()
+                if (sessionId != null) destroyQuietly(endpoint, sessionId!!)
+            }
+        }
+    }
+
+    /**
      * Typing, the keys in the dock and a paste go out through different methods. They must still
      * reach the shell in the order they were typed.
      */
@@ -790,6 +856,18 @@ private fun portOpen(host: String, port: Int): Boolean = try {
     Socket().use { it.connect(InetSocketAddress(host, port), 800); true }
 } catch (_: Exception) {
     false
+}
+
+private suspend fun ownerOf(endpoint: Endpoint, sessionId: String, blockId: String): String? {
+    val probe = RexClient()
+    try {
+        probe.connect(endpoint)
+        val attached = probe.call("session.attach", JSONObject().put("session_id", sessionId))
+        val view = parseView(attached.getJSONObject("view"))
+        return view.allBlocks().firstOrNull { it.id == blockId }?.owner
+    } finally {
+        probe.close()
+    }
 }
 
 private suspend fun assertDisowned(endpoint: Endpoint, sessionId: String, blockId: String) {

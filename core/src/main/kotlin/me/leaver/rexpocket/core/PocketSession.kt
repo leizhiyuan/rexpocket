@@ -18,6 +18,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
@@ -111,15 +112,21 @@ class PocketSession(
 
     private val clientRef = AtomicReference<RexClient?>(null)
     private val sizeSync = PaneSizeSync()
+    /** Who owns each pane, as Rex's `block_owner_changed` events report it. */
+    private val paneOwners = BlockOwnership()
     private var ownedBlock: String? = null
     // A recorded claim is not necessarily acknowledged by Rex.
     private var claimConfirmed = false
-    // Ownership probes run outside the ownership lock. A late probe cannot undo a newer take.
-    private val claimEpoch = java.util.concurrent.atomic.AtomicLong()
-    /** The client this phone was when it took [ownedBlock]: each control connection is a new one. */
-    @Volatile private var ownerClient: String? = null
     /** Session [ownedBlock] lives in; it can differ from the active one right after a switch. */
     private var ownedSession: String? = null
+    /**
+     * The pane this phone has been showing since the person last chose it. A connection coming
+     * back is not a new showing: a desktop that took the pane meanwhile keeps it. Choosing a pane,
+     * or leaving the terminal, ends the showing, and showing it again takes it as always.
+     */
+    @Volatile private var shownPane: Pair<String, String>? = null
+    /** The panes a [watchPane] flow is collecting: the terminal screen is on one of them. */
+    private val watchedPanes: MutableSet<Pair<String, String>> = java.util.concurrent.ConcurrentHashMap.newKeySet()
     /**
      * The panes the user handed back to the desktop. A release belongs to the pane, not to the
      * screen: showing that pane again, in this session or another one, must not take it back. Only
@@ -370,6 +377,7 @@ class PocketSession(
         }
         ownership.withLock {
             releaseAllClaims(clientRef.get())
+            shownPane = null
             _state.update { st ->
                 st.copy(owning = false, released = st.view?.focusedBlock()?.id?.let { it in releasedBlocks } ?: false)
             }
@@ -461,10 +469,8 @@ class PocketSession(
         } == true
 
     private fun clearTrackedClaim() {
-        claimEpoch.incrementAndGet()
         ownedBlock = null
         ownedSession = null
-        ownerClient = null
         claimConfirmed = false
         sizeSync.invalidate()
     }
@@ -660,6 +666,7 @@ class PocketSession(
      * pane from each other, resizing it every time.
      */
     suspend fun focusBlock(blockId: String) {
+        shownPane = null
         structure.withLock {
             val sid = requireSession()
             if (_state.value.view?.takeIf { it.sessionId == sid }?.allBlocks()?.none { it.id == blockId } != false) {
@@ -902,6 +909,8 @@ class PocketSession(
                 foregrounds.clear()
                 titleOf.clear()
                 reportedDuringRead.clear()
+                // A new control connection is a new client to Rex: the old owners name the old one.
+                paneOwners.reset()
                 _state.update {
                     it.copy(clientId = welcome.clientId, resumed = welcome.resumed,
                         view = null, views = emptyMap(), blockStatus = emptyMap(),
@@ -988,6 +997,8 @@ class PocketSession(
         val selected = payload.optJSONObject("selected_session")
         val view = selected?.optJSONObject("view")?.let { parseView(it) }?.let { it.placedAt(places[it.sessionId]) }
         val active = view?.sessionId ?: selected?.optJSONObject("session")?.optNullableString("session_id")
+        // The first snapshot of a connection is what the events that follow it describe.
+        view?.let { paneOwners.seed(it.allBlocks().associate { block -> block.id to block.owner }) }
         _state.update {
             it.copy(
                 sessions = sessions,
@@ -1080,11 +1091,13 @@ class PocketSession(
                         if (ownedBlock == closed && ownedSession == sid) clearTrackedClaim()
                     }
                     releasedBlocks -= closed
+                    paneOwners.forget(closed)
                 }
                 refreshViewLocked(client, sid)
             }
-            // Which client owns a pane decides its size, so a change here redraws it as owned or not.
-            "block_owner_changed", "window_closed", "window_created", "active_window_changed" ->
+            "block_owner_changed" -> onBlockOwnerChanged(sid, payload)
+            // Which client owns a pane decides its size, so a change in the layout redraws it.
+            "window_closed", "window_created", "active_window_changed" ->
                 refreshViewLocked(client, sid)
         }
     }
@@ -1187,6 +1200,7 @@ class PocketSession(
             titleOf -= block
             reportedDuringRead -= block
             releasedBlocks -= block
+            paneOwners.forget(block)
         }
         publishStatus()
     }
@@ -1274,6 +1288,8 @@ class PocketSession(
         val place = places[fromRex.sessionId]
         if (place != null && fromRex.allBlocks().none { it.id == place }) places.remove(fromRex.sessionId)
         val view = fromRex.placedAt(places[fromRex.sessionId])
+        // A view can lag behind an owner change the events already named; it only fills in gaps.
+        paneOwners.noteOwners(view.allBlocks().associate { block -> block.id to block.owner })
         val oldBlocks = _state.value.views[view.sessionId]?.allBlocks()?.map { it.id }.orEmpty()
         _state.update {
             val known = it.views[view.sessionId]?.revision ?: -1
@@ -1318,6 +1334,8 @@ class PocketSession(
             targetSession = sid
             val view = live.view ?: return@flow
             if (view.sessionId != sid || view.allBlocks().none { it.id == blockId }) return@flow
+            val pane = sid to blockId
+            watchedPanes += pane
             try {
                 coroutineScope {
                     // The picture is what the person is waiting for, so its stream is asked for at
@@ -1327,16 +1345,23 @@ class PocketSession(
                     // retry cycle - the wait a pane used to sit through after the app came back.
                     attached.first { it }
                     val ownerJob = launch {
+                        // Taking and sizing the pane follow the control connection: a resume keeps
+                        // this phone's claim, a fresh client starts without one, and the first
+                        // snapshot of either names the owner - so both run again when it comes back.
                         // A pane is taken on sight, unless the user handed this one back: then it
                         // stays the desktop's until they ask for it again - every time it is shown.
-                        if (blockId in releasedBlocks) {
-                            if (_state.value.owning || !_state.value.released) markReleased()
-                        } else {
-                            if (_state.value.released) _state.update { it.copy(released = false) }
-                            ensureOwned(sid, blockId)
+                        attached.collectLatest { up ->
+                            if (!up) return@collectLatest
+                            if (blockId in releasedBlocks) {
+                                if (_state.value.owning || !_state.value.released) markReleased()
+                            } else {
+                                if (_state.value.released) _state.update { it.copy(released = false) }
+                                ensureOwned(sid, blockId)
+                            }
+                            // collectLatest cancels it with the span, so a reconnect replaces the
+                            // loop instead of adding a second one that sizes the pane as well.
+                            sizeLoop(sid, blockId)
                         }
-                        launch { sizeLoop(sid, blockId) }
-                        ownershipLoop(sid, blockId)
                     }
                     val stream = TerminalStream(endpoint, httpFactory, trace) { ticket(sid, blockId) }
                     streams += stream
@@ -1365,6 +1390,8 @@ class PocketSession(
             } catch (e: Exception) {
                 trace("pane $blockId: ${e.javaClass.simpleName}: ${e.message}")
                 note(e.toProblem())
+            } finally {
+                watchedPanes -= pane
             }
             delay(backoff)
             backoff = (backoff * 2).coerceAtMost(PANE_RETRY_MAX_MS)
@@ -1413,20 +1440,64 @@ class PocketSession(
         return payload.getString("ticket")
     }
 
+    /**
+     * Shows the pane as this phone's, or takes it.
+     *
+     * A pane this phone is already showing keeps its holder when only the connection comes back:
+     * a desktop that took it meanwhile keeps it, and the phone shows the desktop's screen until
+     * Take over is tapped. Choosing the pane is what takes it from another client.
+     */
     private suspend fun ensureOwned(sid: String, block: String) {
-        ownership.withLock {
-            liveClient()
+        val pane = sid to block
+        val yield = ownership.withLock {
+            val client = liveClient()
             if (state.value.activeSessionId != sid) throw NotReadyException("Terminal session changed")
-            if (block in releasedBlocks) {
-                markReleased()
-                return@withLock
+            val me = client.welcome?.clientId ?: throw NotReadyException("Not connected yet")
+            val decision = paneOwners.onShown(
+                me, block, released = block in releasedBlocks, takeFromOthers = shownPane != pane,
+            )
+            val result = when (decision) {
+                OwnershipDecision.Owned -> {
+                    adoptOwned(client, sid, block)
+                    markOwned()
+                    sizeSync.invalidate()
+                    false
+                }
+                OwnershipDecision.Claim -> {
+                    try {
+                        takePaneLocked(sid, block)
+                    } catch (e: Exception) {
+                        // No answer came back, so the claim may be sent again on the next change.
+                        paneOwners.abandonClaim(block)
+                        throw e
+                    }
+                    false
+                }
+                OwnershipDecision.Yield -> true
+                // Released, or a claim for this pane is already on the wire: its answer decides.
+                OwnershipDecision.Idle -> false
             }
-            if (ownedBlock == block && ownedSession == sid && claimConfirmed) {
-                markOwned()
-                return@withLock
-            }
-            takePaneLocked(sid, block)
+            // A showing is established only once this attempt got an answer, so a failed one is
+            // retried as a showing and a reconnect finds the pane already established.
+            shownPane = pane
+            result
         }
+        if (yield) yieldPane(sid, block)
+    }
+
+    /**
+     * Caller holds ownership. Rex already names this phone the pane's owner - a claim made for it,
+     * or one that outlived the connection - so it is tracked as one of this phone's claims. Any
+     * other claim is released first, as a take would do.
+     */
+    private suspend fun adoptOwned(client: RexClient, sid: String, block: String) {
+        if (ownedBlock != block || ownedSession != sid) {
+            releaseAllClaims(client, keepSession = sid)
+            requireCurrent(client)
+            ownedBlock = block
+            ownedSession = sid
+        }
+        claimConfirmed = true
     }
 
     /** Takes the pane, after which Rex applies this phone's size to it instead of the old owner's. */
@@ -1437,6 +1508,8 @@ class PocketSession(
     /** Caller holds [ownership]. */
     private suspend fun takePaneLocked(sid: String, block: String) {
         if (block in releasedBlocks) {
+            // A release or a yield got in first: nothing was asked of Rex, so nothing is pending.
+            paneOwners.claimSettled(block, null)
             markReleased()
             return
         }
@@ -1451,25 +1524,47 @@ class PocketSession(
         }
         // Record the claim before dispatch. A timeout or cancellation cannot prove that Rex did
         // not process own_block; retirement must still attempt to disown this exact pane.
-        claimEpoch.incrementAndGet()
         ownedBlock = block
         ownedSession = sid
-        ownerClient = client.welcome?.clientId
         claimConfirmed = false
-        mutationCall(
-            client, "session.own_block",
-            JSONObject()
-                .put("session_id", sid)
-                .put("block_ids", JSONArray().put(block))
-                .put("mode", "take"),
-        )
+        // Take over enters here without a showing to open the claim; doing it again is a no-op.
+        paneOwners.openClaim(block)
+        val reply = try {
+            mutationCall(
+                client, "session.own_block",
+                JSONObject()
+                    .put("session_id", sid)
+                    .put("block_ids", JSONArray().put(block))
+                    .put("mode", "take"),
+            )
+        } catch (e: Exception) {
+            // No answer: the claim is no longer on the wire, so a later showing may send it again.
+            paneOwners.abandonClaim(block)
+            throw e
+        }
+        val me = client.welcome?.clientId
+        val owner = reply.payload.optJSONArray("blocks")?.let { blocks ->
+            (0 until blocks.length())
+                .mapNotNull { blocks.optJSONObject(it) }
+                .firstOrNull { it.optNullableString("block_id") == block }
+                ?.optNullableString("owner")
+        }
+        // Rex names the owner after the take, so its answer says whether the pane was this
+        // phone's. A server that leaves the list out is taken at its word, as it was before.
+        paneOwners.claimSettled(block, owner ?: me)
         if (block in releasedBlocks) {
             releaseTrackedClaim(client)
             markReleased()
             return
         }
+        if (me != null && owner != null && owner != me) {
+            trace("pane $block: take did not win; $owner has it")
+            releasedBlocks.add(block)
+            markReleased()
+            releaseTrackedClaim(client)
+            return
+        }
         claimConfirmed = true
-        claimEpoch.incrementAndGet()
         sizeSync.invalidate()
         markOwned()
     }
@@ -1519,71 +1614,100 @@ class PocketSession(
     }
 
     /**
-     * Keeps the pane's ownership honest. A pane the phone has not got yet is taken. A pane the phone
-     * had and the desktop then took is left to the desktop: the desktop takes a pane when its own
-     * window is focused, and taking it back made the two trade it every few seconds, each trade a
-     * resize that left the program's prompt half drawn. The phone then shows the desktop's screen,
-     * like a released pane, and Take over asks for it again.
+     * Rex reported that a block's owner changed. The event names the new owner, the one before and
+     * why, and it arrives for every change, so it is the authority here rather than a poll or a
+     * view fetched in its wake. The shown pane is handed back when another client has it, shown as
+     * owned when this phone does, and nothing is done to a block the person is not looking at.
      */
-    private fun probeStillCurrent(probe: OwnerProbe, sid: String, block: String): Boolean {
-        val st = state.value
-        return clientRef.get() === probe.client && claimEpoch.get() == probe.epoch &&
-            attached.value && st.phase == Phase.Live && st.activeSessionId == sid &&
-            st.view?.takeIf { it.sessionId == sid }?.allBlocks()?.any { it.id == block } == true &&
-            block !in releasedBlocks
+    private suspend fun onBlockOwnerChanged(sid: String, payload: JSONObject) {
+        val change = parseOwnerChange(payload) ?: return
+        val me = clientRef.get()?.welcome?.clientId ?: return
+        applyOwnerToView(sid, change.blockId, change.owner)
+        val st = _state.value
+        val pane = sid to change.blockId
+        val shown = pane in watchedPanes && st.activeSessionId == sid &&
+            st.view?.focusedBlock()?.id == change.blockId
+        val decision = paneOwners.onOwnerChanged(
+            me, change.blockId, shown, released = change.blockId in releasedBlocks, change = change,
+        )
+        if (!shown) return
+        when (decision) {
+            OwnershipDecision.Owned -> {
+                trace("pane ${change.blockId}: owned")
+                markOwned()
+                // Rex applies this phone's size again now that the pane is its own.
+                sizeSync.invalidate()
+            }
+            OwnershipDecision.Yield -> {
+                trace("pane ${change.blockId}: ${change.owner} has it (${change.reason}); handing it back")
+                yieldPane(sid, change.blockId)
+            }
+            // The pane became free - another client let it go, or this one lost its claim.
+            OwnershipDecision.Claim -> claimPane(sid, change.blockId)
+            OwnershipDecision.Idle -> {
+                // Nobody owns the pane this phone was holding: it lost the claim without a
+                // release, so it must stop showing the pane as its own.
+                if (change.owner == null && _state.value.owning) {
+                    ownership.withLock { clearTrackedClaim() }
+                    trace("pane ${change.blockId}: no owner (${change.reason}); not this phone's")
+                    markReleased()
+                }
+            }
+        }
     }
 
-    private suspend fun ownershipLoop(sid: String, blockId: String) {
-        PaneOwnershipWatcher.run(
-            sid = sid,
-            blockId = blockId,
-            active = active,
-            isReleased = { blockId in releasedBlocks },
-            syncReleasedState = {
-                if (state.value.activeSessionId == sid && state.value.view?.focusedBlock()?.id == blockId) {
-                    if (state.value.owning || !state.value.released) markReleased()
+    /** Claims the shown pane this phone decided to take; [takePane] records the claim first. */
+    private fun claimPane(sid: String, block: String) {
+        val scope = runnerScope ?: return
+        scope.launch {
+            try {
+                takePane(sid, block)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                trace("pane $block: claim failed: ${e.message}")
+                // Nothing was won, so the screen must not keep showing the pane as this phone's.
+                if (_state.value.owning) markReleased()
+            }
+        }
+    }
+
+    /**
+     * Hands a pane another client took back to it, as the desktop does when the phone takes one of
+     * its panes. The claim is disowned too: losing ownership does not remove a queued claim on Rex,
+     * and one left there would take the pane back as soon as the other client looked away.
+     */
+    private fun yieldPane(sid: String, block: String) {
+        // Marked before the lock, so an own_block already in flight sees it and gives the pane back.
+        releasedBlocks.add(block)
+        if (_state.value.activeSessionId == sid && _state.value.view?.focusedBlock()?.id == block) {
+            markReleased()
+        }
+        val client = clientRef.get() ?: return
+        val scope = runnerScope ?: return
+        scope.launch {
+            ownership.withLock {
+                // A take over that landed after this yield was queued wins: its pane is not ours
+                // to disown any more.
+                if (block in releasedBlocks && ownedBlock == block && ownedSession == sid) {
+                    releaseTrackedClaim(client)
                 }
-            },
-            captureProbe = {
-                ownership.withLock {
-                    val client = clientRef.get()
-                    if (client == null || !attached.value || state.value.phase != Phase.Live ||
-                        state.value.activeSessionId != sid) null
-                    else OwnerProbe(client, claimEpoch.get(), state.value.owning, ownerClient)
-                }
-            },
-            queryOwner = { PaneOwnershipWatcher.queryOwner(::rpc, sid, blockId) },
-            evaluateProbe = { probe, owner ->
-                val mine = probe.client.welcome?.clientId
-                ownership.withLock {
-                    // A probe overtaken by newer state decides nothing, and keeps the take-back wait.
-                    if (!probeStillCurrent(probe, sid, blockId)) return@withLock null
-                    if (owner != null && mine != null) {
-                        val owning = owner == PaneOwner.Client(mine)
-                        if (state.value.owning != owning) _state.update { it.copy(owning = owning) }
-                    }
-                    when {
-                        owner == null || mine == null || owner == PaneOwner.Client(mine) -> false
-                        owner is PaneOwner.Client && probe.hadIt && probe.ownedBy == mine -> {
-                            // Losing current ownership does NOT remove our queued claim on Rex.
-                            // Actually disown it; otherwise the phone can regain it after navigation.
-                            trace("pane $blockId: taken by ${owner.id}; relinquishing claim")
-                            releasedBlocks.add(blockId)
-                            if (ownedBlock == blockId && ownedSession == sid) releaseTrackedClaim(probe.client)
-                            markReleased()
-                            false
-                        }
-                        else -> true
-                    }
-                }
-            },
-            takeBack = { probe ->
-                ownership.withLock {
-                    if (probeStillCurrent(probe, sid, blockId)) takePaneLocked(sid, blockId)
-                }
-            },
-            trace = trace,
-        )
+            }
+            sizeSync.invalidate()
+        }
+    }
+
+    /** Keeps the cached view's owner truthful without a round trip that could name the old one. */
+    private fun applyOwnerToView(sid: String, block: String, owner: String?) {
+        _state.update { st ->
+            val view = st.views[sid] ?: return@update st
+            if (view.allBlocks().none { it.id == block }) return@update st
+            val updated = view.withOwner(block, owner)
+            st.copy(
+                views = st.views + (sid to updated),
+                view = if (st.view?.sessionId == sid) updated else st.view,
+            )
+        }
     }
 
     private suspend fun disownQuietly() {

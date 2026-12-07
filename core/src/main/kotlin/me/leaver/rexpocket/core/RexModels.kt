@@ -118,6 +118,23 @@ data class SessionView(
     fun allBlocks(): List<BlockInfo> = windows.flatMap { it.blocks }
 
     /**
+     * The same view with one block's owner replaced. Rex's events decide an owner change at once,
+     * while a view fetched in their wake can still name the old owner; the revision stays the
+     * server's to raise, because this is not a new snapshot of the session.
+     */
+    fun withOwner(blockId: String, owner: String?): SessionView = copy(
+        windows = windows.map { window ->
+            if (window.blocks.none { it.id == blockId }) {
+                window
+            } else {
+                window.copy(blocks = window.blocks.map { block ->
+                    if (block.id == blockId) block.copy(owner = owner) else block
+                })
+            }
+        },
+    )
+
+    /**
      * This view as the phone shows it, on its own [place] - the pane it chose - rather than on the
      * tab and pane Rex has active, which is the desktop's: Rex keeps one active tab per session for
      * every client. Kept while the pane exists; once it closes, Rex's choice is used again.
