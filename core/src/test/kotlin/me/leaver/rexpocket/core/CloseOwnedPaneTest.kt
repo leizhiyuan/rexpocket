@@ -168,11 +168,26 @@ class CloseOwnedPaneTest {
                 withTimeout(5_000) {
                     while (!session.state.value.owning || rex.ownerOf("block:1") != "client:test") delay(20)
                 }
+                val taken = System.nanoTime()
                 rex.takeAsDesktop("block:1")
-                withTimeout(8_000) {
+                withTimeout(2_000) {
                     session.state.first { it.released && "block:1" in rex.disownCalls }
                 }
+                val yieldMs = (System.nanoTime() - taken) / 1_000_000
+                // The event alone decides. The session used to learn this from a three-second poll,
+                // and then take the pane back after another 400 ms.
+                assertTrue("yielded after $yieldMs ms", yieldMs < 1_000)
                 assertEquals("client:desktop", rex.ownerOf("block:1"))
+                // The event carried the new owner, so the cached view needed no round trip for it.
+                assertEquals(
+                    "client:desktop",
+                    session.state.value.view?.allBlocks()?.first { it.id == "block:1" }?.owner,
+                )
+                // One claim for the pane, and no second one after the desktop took it.
+                delay(1_500)
+                assertEquals(1, rex.ownCalls.count { it == "block:1" })
+                assertEquals(1, rex.disownCalls.count { it == "block:1" })
+                assertTrue("no owner polling, but saw ${rex.sizeCalls}", rex.sizeCalls.isEmpty())
                 watch.cancelAndJoin()
                 session.deactivateTerminal()
                 rex.releaseDesktop("block:1")
@@ -211,6 +226,183 @@ class CloseOwnedPaneTest {
                 withTimeout(5_000) {
                     session.state.first { it.blockStatus["block:2"]?.state == "blocked" }
                 }
+            } finally {
+                session.stop()
+                scope.cancel()
+            }
+        }
+    }
+
+    @Test
+    fun aReconnectedSessionTakesItsFirstSnapshotAtItsWord(): Unit = runBlocking {
+        FakeRexForClose(sendBlockClosedEvent = true).use { rex ->
+            val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+            val session = PocketSession(rex.endpoint)
+            try {
+                session.start(scope)
+                withTimeout(5_000) { session.awaitReady() }
+                val watch = scope.launch { session.watchPane("block:1").collect { } }
+                withTimeout(5_000) {
+                    while (!session.state.value.owning || !rex.hasOpenDataStream()) delay(20)
+                }
+                assertEquals(1, rex.ownCalls.count { it == "block:1" })
+                val connections = rex.controlConnectionCount.get()
+
+                rex.dropControl()
+                withTimeout(10_000) {
+                    while (rex.controlConnectionCount.get() == connections || !session.state.value.owning ||
+                        !rex.hasOpenDataStream()) {
+                        println("DEBUG conns=${rex.controlConnectionCount.get()} phase=${session.state.value.phase} owning=${session.state.value.owning} data=${rex.hasOpenDataStream()} notice=${session.state.value.notice} problem=${session.state.value.problem}")
+                        delay(200)
+                    }
+                }
+                // The snapshot of the new connection names this phone, so the pane is its own
+                // without another claim: owners come from events, the snapshot only seeds them.
+                assertEquals(1, rex.ownCalls.count { it == "block:1" })
+                watch.cancelAndJoin()
+                // Ownership read from a snapshot is tracked like a claim, so leaving can disown it.
+                session.deactivateTerminal()
+                assertNull("the adopted claim must be disowned when the terminal is left", rex.ownerOf("block:1"))
+            } finally {
+                session.stop()
+                scope.cancel()
+            }
+        }
+    }
+
+    @Test
+    fun aPaneTakenDuringTheOutageIsNotTakenBackOnReconnect(): Unit = runBlocking {
+        FakeRexForClose(sendBlockClosedEvent = true).use { rex ->
+            val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+            val session = PocketSession(rex.endpoint)
+            try {
+                session.start(scope)
+                withTimeout(5_000) { session.awaitReady() }
+                val watch = scope.launch { session.watchPane("block:1").collect { } }
+                withTimeout(5_000) {
+                    while (!session.state.value.owning || rex.ownerOf("block:1") != "client:test") delay(20)
+                }
+                assertEquals(1, rex.ownCalls.count { it == "block:1" })
+                val connections = rex.controlConnectionCount.get()
+
+                rex.dropControl()
+                // The desktop took the pane while the phone had no connection, so no event told it.
+                rex.setOwnerQuietly("block:1", "client:desktop")
+
+                withTimeout(10_000) {
+                    while (rex.controlConnectionCount.get() == connections ||
+                        session.state.value.phase != Phase.Live || !session.state.value.released) delay(20)
+                }
+                // The first snapshot says the desktop has it: the phone shows that instead of
+                // taking the pane back, which is the fight a reconnect used to restart.
+                assertEquals("client:desktop", rex.ownerOf("block:1"))
+                assertEquals(1, rex.ownCalls.count { it == "block:1" })
+                assertFalse(session.state.value.owning)
+                assertEquals(
+                    "client:desktop",
+                    session.state.value.view?.allBlocks()?.first { it.id == "block:1" }?.owner,
+                )
+                delay(1_000)
+                assertEquals("client:desktop", rex.ownerOf("block:1"))
+                watch.cancelAndJoin()
+            } finally {
+                session.stop()
+                scope.cancel()
+            }
+        }
+    }
+
+    @Test
+    fun aWatchFlowRestartedAfterReconnectDoesNotTakeTheDesktopsPane(): Unit = runBlocking {
+        FakeRexForClose(sendBlockClosedEvent = true).use { rex ->
+            val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+            val session = PocketSession(rex.endpoint)
+            try {
+                session.start(scope)
+                withTimeout(5_000) { session.awaitReady() }
+                val first = scope.launch { session.watchPane("block:1").collect { } }
+                withTimeout(5_000) {
+                    while (!session.state.value.owning || rex.ownerOf("block:1") != "client:test") delay(20)
+                }
+                val connections = rex.controlConnectionCount.get()
+
+                rex.dropControl()
+                rex.setOwnerQuietly("block:1", "client:desktop")
+                // The screen drops its stream while the connection is down, as the app does, and
+                // starts a fresh one - with a fresh flow - once the connection is live again.
+                first.cancelAndJoin()
+                withTimeout(10_000) {
+                    while (rex.controlConnectionCount.get() == connections ||
+                        session.state.value.phase != Phase.Live) delay(20)
+                }
+                val second = scope.launch { session.watchPane("block:1").collect { } }
+                withTimeout(5_000) {
+                    while (!session.state.value.released || session.state.value.owning) delay(20)
+                }
+                assertEquals("client:desktop", rex.ownerOf("block:1"))
+                assertEquals("a fresh flow is not a fresh showing", 1, rex.ownCalls.count { it == "block:1" })
+                delay(1_000)
+                assertEquals("client:desktop", rex.ownerOf("block:1"))
+                second.cancelAndJoin()
+            } finally {
+                session.stop()
+                scope.cancel()
+            }
+        }
+    }
+
+    @Test
+    fun aStaleOwnerChangeDuringTakeOverDoesNotDisownThePane(): Unit = runBlocking {
+        FakeRexForClose(sendBlockClosedEvent = true, staleOwnerChangeBeforeReply = true).use { rex ->
+            val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+            val session = PocketSession(rex.endpoint)
+            try {
+                session.start(scope)
+                withTimeout(5_000) { session.awaitReady() }
+                val watch = scope.launch { session.watchPane("block:1").collect { } }
+                withTimeout(5_000) {
+                    while (!session.state.value.owning || !rex.hasOpenDataStream()) delay(20)
+                }
+                session.releasePane()
+                withTimeout(5_000) { session.state.first { it.released && rex.ownerOf("block:1") == null } }
+                val disownsBefore = rex.disownCalls.size
+
+                // Take over opens its own claim, so the change of owner queued before own_block
+                // was applied waits for the answer instead of handing the pane straight back.
+                session.takeOver()
+                assertTrue("owning after a stale change", session.state.value.owning)
+                assertFalse("a stale change must not release the pane", session.state.value.released)
+                assertEquals("client:test", rex.ownerOf("block:1"))
+                assertEquals(2, rex.ownCalls.count { it == "block:1" })
+                assertEquals("the won claim was disowned", disownsBefore, rex.disownCalls.size)
+                watch.cancelAndJoin()
+            } finally {
+                session.stop()
+                scope.cancel()
+            }
+        }
+    }
+
+    @Test
+    fun aPaneThisPhoneLostIsTakenAgain(): Unit = runBlocking {
+        FakeRexForClose(sendBlockClosedEvent = true).use { rex ->
+            val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+            val session = PocketSession(rex.endpoint)
+            try {
+                session.start(scope)
+                withTimeout(5_000) { session.awaitReady() }
+                val watch = scope.launch { session.watchPane("block:1").collect { } }
+                withTimeout(5_000) {
+                    while (!session.state.value.owning || rex.ownerOf("block:1") != "client:test") delay(20)
+                }
+                // Rex dropped the claim itself; that is not a release the person asked for.
+                rex.loseClaim("block:1")
+                withTimeout(5_000) {
+                    while (rex.ownerOf("block:1") != "client:test" || !session.state.value.owning) delay(20)
+                }
+                assertEquals(2, rex.ownCalls.count { it == "block:1" })
+                assertFalse(session.state.value.released)
+                watch.cancelAndJoin()
             } finally {
                 session.stop()
                 scope.cancel()
@@ -828,6 +1020,8 @@ private class FakeRexForClose(
     private val statusRecordsBeforeReply: JSONArray? = null,
     private val scriptClaimsSession: String? = null,
     private val detachUnsupported: Boolean = false,
+    /** Sends a change of owner that was queued before the reply, as a busy session can. */
+    private val staleOwnerChangeBeforeReply: Boolean = false,
 ) : AutoCloseable {
     private val server = MockWebServer()
     private val sessionOrder = CopyOnWriteArrayList(initialSessions.keys)
@@ -848,6 +1042,8 @@ private class FakeRexForClose(
     val disownCalls = CopyOnWriteArrayList<String>()
     val ownCalls = CopyOnWriteArrayList<String>()
     val dataConnectCalls = CopyOnWriteArrayList<String>()
+    /** Owner probes: the polling this session used to do. */
+    val sizeCalls = CopyOnWriteArrayList<String>()
     val closeBlockCalls = CopyOnWriteArrayList<String>()
     val destroyedSessions = CopyOnWriteArrayList<String>()
     val sessionNotFoundViews = CopyOnWriteArrayList<String>()
@@ -868,17 +1064,61 @@ private class FakeRexForClose(
 
     fun ownerOf(blockId: String): String? = owners[blockId]
 
+    /** Changes an owner the way something outside the connection would: no event reaches anyone. */
+    fun setOwnerQuietly(blockId: String, owner: String?) {
+        if (owner == null) owners.remove(blockId) else owners[blockId] = owner
+    }
+
     fun takeAsDesktop(blockId: String) {
+        val previous = owners[blockId]
         owners[blockId] = "client:desktop"
+        broadcast(ownerChanged(sessionOf(blockId), blockId, "client:desktop", previous, "take"))
+    }
+
+    /** Rex dropped this phone's claim by itself: the pane becomes nobody's. */
+    fun loseClaim(blockId: String) {
+        if (!owners.remove(blockId, "client:test")) return
+        phoneClaims -= blockId
+        broadcast(ownerChanged(sessionOf(blockId), blockId, null, "client:test", "lost"))
     }
 
     fun releaseDesktop(blockId: String) {
-        if (owners.remove(blockId, "client:desktop") && blockId in phoneClaims) {
-            owners[blockId] = "client:test"
-        }
+        if (!owners.remove(blockId, "client:desktop")) return
+        val next = if (blockId in phoneClaims) "client:test" else null
+        if (next != null) owners[blockId] = next
+        broadcast(ownerChanged(sessionOf(blockId), blockId, next, "client:desktop", "disown"))
     }
 
+    private fun sessionOf(blockId: String): String =
+        liveBlocks.entries.firstOrNull { blockId in it.value }?.key ?: "session:1"
+
+    private fun broadcast(messages: List<String>) {
+        controlSockets.forEach { socket -> messages.forEach { socket.send(it) } }
+    }
+
+    /**
+     * The two events real Rex sends for one change of owner: `block_owner_changed` with the new
+     * owner, the one before and why, then `session_view_changed` because the view shows owners.
+     */
+    private fun ownerChanged(sid: String, blockId: String, owner: String?, previous: String?, reason: String) =
+        listOf(
+            sessionEvent(
+                sid,
+                "block_owner_changed",
+                JSONObject().put("block_id", blockId).put("reason", reason).apply {
+                    if (owner != null) put("owner", owner)
+                    if (previous != null) put("previous", previous)
+                },
+            ),
+            sessionEvent(sid, "session_view_changed", JSONObject().put("revision", revision.incrementAndGet())),
+        )
+
     fun hasOpenDataStream(): Boolean = dataSockets.isNotEmpty()
+
+    /** Drops the control connection the way a sleeping phone's network does. */
+    fun dropControl() {
+        controlSockets.forEach { it.close(1001, "gone") }
+    }
 
     fun destroyUnopenedSession(sid: String) {
         destroyedSessions += sid
@@ -978,7 +1218,9 @@ private class FakeRexForClose(
                     detachedSessions += sid
                     liveBlocks[sid].orEmpty().forEach {
                         phoneClaims -= it
-                        owners.remove(it, "client:test")
+                        if (owners.remove(it, "client:test")) {
+                            ownerChanged(sid, it, null, "client:test", "disown").forEach(webSocket::send)
+                        }
                     }
                     webSocket.send(response(id, JSONObject()))
                 }
@@ -1077,6 +1319,7 @@ private class FakeRexForClose(
                 // caller before the layout reply is observed. Do not assume Rex always does this.
                 phoneClaims += block
                 owners[block] = "client:test"
+                ownerChanged(sid, block, "client:test", null, "create").forEach(webSocket::send)
                 layoutArrived.complete(Unit)
                 if (!holdLayoutReply) {
                     webSocket.send(response(id, JSONObject().put("block_ids", JSONArray().put(block))))
@@ -1119,6 +1362,8 @@ private class FakeRexForClose(
                 val sid = payload.getString("session_id")
                 val blocks = liveBlocks[sid].orEmpty()
                 val ids = payload.optJSONArray("block_ids") ?: JSONArray()
+                val claimed = JSONArray()
+                val events = ArrayList<String>()
                 for (i in 0 until ids.length()) {
                     val blockId = ids.getString(i)
                     ownCalls += blockId
@@ -1126,10 +1371,28 @@ private class FakeRexForClose(
                         webSocket.send(error(id, "bad_request", 400, "block $blockId is not in the session"))
                         return
                     }
+                    val previous = owners[blockId]
                     phoneClaims += blockId
                     owners[blockId] = "client:test"
+                    claimed.put(JSONObject().put("block_id", blockId).put("owner", "client:test"))
+                    // Match real Rex: the change of owner is sent before the answer is observed.
+                    events += ownerChanged(sid, blockId, "client:test", previous, "take")
+                    if (staleOwnerChangeBeforeReply) {
+                        // A change that happened before the claim was applied, still on its way.
+                        webSocket.send(
+                            sessionEvent(sid, "block_owner_changed", JSONObject()
+                                .put("block_id", blockId).put("owner", "client:desktop")
+                                .put("previous", "client:test").put("reason", "take")),
+                        )
+                        Thread.sleep(60)
+                    }
                 }
-                val answer: () -> Unit = { webSocket.send(response(id, JSONObject())); Unit }
+                val reply = response(id, JSONObject().put("blocks", claimed))
+                val answer: () -> Unit = {
+                    events.forEach { webSocket.send(it) }
+                    webSocket.send(reply)
+                    Unit
+                }
                 if (!holdOwnReply || !heldOwnReply.complete(answer)) answer()
             }
             "session.disown_block" -> {
@@ -1152,8 +1415,9 @@ private class FakeRexForClose(
                         webSocket.send(error(id, "bad_request", 400, "block $blockId is not in the session"))
                         return
                     }
+                    val owned = owners.remove(blockId, "client:test")
                     phoneClaims -= blockId
-                    owners.remove(blockId, "client:test")
+                    if (owned) ownerChanged(sid, blockId, null, "client:test", "disown").forEach(webSocket::send)
                 }
                 webSocket.send(response(id, JSONObject()))
             }
@@ -1183,6 +1447,7 @@ private class FakeRexForClose(
             "com.superlogical.terminal.resize" -> webSocket.send(response(id, JSONObject()))
             "com.superlogical.terminal.size" -> {
                 val blockId = payload.optString("block_id")
+                sizeCalls += blockId
                 val out = JSONObject().put("columns", 80).put("rows", 24)
                 owners[blockId]?.let { out.put("owner", it) }
                 webSocket.send(response(id, out))

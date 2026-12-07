@@ -222,7 +222,8 @@
     <string name="filter_off">关</string>
     <string name="action_clear">清除</string>
     <string name="state_selected">已选中</string>
-    <string name="holder_phone">本机</string>
+    <string name="holder_other_title">另一个客户端设置了大小</string>
+    <string name="holder_other_action">点按接管，改回本机大小</string>
     <string name="key_ctrl_chords">Ctrl 快捷键</string>
     <string name="mod_off">关</string>
     <string name="mod_once">对下一个键生效</string>
