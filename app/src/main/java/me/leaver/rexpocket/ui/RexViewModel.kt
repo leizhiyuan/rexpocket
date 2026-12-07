@@ -10,6 +10,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import me.leaver.rexpocket.core.ClientInfo
 import me.leaver.rexpocket.core.Endpoint
 import me.leaver.rexpocket.core.FileUpload
 import me.leaver.rexpocket.R
@@ -575,15 +576,20 @@ class RexViewModel(app: Application) : AndroidViewModel(app) {
                 null
             }
             val httpFactory: () -> OkHttpClient = { ssh?.http() ?: RexClient.defaultHttp(socksPort) }
+            // What `rex client ls` shows for this phone: the build's own version, never a constant.
+            val clientInfo = ClientInfo(version = BuildConfig.VERSION_NAME)
             val s = PocketSession(
                 endpoint,
                 httpFactory = httpFactory,
                 // The SSH client also carries the transport's own reason for a failure OkHttp hides.
-                clientFactory = { if (ssh != null) RexClient.forSsh(ssh) else RexClient(httpFactory()) },
+                clientFactory = {
+                    if (ssh != null) RexClient.forSsh(ssh, client = clientInfo)
+                    else RexClient(httpFactory(), client = clientInfo)
+                },
                 // Uploads reserve a file on their own revision-11 connection, over the same route.
                 uploadClientFactory = {
-                    if (ssh != null) RexClient.forSsh(ssh, FileUpload.API_REVISION)
-                    else RexClient(httpFactory(), apiRevision = FileUpload.API_REVISION)
+                    if (ssh != null) RexClient.forSsh(ssh, apiRevision = FileUpload.API_REVISION, client = clientInfo)
+                    else RexClient(httpFactory(), apiRevision = FileUpload.API_REVISION, client = clientInfo)
                 },
                 cachedSessions = cached,
                 trace = trace,
