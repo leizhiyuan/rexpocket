@@ -41,6 +41,13 @@ private fun terminalChunkEnd(text: String, start: Int, budget: Int): Int {
 }
 
 /**
+ * What Rex records for this app, as `rex client ls` shows it: the app's name, and the build it
+ * came from. The version is the app's own `BuildConfig.VERSION_NAME`, passed in because this
+ * module is a plain JVM library that cannot see the Android build.
+ */
+data class ClientInfo(val name: String = "RexPocket", val version: String = "")
+
+/**
  * One Rex control connection: WebSocket `GET /api/control`, subprotocol `rex.control.v1`.
  * Every message is one JSON object. See the server's `/llms.txt`.
  */
@@ -57,6 +64,8 @@ class RexClient(
     private val apiRevision: Int = 7,
     /** Why the transport itself failed, when OkHttp reduced it to "exhausted all routes". */
     private val transportFailure: () -> Throwable? = { null },
+    /** Who Rex shows this connection as; the app passes its own build version. */
+    private val client: ClientInfo = ClientInfo(),
 ) {
     private val ids = AtomicLong(0)
     private val pending = ConcurrentHashMap<String, CompletableDeferred<JSONObject>>()
@@ -204,8 +213,8 @@ class RexClient(
                     JSONObject()
                         .put("kind", "app")
                         .put("platform", "other")
-                        .put("name", "RexPocket")
-                        .put("version", "0.1.0"),
+                        .put("name", client.name)
+                        .put("version", client.version),
                 )
             if (!reconnectToken.isNullOrBlank()) hello.put("reconnect_token", reconnectToken)
             webSocket.send(hello.toString())
@@ -291,11 +300,16 @@ class RexClient(
             .build()
 
         /** A client whose sockets go through the app's own Tailscale inbound on [socksPort]. */
-        fun forSocksPort(socksPort: Int, apiRevision: Int = 7): RexClient =
-            RexClient(defaultHttp(socksPort), apiRevision = apiRevision)
+        fun forSocksPort(socksPort: Int, apiRevision: Int = 7, client: ClientInfo = ClientInfo()): RexClient =
+            RexClient(defaultHttp(socksPort), apiRevision = apiRevision, client = client)
 
         /** A client whose sockets are exec channels on [tunnel], so Rex is reached over SSH. */
-        fun forSsh(tunnel: SshTunnel, apiRevision: Int = 7): RexClient =
-            RexClient(tunnel.http(), apiRevision = apiRevision, transportFailure = { tunnel.lastFailure() })
+        fun forSsh(tunnel: SshTunnel, apiRevision: Int = 7, client: ClientInfo = ClientInfo()): RexClient =
+            RexClient(
+                tunnel.http(),
+                apiRevision = apiRevision,
+                transportFailure = { tunnel.lastFailure() },
+                client = client,
+            )
     }
 }
