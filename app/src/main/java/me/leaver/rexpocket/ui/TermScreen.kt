@@ -81,6 +81,8 @@ import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
+import me.leaver.rexpocket.terminal.TerminalLink
+import me.leaver.rexpocket.terminal.TerminalLinks
 import me.leaver.rexpocket.terminal.TerminalSession
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -194,7 +196,7 @@ internal fun TermScreen(
     }
     var sheet by remember { mutableStateOf<Sheet?>(null) }
     var mods by remember(keyBarShift, keyBarAlt) { mutableStateOf(KeyModifiers()) }
-    var link by remember { mutableStateOf<String?>(null) }
+    var link by remember { mutableStateOf<TerminalLink?>(null) }
     var rename by remember { mutableStateOf<Rename?>(null) }
     var confirm by remember { mutableStateOf<Confirm?>(null) }
     var pendingServerAction by remember { mutableStateOf<ServerAction?>(null) }
@@ -725,16 +727,24 @@ internal fun TermScreen(
         }
     }
 
-    link?.let { url ->
+    link?.let { pressed ->
+        val leafOpen = state.serverActions.firstOrNull { it.name == "leaf_open" }
+        val leafTarget = when (pressed) {
+            is TerminalLink.Web -> pressed.url
+            is TerminalLink.File -> TerminalLinks.resolvePath(pressed.path, state.pwd)
+        }
         LinkSheet(
-            url = url,
+            link = pressed,
             onDismiss = { link = null },
-            onOpen = { openLink(context, url, copied = R.string.toast_link_copied) },
+            onOpen = { openLink(context, pressed.text, copied = R.string.toast_link_copied) },
             onCopy = {
-                clipboardSet(context, url)
+                clipboardSet(context, pressed.text)
                 toast(context, context.getString(R.string.toast_copied))
             },
-            onShare = { shareText(context, url) },
+            onShare = { shareText(context, pressed.text) },
+            onOpenInLeaf = leafOpen?.let { action ->
+                { onAct { runServerAction(action, mapOf("target" to leafTarget)) } }
+            },
         )
     }
 

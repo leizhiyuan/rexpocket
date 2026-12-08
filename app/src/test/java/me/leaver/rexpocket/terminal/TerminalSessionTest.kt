@@ -124,12 +124,12 @@ class TerminalSessionTest {
     fun aLinkPrintedAcrossWrappedRowsIsOneLinkWithoutItsTrailingPunctuation() {
         val frame = terminal(20, 4, "see https://example.com/a/b?q=1 (docs).").frameOf()
 
-        assertEquals("https://example.com/a/b?q=1", TerminalLinks.urlAt(frame, 5, 0))
+        assertEquals(TerminalLink.Web("https://example.com/a/b?q=1"), TerminalLinks.targetAt(frame, 5, 0))
         // The part of the address that wrapped onto the second row is still that address.
-        assertEquals("https://example.com/a/b?q=1", TerminalLinks.urlAt(frame, 3, 1))
-        assertNull("plain text is not a link", TerminalLinks.urlAt(frame, 1, 0))
-        assertNull("nor is what follows it", TerminalLinks.urlAt(frame, 12, 1))
-        assertNull("nor is the full stop after the bracket", TerminalLinks.urlAt(frame, 18, 1))
+        assertEquals(TerminalLink.Web("https://example.com/a/b?q=1"), TerminalLinks.targetAt(frame, 3, 1))
+        assertNull("plain text is not a link", TerminalLinks.targetAt(frame, 1, 0))
+        assertNull("nor is what follows it", TerminalLinks.targetAt(frame, 12, 1))
+        assertNull("nor is the full stop after the bracket", TerminalLinks.targetAt(frame, 18, 1))
     }
 
     @Test
@@ -150,6 +150,29 @@ class TerminalSessionTest {
         assertFalse(frame.hasLink(frame.index(8, 0)))
         assertEquals("https://example.com/set", session.hyperlinkAt(2, 0))
         assertNull(session.hyperlinkAt(8, 0))
+    }
+
+    @Test
+    fun markdownAndFileHyperlinksAreDetectedAndResolved() {
+        val session = terminal(
+            60,
+            4,
+            "read \u001b]8;;file:///tmp/my%20notes.md#L10-L20\u001b\\notes.md\u001b]8;;\u001b\\ and docs/plan.md:42 or foo.kt",
+        )
+        val frame = session.frameOf()
+
+        assertEquals(
+            TerminalLink.File("/tmp/my notes.md"),
+            session.hyperlinkAt(6, 0)?.let(TerminalLinks::hyperlinkTarget),
+        )
+        assertEquals(TerminalLink.File("docs/plan.md"), TerminalLinks.targetAt(frame, 20, 0))
+        assertNull("non-document source files stay word-selectable", TerminalLinks.targetAt(frame, 39, 0))
+        val nested = terminal(60, 2, "open /Users/alice/docs/guide.md#L10 here").frameOf()
+        assertEquals(TerminalLink.File("/Users/alice/docs/guide.md"), TerminalLinks.targetAt(nested, 18, 0))
+        assertEquals("/work/repo/docs/plan.md", TerminalLinks.resolvePath("docs/plan.md:42", "/work/repo"))
+        assertEquals("/docs/plan.md", TerminalLinks.resolvePath("docs/plan.md", "/"))
+        assertEquals("/abs/README.md", TerminalLinks.resolvePath("/abs/README.md#L5", "/work/repo"))
+        assertEquals("~/notes.md", TerminalLinks.resolvePath("~/notes.md", "/work/repo"))
     }
 
     @Test

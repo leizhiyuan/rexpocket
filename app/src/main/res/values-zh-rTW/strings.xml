@@ -307,4 +307,5 @@
     <string name="prompt_submit">送出</string>
     <string name="prompt_confirm_count">確認（%1$d）</string>
     <string name="prompt_empty">沒有可選項</string>
+    <string name="link_open_in_leaf">在 Leaf 中開啟</string>
 </resources>

@@ -489,4 +489,147 @@ class ServerActionsTest {
             }
         }
     }
+
+    @Test
+    fun serverActionSpawningSplitSwitchesPhonePlaceToNewPane() = runBlocking {
+        val viewRevision = AtomicInteger(1)
+        val hasLeafSplit = AtomicInteger(0)
+        val seq = AtomicInteger(10)
+
+        fun buildView(): JSONObject {
+            val blocks = JSONArray().put(JSONObject().put("block_id", "b1").put("label", "agent"))
+            var focused = "b1"
+            if (hasLeafSplit.get() > 0) {
+                blocks.put(JSONObject().put("block_id", "b2").put("label", "README.md"))
+                focused = "b2"
+            }
+            return JSONObject()
+                .put("revision", viewRevision.get())
+                .put("session_id", "s1")
+                .put("label", "work")
+                .put("active_window_id", "w1")
+                .put(
+                    "windows",
+                    JSONArray().put(
+                        JSONObject()
+                            .put("window_id", "w1")
+                            .put("label", "shell")
+                            .put("focused_block_id", focused)
+                            .put("layers", JSONArray().put(JSONObject().put("blocks", blocks))),
+                    ),
+                )
+        }
+
+        MockWebServer().use { server ->
+            val listener = object : WebSocketListener() {
+                override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+                    webSocket.close(code, reason)
+                }
+
+                override fun onMessage(webSocket: WebSocket, text: String) {
+                    val msg = JSONObject(text)
+                    if (msg.getString("type") == "hello") {
+                        webSocket.send(
+                            JSONObject()
+                                .put("type", "welcome")
+                                .put("protocol", "rex.control.v1")
+                                .put("api_revision", SERVER_ACTIONS_API_REVISION)
+                                .put("limits", JSONObject().put("max_message_bytes", 1_048_576))
+                                .put("client", JSONObject().put("id", "client:test"))
+                                .toString(),
+                        )
+                        return
+                    }
+                    val id = msg.getString("id")
+                    val method = msg.getString("method")
+                    val response = JSONObject().put("type", "response").put("id", id).put("seq", seq.get())
+                    when (method) {
+                        "session.bootstrap" -> {
+                            response.put(
+                                "payload",
+                                JSONObject()
+                                    .put("attach_all", JSONObject().put("sessions", JSONArray().put(JSONObject().put("session_id", "s1").put("label", "work"))))
+                                    .put(
+                                        "selected_session",
+                                        JSONObject()
+                                            .put("session", JSONObject().put("session_id", "s1").put("label", "work"))
+                                            .put("view", buildView()),
+                                    ),
+                            )
+                        }
+                        "session.view" -> response.put("payload", buildView())
+                        "client.keymap" -> {
+                            response.put(
+                                "payload",
+                                JSONObject()
+                                    .put("bindings", JSONArray())
+                                    .put("diagnostics", JSONArray())
+                                    .put(
+                                        "actions",
+                                        JSONArray().put(
+                                            JSONObject()
+                                                .put("name", "leaf_open")
+                                                .put("kind", "lua")
+                                                .put("title", "Leaf: Open Document…")
+                                                .put("category", "Leaf"),
+                                        ),
+                                    )
+                                    .put("config", JSONObject().put("hash", "h1").put("instance_id", "i1")),
+                            )
+                        }
+                        "client.action" -> {
+                            response.put("payload", JSONObject().put("client_actions", JSONArray()))
+                            webSocket.send(response.toString())
+                            // Simulate detached `leaf rex place` opening a split shortly after client.action returns.
+                            hasLeafSplit.set(1)
+                            val rev = viewRevision.incrementAndGet()
+                            webSocket.send(
+                                JSONObject()
+                                    .put("type", "event")
+                                    .put("seq", seq.incrementAndGet())
+                                    .put(
+                                        "payload",
+                                        JSONObject()
+                                            .put("type", "session_event")
+                                            .put(
+                                                "payload",
+                                                JSONObject()
+                                                    .put("session_id", "s1")
+                                                    .put(
+                                                        "event",
+                                                        JSONObject()
+                                                            .put("type", "session_view_changed")
+                                                            .put("payload", JSONObject().put("revision", rev)),
+                                                    ),
+                                            ),
+                                    )
+                                    .toString(),
+                            )
+                            return
+                        }
+                        else -> response.put("payload", JSONObject())
+                    }
+                    webSocket.send(response.toString())
+                }
+            }
+            server.enqueue(MockResponse().withWebSocketUpgrade(listener).setHeader("Sec-WebSocket-Protocol", "rex.control.v1"))
+            val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+            val session = PocketSession(Endpoint(server.hostName, server.port, plaintext = true))
+            try {
+                withTimeout(10_000) {
+                    session.start(scope)
+                    session.awaitReady()
+                    // Pin phone's place to b1 before invoking Leaf, as happens during normal use.
+                    session.focusBlock("b1")
+                    val actions = session.state.first { it.serverActions.isNotEmpty() }.serverActions
+                    session.runServerAction(actions.first(), mapOf("target" to "README.md"))
+                    val switched = session.state.first { it.view?.focusedBlock()?.id == "b2" }
+                    assertEquals("b2", switched.view?.focusedBlock()?.id)
+                }
+            } finally {
+                session.stop()
+                scope.cancel()
+            }
+        }
+    }
 }

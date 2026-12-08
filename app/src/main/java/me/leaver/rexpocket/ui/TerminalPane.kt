@@ -68,7 +68,7 @@ internal fun TerminalPane(
      */
     onTyped: (ByteArray, () -> Unit) -> Boolean = { _, _ -> false },
     /** A link the user long-pressed in the pane: a hyperlink the program set, or a URL in its text. */
-    onLink: (String) -> Unit = {},
+    onLink: (me.leaver.rexpocket.terminal.TerminalLink) -> Unit = {},
     onSession: (TerminalSession?) -> Unit = {},
     /** The pane's editor, which is what raises and drops the keyboard for it. */
     onKeyboard: (TerminalImeView?) -> Unit = {},

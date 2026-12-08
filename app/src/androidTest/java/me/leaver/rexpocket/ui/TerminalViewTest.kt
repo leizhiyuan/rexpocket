@@ -189,7 +189,7 @@ class TerminalViewTest {
     fun aLongPressOnAnAddressOffersItInsteadOfSelecting() {
         feed("open https://example.com/pull/7 now")
         var link: String? = null
-        onMain { view.onLink = { link = it } }
+        onMain { view.onLink = { link = it.text } }
 
         longPress(x = 12f * 8, y = 10f)
 

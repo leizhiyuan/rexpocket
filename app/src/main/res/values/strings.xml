@@ -311,4 +311,5 @@
     <string name="prompt_submit">Submit</string>
     <string name="prompt_confirm_count">Confirm (%1$d)</string>
     <string name="prompt_empty">No choices available</string>
+    <string name="link_open_in_leaf">Open in Leaf</string>
 </resources>

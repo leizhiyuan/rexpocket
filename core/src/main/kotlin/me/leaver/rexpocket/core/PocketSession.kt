@@ -190,6 +190,11 @@ class PocketSession(
      */
     private val places = java.util.concurrent.ConcurrentHashMap<String, String>()
 
+    private class PendingActionFocus(val existingBlocks: Set<String>, val expiresAtNanos: Long? = null)
+
+    /** Tracks a server action in flight (or just finished) so a pane it spawns becomes the phone's place. */
+    private val pendingActionFocus = java.util.concurrent.ConcurrentHashMap<String, PendingActionFocus>()
+
     private class StatusReadUpdates {
         val events = mutableSetOf<String>()
         val programRecordIds = mutableSetOf<String>()
@@ -922,6 +927,7 @@ class PocketSession(
                 // A new control connection is a new client to Rex: the old owners name the old one.
                 paneOwners.reset()
                 clearAllPrompts()
+                pendingActionFocus.clear()
                 keymapHash = null
                 keymapInstanceId = null
                 _state.update {
@@ -1127,9 +1133,26 @@ class PocketSession(
         if (action.kind == ServerActionKind.Lua) {
             ownership.withLock { possibleScriptClaims = true }
         }
+        val focusToken = sid?.let { id ->
+            val existing = st.views[id]?.allBlocks()?.mapTo(HashSet()) { it.id }.orEmpty()
+            PendingActionFocus(existing).also { pendingActionFocus[id] = it }
+        }
+        var succeeded = false
         try {
             client.call("client.action", payload, timeoutMs = SERVER_ACTION_TIMEOUT_MS)
+            succeeded = true
         } finally {
+            if (sid != null && focusToken != null) {
+                if (succeeded) {
+                    pendingActionFocus.replace(
+                        sid,
+                        focusToken,
+                        PendingActionFocus(focusToken.existingBlocks, System.nanoTime() + ACTION_FOCUS_WINDOW_NS),
+                    )
+                } else {
+                    pendingActionFocus.remove(sid, focusToken)
+                }
+            }
             if (action.kind == ServerActionKind.Lua && clientRef.get() === client) {
                 withContext(NonCancellable) {
                     ownership.withLock { possibleScriptClaims = true }
@@ -1391,6 +1414,7 @@ class PocketSession(
             )
         }
         places.remove(id)
+        pendingActionFocus.remove(id)
         forgetRemovedBlocks(removed)
     }
 
@@ -1456,6 +1480,22 @@ class PocketSession(
         if (previous != null && fromRex.revision < previous.revision) return
         if (state.value.sessions.none { it.id == fromRex.sessionId }) return
         if (fromRex.allBlocks().any { it.id !in statusRead }) statusWake.trySend(Unit)
+        // If a server action just spawned a new pane in this session (e.g. Leaf opening beside),
+        // switch the phone's place to that new pane without disturbing normal desktop focus isolation.
+        val pendingFocus = pendingActionFocus[fromRex.sessionId]
+        if (pendingFocus != null) {
+            if (pendingFocus.expiresAtNanos?.let { System.nanoTime() - it > 0L } == true) {
+                pendingActionFocus.remove(fromRex.sessionId, pendingFocus)
+            } else {
+                val allIds = fromRex.allBlocks().map { it.id }
+                val created = fromRex.focusedBlock()?.id?.takeIf { it !in pendingFocus.existingBlocks }
+                    ?: allIds.firstOrNull { it !in pendingFocus.existingBlocks }
+                if (created != null) {
+                    places[fromRex.sessionId] = created
+                    pendingActionFocus.remove(fromRex.sessionId, pendingFocus)
+                }
+            }
+        }
         // A pane the phone was on that has closed gives the place back to Rex's choice.
         val place = places[fromRex.sessionId]
         if (place != null && fromRex.allBlocks().none { it.id == place }) places.remove(fromRex.sessionId)
@@ -2091,6 +2131,9 @@ private const val LIVENESS_MS = 4_000L
 
 /** How long a `client.action` may wait while a user answers a `rex.ui` prompt (default 300s + action limit). */
 private const val SERVER_ACTION_TIMEOUT_MS = 360_000L
+
+/** Grace window after a server action finishes to follow a detached pane split (such as `leaf rex place`). */
+private const val ACTION_FOCUS_WINDOW_NS = 3_000_000_000L
 
 private fun String.firstCodePoint(): Int =
     if (isEmpty()) 0 else codePointAt(0)
