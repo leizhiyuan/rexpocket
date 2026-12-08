@@ -81,9 +81,14 @@ data class PocketState(
     val released: Boolean = false,
     /** Pane status RPCs that completed for this control connection, including empty status. */
     val statusKnown: Set<String> = emptySet(),
+    /** Palette-visible actions exposed by the server (`client.keymap`), such as Lua plugins like Leaf. */
+    val serverActions: List<ServerAction> = emptyList(),
+    /** Open `rex.ui` prompts waiting for an answer from this or another connected Rex app. */
+    val pendingPrompts: List<ServerPrompt> = emptyList(),
 ) {
     val workingDirectory: WorkingDirectory? get() = view?.focusedBlock()?.id?.let { directories[it] }
     val pwd: String? get() = workingDirectory?.path
+    val pendingPrompt: ServerPrompt? get() = pendingPrompts.firstOrNull()
 }
 
 /**
@@ -149,6 +154,11 @@ class PocketSession(
     private val attachSequences = mutableMapOf<String, Long>()
     private var listSequence: Long? = null
 
+    private val keymapMutex = Mutex()
+    @Volatile private var keymapHash: String? = null
+    @Volatile private var keymapInstanceId: String? = null
+    private val promptJobs = java.util.concurrent.ConcurrentHashMap<String, Job>()
+
     private fun covered(sid: String, seq: Long?, membership: Boolean = false): Boolean {
         if (seq == null) return false
         return (attachSequences[sid]?.let { seq <= it } == true) ||
@@ -179,6 +189,11 @@ class PocketSession(
      * place is its own; Rex's focus is left to the desktop.
      */
     private val places = java.util.concurrent.ConcurrentHashMap<String, String>()
+
+    private class PendingActionFocus(val existingBlocks: Set<String>, val expiresAtNanos: Long? = null)
+
+    /** Tracks a server action in flight (or just finished) so a pane it spawns becomes the phone's place. */
+    private val pendingActionFocus = java.util.concurrent.ConcurrentHashMap<String, PendingActionFocus>()
 
     private class StatusReadUpdates {
         val events = mutableSetOf<String>()
@@ -911,14 +926,20 @@ class PocketSession(
                 reportedDuringRead.clear()
                 // A new control connection is a new client to Rex: the old owners name the old one.
                 paneOwners.reset()
+                clearAllPrompts()
+                pendingActionFocus.clear()
+                keymapHash = null
+                keymapInstanceId = null
                 _state.update {
                     it.copy(clientId = welcome.clientId, resumed = welcome.resumed,
                         view = null, views = emptyMap(), blockStatus = emptyMap(),
                         directories = emptyMap(), programs = emptyMap(), titles = emptyMap(),
-                        statusKnown = emptySet(), owning = false)
+                        statusKnown = emptySet(), owning = false,
+                        serverActions = emptyList(), pendingPrompts = emptyList())
                 }
             }
             coroutineScope {
+                val connScope = this
                 val bootstrapped = CompletableDeferred<Long?>()
                 launch(start = CoroutineStart.UNDISPATCHED) {
                     client.events.collect { event ->
@@ -931,7 +952,7 @@ class PocketSession(
                         try {
                             structure.withLock {
                                 requireCurrent(client)
-                                onEvent(client, event.payload, event.sequence)
+                                onEvent(client, connScope, event.payload, event.sequence)
                             }
                         } catch (e: CancellationException) {
                             throw e
@@ -961,13 +982,18 @@ class PocketSession(
                 // Framing a long transcript includes JSON escaping and UTF-8 sizing.
                 launch(Dispatchers.Default) { inputLoop(client) }
                 launch { loadSessionViews(_state.value.sessions.map { it.id }, skip = _state.value.activeSessionId) }
+                launch { refreshKeymap(client, force = true) }
                 launch { statusLoop() }
                 val cause = client.awaitClosed()
                 throw ConnectionDroppedException(cause?.message ?: "Control connection dropped", cause)
             }
         } finally {
             attached.value = false
-            _state.update { if (it.phase == Phase.Live) it.copy(phase = Phase.Reconnecting, owning = false) else it }
+            clearAllPrompts()
+            _state.update {
+                val nextPhase = if (it.phase == Phase.Live) Phase.Reconnecting else it.phase
+                it.copy(phase = nextPhase, owning = false, pendingPrompts = emptyList())
+            }
             withContext(NonCancellable) {
                 try {
                     ownership.withLock { releaseAllClaims(client, keepSession = null) }
@@ -1034,7 +1060,7 @@ class PocketSession(
     }
 
     /** Caller holds structure; all structural events are consumed in wire order. */
-    private suspend fun onEvent(client: RexClient, event: JSONObject, seq: Long?) {
+    private suspend fun onEvent(client: RexClient, connScope: CoroutineScope, event: JSONObject, seq: Long?) {
         when (event.optString("type")) {
             "session_created" -> {
                 val session = event.optJSONObject("payload")?.optJSONObject("session") ?: return
@@ -1055,6 +1081,26 @@ class PocketSession(
             "session_moved" -> {
                 if (seq == null || listSequence?.let { seq > it } != false) refreshSessionListLocked(client)
             }
+            "keymap_changed" -> {
+                val hash = event.optJSONObject("payload")?.optNullableString("hash")
+                if (hash == null || hash != keymapHash) {
+                    connScope.launch { refreshKeymap(client) }
+                }
+            }
+            "event_dropped" -> {
+                val droppedType = event.optJSONObject("payload")?.optNullableString("event_type")
+                if (droppedType == "keymap_changed") {
+                    connScope.launch { refreshKeymap(client, force = true) }
+                }
+            }
+            "client_prompt_requested" -> {
+                val payload = event.optJSONObject("payload") ?: return
+                onPromptRequested(client, connScope, payload)
+            }
+            "client_prompt_ended" -> {
+                val callId = event.optJSONObject("payload")?.optNullableString("call_id") ?: return
+                removePrompt(callId)
+            }
             "session_event" -> {
                 val payload = event.optJSONObject("payload") ?: return
                 val sid = payload.optNullableString("session_id") ?: return
@@ -1062,6 +1108,155 @@ class PocketSession(
                 onSessionEvent(client, sid, inner, seq)
             }
         }
+    }
+
+    /**
+     * Runs a server-provided action (Lua `rex.action` from `init.lua` or a titled block action)
+     * from the command palette. Interactive actions may wait on `rex.ui` prompts for several
+     * minutes, so this uses a generous RPC timeout.
+     */
+    suspend fun runServerAction(action: ServerAction, args: Map<String, String> = emptyMap()) {
+        val client = liveClient()
+        val st = _state.value
+        val sid = st.activeSessionId
+        val blockId = sid?.let { id -> st.view?.takeIf { it.sessionId == id }?.focusedBlock()?.id }
+        val payload = JSONObject()
+            .put("action", action.name)
+            .put("origin", "palette")
+        if (sid != null) payload.put("session_id", sid)
+        if (sid != null && blockId != null) payload.put("block_id", blockId)
+        if (action.kind != ServerActionKind.Block && args.isNotEmpty()) {
+            val argsJson = JSONObject()
+            for ((k, v) in args) argsJson.put(k, v)
+            payload.put("args", argsJson)
+        }
+        if (action.kind == ServerActionKind.Lua) {
+            ownership.withLock { possibleScriptClaims = true }
+        }
+        val focusToken = sid?.let { id ->
+            val existing = st.views[id]?.allBlocks()?.mapTo(HashSet()) { it.id }.orEmpty()
+            PendingActionFocus(existing).also { pendingActionFocus[id] = it }
+        }
+        var succeeded = false
+        try {
+            client.call("client.action", payload, timeoutMs = SERVER_ACTION_TIMEOUT_MS)
+            succeeded = true
+        } finally {
+            if (sid != null && focusToken != null) {
+                if (succeeded) {
+                    pendingActionFocus.replace(
+                        sid,
+                        focusToken,
+                        PendingActionFocus(focusToken.existingBlocks, System.nanoTime() + ACTION_FOCUS_WINDOW_NS),
+                    )
+                } else {
+                    pendingActionFocus.remove(sid, focusToken)
+                }
+            }
+            if (action.kind == ServerActionKind.Lua && clientRef.get() === client) {
+                withContext(NonCancellable) {
+                    ownership.withLock { possibleScriptClaims = true }
+                }
+            }
+        }
+        requireCurrent(client)
+    }
+
+    /**
+     * Answers an open `client_prompt_requested` prompt with `client.reply`. A `not_found` reply
+     * is ignored because another connected Rex app or a timeout may have closed the prompt first.
+     */
+    suspend fun replyPrompt(callId: String, reply: PromptReply) {
+        removePrompt(callId)
+        val client = liveClient()
+        // Resuming a paused Lua action may create new claims after a mid-prompt sweep.
+        ownership.withLock { possibleScriptClaims = true }
+        val payload = JSONObject()
+            .put("call_id", callId)
+            .put("result", reply.toJson())
+        try {
+            client.call("client.reply", payload)
+        } catch (e: RexCallException) {
+            if (e.code != "not_found") throw e
+        }
+    }
+
+    private suspend fun refreshKeymap(client: RexClient, force: Boolean = false) {
+        if ((client.welcome?.apiRevision ?: 0) < SERVER_ACTIONS_API_REVISION) return
+        keymapMutex.withLock {
+            if (clientRef.get() !== client || !attached.value) return
+            val response = try {
+                client.call("client.keymap", JSONObject().put("server_actions", "all"))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // Older Rex servers do not expose `client.keymap`; keep the connection live without it.
+                trace("client.keymap unavailable: ${e.message}")
+                return
+            }
+            if (clientRef.get() !== client) return
+            val snapshot = parseKeymapSnapshot(response)
+            if (!force && snapshot.hash.isNotEmpty() &&
+                snapshot.hash == keymapHash && snapshot.instanceId == keymapInstanceId) {
+                return
+            }
+            keymapHash = snapshot.hash.takeIf { it.isNotEmpty() }
+            keymapInstanceId = snapshot.instanceId.takeIf { it.isNotEmpty() }
+            _state.update { it.copy(serverActions = snapshot.actions) }
+        }
+    }
+
+    private fun onPromptRequested(client: RexClient, connScope: CoroutineScope, payload: JSONObject) {
+        when (val parsed = parseServerPrompt(payload)) {
+            is ParsedPrompt.Supported -> {
+                val prompt = parsed.prompt
+                _state.update { st ->
+                    if (st.pendingPrompts.any { it.callId == prompt.callId }) st
+                    else st.copy(pendingPrompts = st.pendingPrompts + prompt)
+                }
+                promptJobs.remove(prompt.callId)?.cancel()
+                promptJobs[prompt.callId] = connScope.launch {
+                    delay(prompt.timeoutMs)
+                    removePrompt(prompt.callId)
+                }
+            }
+            is ParsedPrompt.Unsupported -> {
+                connScope.launch {
+                    try {
+                        client.call(
+                            "client.reply",
+                            JSONObject()
+                                .put("call_id", parsed.callId)
+                                .put(
+                                    "error",
+                                    JSONObject()
+                                        .put("code", "not_supported")
+                                        .put("message", "Unsupported prompt kind: ${parsed.kind}"),
+                                ),
+                        )
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        trace("client.reply not_supported failed: ${e.message}")
+                    }
+                }
+            }
+            ParsedPrompt.Invalid -> Unit
+        }
+    }
+
+    private fun removePrompt(callId: String) {
+        promptJobs.remove(callId)?.cancel()
+        _state.update { st ->
+            if (st.pendingPrompts.none { it.callId == callId }) st
+            else st.copy(pendingPrompts = st.pendingPrompts.filterNot { it.callId == callId })
+        }
+    }
+
+    private fun clearAllPrompts() {
+        val jobs = promptJobs.values.toList()
+        promptJobs.clear()
+        jobs.forEach { it.cancel() }
     }
 
     private suspend fun onSessionEvent(client: RexClient, sid: String, event: JSONObject, seq: Long?) {
@@ -1219,6 +1414,7 @@ class PocketSession(
             )
         }
         places.remove(id)
+        pendingActionFocus.remove(id)
         forgetRemovedBlocks(removed)
     }
 
@@ -1284,6 +1480,22 @@ class PocketSession(
         if (previous != null && fromRex.revision < previous.revision) return
         if (state.value.sessions.none { it.id == fromRex.sessionId }) return
         if (fromRex.allBlocks().any { it.id !in statusRead }) statusWake.trySend(Unit)
+        // If a server action just spawned a new pane in this session (e.g. Leaf opening beside),
+        // switch the phone's place to that new pane without disturbing normal desktop focus isolation.
+        val pendingFocus = pendingActionFocus[fromRex.sessionId]
+        if (pendingFocus != null) {
+            if (pendingFocus.expiresAtNanos?.let { System.nanoTime() - it > 0L } == true) {
+                pendingActionFocus.remove(fromRex.sessionId, pendingFocus)
+            } else {
+                val allIds = fromRex.allBlocks().map { it.id }
+                val created = fromRex.focusedBlock()?.id?.takeIf { it !in pendingFocus.existingBlocks }
+                    ?: allIds.firstOrNull { it !in pendingFocus.existingBlocks }
+                if (created != null) {
+                    places[fromRex.sessionId] = created
+                    pendingActionFocus.remove(fromRex.sessionId, pendingFocus)
+                }
+            }
+        }
         // A pane the phone was on that has closed gives the place back to Rex's choice.
         val place = places[fromRex.sessionId]
         if (place != null && fromRex.allBlocks().none { it.id == place }) places.remove(fromRex.sessionId)
@@ -1916,6 +2128,12 @@ private const val PANE_RETRY_MAX_MS = 5_000L
  * half-minute a dead socket takes to be noticed otherwise.
  */
 private const val LIVENESS_MS = 4_000L
+
+/** How long a `client.action` may wait while a user answers a `rex.ui` prompt (default 300s + action limit). */
+private const val SERVER_ACTION_TIMEOUT_MS = 360_000L
+
+/** Grace window after a server action finishes to follow a detached pane split (such as `leaf rex place`). */
+private const val ACTION_FOCUS_WINDOW_NS = 3_000_000_000L
 
 private fun String.firstCodePoint(): Int =
     if (isEmpty()) 0 else codePointAt(0)

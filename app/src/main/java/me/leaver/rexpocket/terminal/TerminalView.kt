@@ -90,8 +90,8 @@ internal class TerminalView(context: Context) : View(context) {
     /** The size the user pinched to, in sp. */
     var onFontSizeChanged: ((Float) -> Unit)? = null
 
-    /** A web link the user long-pressed. */
-    var onLink: ((String) -> Unit)? = null
+    /** A web link or document path the user long-pressed. */
+    var onLink: ((TerminalLink) -> Unit)? = null
 
     /** A tap that was not the start of anything else. */
     var onTap: (() -> Unit)? = null
@@ -644,8 +644,9 @@ internal class TerminalView(context: Context) : View(context) {
         val active = session ?: return
         val frame = currentFrame() ?: return
         val (column, row) = cellAt(e.x, e.y)
-        // An agent prints the pull requests and sign-in pages it wants opened: offer them rather than their text.
-        val url = active.hyperlinkAt(column, row)?.let(TerminalLinks::webUrl) ?: TerminalLinks.urlAt(frame, column, row)
+        // An agent prints links and document paths it wants opened: offer them rather than word selection.
+        val url = active.hyperlinkAt(column, row)?.let(TerminalLinks::hyperlinkTarget)
+            ?: TerminalLinks.targetAt(frame, column, row)
         performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
         if (url != null) {
             onLink?.invoke(url)

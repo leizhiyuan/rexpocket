@@ -81,6 +81,8 @@ import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
+import me.leaver.rexpocket.terminal.TerminalLink
+import me.leaver.rexpocket.terminal.TerminalLinks
 import me.leaver.rexpocket.terminal.TerminalSession
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -97,6 +99,8 @@ import me.leaver.rexpocket.core.PocketState
 import me.leaver.rexpocket.core.ProgramMark
 import me.leaver.rexpocket.core.programMark
 import me.leaver.rexpocket.core.ProgramRecord
+import me.leaver.rexpocket.core.ServerAction
+import me.leaver.rexpocket.core.ServerActionKind
 import me.leaver.rexpocket.core.SessionView
 import me.leaver.rexpocket.core.TerminalFeed
 import me.leaver.rexpocket.core.UploadPhase
@@ -192,9 +196,10 @@ internal fun TermScreen(
     }
     var sheet by remember { mutableStateOf<Sheet?>(null) }
     var mods by remember(keyBarShift, keyBarAlt) { mutableStateOf(KeyModifiers()) }
-    var link by remember { mutableStateOf<String?>(null) }
+    var link by remember { mutableStateOf<TerminalLink?>(null) }
     var rename by remember { mutableStateOf<Rename?>(null) }
     var confirm by remember { mutableStateOf<Confirm?>(null) }
+    var pendingServerAction by remember { mutableStateOf<ServerAction?>(null) }
     var termSession by remember { mutableStateOf<TerminalSession?>(null) }
     var composeOpen by remember { mutableStateOf(false) }
     var composeDraft by remember { mutableStateOf("") }
@@ -650,6 +655,23 @@ internal fun TermScreen(
                 if (onOpenSettings != null) {
                     add(PaletteCommand(termGroup, stringResource(R.string.settings), icon = R.drawable.ic_settings, keywords = "settings preferences theme font keyboard") { onOpenSettings() })
                 }
+                state.serverActions.forEach { action ->
+                    add(
+                        PaletteCommand(
+                            group = action.category,
+                            label = action.title,
+                            subtitle = action.description,
+                            icon = if (action.kind == ServerActionKind.Block) R.drawable.ic_command else R.drawable.ic_bolt,
+                            keywords = "${action.name} ${action.keywords}",
+                        ) {
+                            if (action.requiredArgs.isEmpty()) {
+                                onAct { runServerAction(action) }
+                            } else {
+                                pendingServerAction = action
+                            }
+                        },
+                    )
+                }
             }
             CommandPaletteSheet(
                 commands = commands,
@@ -705,16 +727,24 @@ internal fun TermScreen(
         }
     }
 
-    link?.let { url ->
+    link?.let { pressed ->
+        val leafOpen = state.serverActions.firstOrNull { it.name == "leaf_open" }
+        val leafTarget = when (pressed) {
+            is TerminalLink.Web -> pressed.url
+            is TerminalLink.File -> TerminalLinks.resolvePath(pressed.path, state.pwd)
+        }
         LinkSheet(
-            url = url,
+            link = pressed,
             onDismiss = { link = null },
-            onOpen = { openLink(context, url, copied = R.string.toast_link_copied) },
+            onOpen = { openLink(context, pressed.text, copied = R.string.toast_link_copied) },
             onCopy = {
-                clipboardSet(context, url)
+                clipboardSet(context, pressed.text)
                 toast(context, context.getString(R.string.toast_copied))
             },
-            onShare = { shareText(context, url) },
+            onShare = { shareText(context, pressed.text) },
+            onOpenInLeaf = leafOpen?.let { action ->
+                { onAct { runServerAction(action, mapOf("target" to leafTarget)) } }
+            },
         )
     }
 
@@ -804,6 +834,58 @@ internal fun TermScreen(
             },
             dismissButton = {
                 TextButton(onClick = { confirm = null }) { Text(stringResource(R.string.action_cancel), color = Colors.muted) }
+            },
+        )
+    }
+
+    pendingServerAction?.let { action ->
+        var values by remember(action.name) {
+            mutableStateOf(action.requiredArgs.associate { it.name to "" })
+        }
+        val ready = action.requiredArgs.all { !values[it.name].isNullOrBlank() }
+        AlertDialog(
+            onDismissRequest = { pendingServerAction = null },
+            containerColor = Colors.surface,
+            title = { Text(action.title, color = Colors.ink) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    action.requiredArgs.forEachIndexed { index, arg ->
+                        Field(
+                            hint = arg.name,
+                            value = values[arg.name].orEmpty(),
+                            autoFocus = index == 0,
+                        ) { next ->
+                            values = values + (arg.name to next)
+                        }
+                        if (!arg.description.isNullOrBlank()) {
+                            Text(
+                                arg.description.orEmpty(),
+                                color = Colors.muted,
+                                fontSize = TextStyles.label,
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = ready,
+                    onClick = {
+                        pendingServerAction = null
+                        val trimmed = values.mapValues { (_, v) -> v.trim() }
+                        onAct { runServerAction(action, trimmed) }
+                    },
+                ) {
+                    Text(
+                        stringResource(R.string.action_run),
+                        color = if (ready) Colors.accent else Colors.muted,
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingServerAction = null }) {
+                    Text(stringResource(R.string.action_cancel), color = Colors.muted)
+                }
             },
         )
     }

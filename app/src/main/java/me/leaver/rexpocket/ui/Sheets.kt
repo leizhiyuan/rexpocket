@@ -36,7 +36,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
 import me.leaver.rexpocket.core.PocketState
-import me.leaver.rexpocket.core.isWebLink
+import me.leaver.rexpocket.terminal.TerminalLink
 import me.leaver.rexpocket.R
 import kotlinx.coroutines.launch
 
@@ -70,16 +70,37 @@ internal fun SessionSheet(
 }
 
 /**
- * A link long-pressed in the pane: open it, copy it or share it. Only a web link can be opened; any
- * other address a program printed is still there to copy, but is not handed to another app.
+ * A link or document path long-pressed in the pane: web URLs can be opened in the browser, shared,
+ * or opened in Leaf; local document paths can be opened in Leaf (when available on the Rex server)
+ * or copied.
  */
 @Composable
-internal fun LinkSheet(url: String, onDismiss: () -> Unit, onOpen: () -> Unit, onCopy: () -> Unit, onShare: () -> Unit) {
-    ActionSheet(onDismiss = onDismiss, title = url) {
+internal fun LinkSheet(
+    link: TerminalLink,
+    onDismiss: () -> Unit,
+    onOpen: () -> Unit,
+    onCopy: () -> Unit,
+    onShare: () -> Unit,
+    onOpenInLeaf: (() -> Unit)? = null,
+) {
+    ActionSheet(onDismiss = onDismiss, title = link.text) {
         Group {
-            if (isWebLink(url)) SheetItem(stringResource(R.string.link_open), Colors.accent, icon = R.drawable.ic_open_in_new, onClick = onOpen)
-            SheetItem(stringResource(R.string.link_copy), icon = R.drawable.ic_copy, onClick = onCopy)
-            if (isWebLink(url)) SheetItem(stringResource(R.string.link_share), icon = R.drawable.ic_share, onClick = onShare)
+            when (link) {
+                is TerminalLink.File -> {
+                    if (onOpenInLeaf != null) {
+                        SheetItem(stringResource(R.string.link_open_in_leaf), Colors.accent, icon = R.drawable.ic_bolt, onClick = onOpenInLeaf)
+                    }
+                    SheetItem(stringResource(R.string.link_copy), icon = R.drawable.ic_copy, onClick = onCopy)
+                }
+                is TerminalLink.Web -> {
+                    SheetItem(stringResource(R.string.link_open), Colors.accent, icon = R.drawable.ic_open_in_new, onClick = onOpen)
+                    if (onOpenInLeaf != null) {
+                        SheetItem(stringResource(R.string.link_open_in_leaf), icon = R.drawable.ic_bolt, onClick = onOpenInLeaf)
+                    }
+                    SheetItem(stringResource(R.string.link_copy), icon = R.drawable.ic_copy, onClick = onCopy)
+                    SheetItem(stringResource(R.string.link_share), icon = R.drawable.ic_share, onClick = onShare)
+                }
+            }
         }
     }
 }

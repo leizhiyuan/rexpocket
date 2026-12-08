@@ -300,4 +300,12 @@
     <string name="rename_restore_default_hint">留空以恢复默认名称。</string>
     <string name="host_already_saved">“%1$s”已在主机列表中。</string>
     <string name="level_tab">标签页</string>
+    <string name="action_run">运行</string>
+    <string name="prompt_filter_placeholder">筛选…</string>
+    <string name="prompt_input_placeholder">输入内容…</string>
+    <string name="prompt_use_text">使用“%1$s”</string>
+    <string name="prompt_submit">提交</string>
+    <string name="prompt_confirm_count">确认（%1$d）</string>
+    <string name="prompt_empty">没有可选项</string>
+    <string name="link_open_in_leaf">在 Leaf 中打开</string>
 </resources>

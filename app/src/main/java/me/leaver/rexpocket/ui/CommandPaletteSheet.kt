@@ -51,6 +51,7 @@ import me.leaver.rexpocket.R
 internal data class PaletteCommand(
     val group: String,
     val label: String,
+    val subtitle: String? = null,
     val detail: String? = null,
     @DrawableRes val icon: Int,
     val danger: Boolean = false,
@@ -95,6 +96,7 @@ internal fun CommandPaletteSheet(
             commands.filter { cmd ->
                 cmd.label.lowercase().contains(needle) ||
                     cmd.group.lowercase().contains(needle) ||
+                    cmd.subtitle?.lowercase()?.contains(needle) == true ||
                     cmd.detail?.lowercase()?.contains(needle) == true ||
                     cmd.keywords.lowercase().contains(needle)
             }
@@ -237,19 +239,29 @@ private fun PaletteRow(cmd: PaletteCommand, onClick: () -> Unit) {
             .fillMaxWidth()
             .heightIn(min = 52.dp)
             .clickable(role = Role.Button, onClick = onClick)
-            .padding(horizontal = 16.dp),
+            .padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Glyph(cmd.icon, iconTint, size = 22.dp)
         Spacer(Modifier.width(16.dp))
-        Text(
-            cmd.label,
-            color = ink,
-            fontSize = TextStyles.body,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f),
-        )
+        Column(Modifier.weight(1f)) {
+            Text(
+                cmd.label,
+                color = ink,
+                fontSize = TextStyles.body,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (!cmd.subtitle.isNullOrBlank()) {
+                Text(
+                    cmd.subtitle,
+                    color = Colors.muted,
+                    fontSize = TextStyles.label,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
         if (!cmd.detail.isNullOrBlank()) {
             Spacer(Modifier.width(12.dp))
             Text(
