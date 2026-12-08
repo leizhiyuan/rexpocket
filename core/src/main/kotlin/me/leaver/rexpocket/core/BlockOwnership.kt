@@ -105,6 +105,7 @@ internal class BlockOwnership {
         released: Boolean,
         takeFromOthers: Boolean = true,
     ): OwnershipDecision {
+        if (pending == blockId) return OwnershipDecision.Idle
         if (owners[blockId] == me) return OwnershipDecision.Owned
         if (released) return OwnershipDecision.Idle
         if (!takeFromOthers && owners[blockId] != null) return OwnershipDecision.Yield
@@ -126,12 +127,9 @@ internal class BlockOwnership {
     ): OwnershipDecision {
         if (change.owner != null && change.owner != me) epoch++
         owners[blockId] = change.owner
-        if (change.owner == me) {
-            if (pending == blockId) pending = null
-            return OwnershipDecision.Owned
-        }
         // A claim for this pane is on the wire: its answer decides, not an older change.
         if (pending == blockId) return OwnershipDecision.Idle
+        if (change.owner == me) return OwnershipDecision.Owned
         if (!shown || released) return OwnershipDecision.Idle
         if (change.owner == null) {
             // Nobody owns it now. This is also how this phone's own disown comes back, and taking

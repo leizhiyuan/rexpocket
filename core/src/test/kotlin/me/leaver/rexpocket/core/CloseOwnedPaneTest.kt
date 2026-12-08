@@ -202,6 +202,88 @@ class CloseOwnedPaneTest {
     }
 
     @Test
+    fun ownerEventBeforeOwnReplyDoesNotMarkThePaneOwnedTooEarly(): Unit = runBlocking {
+        FakeRexForClose(sendBlockClosedEvent = true, holdOwnReplyAfterOwnerEvent = true).use { rex ->
+            val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+            val session = PocketSession(rex.endpoint)
+            try {
+                session.start(scope)
+                withTimeout(5_000) { session.awaitReady() }
+                withTimeout(5_000) { session.state.first { "block:1" in it.statusKnown } }
+                val watch = scope.launch { session.watchPane("block:1").collect { } }
+                val reply = withTimeout(5_000) { rex.heldOwnReply.await() }
+                withTimeout(5_000) {
+                    session.state.first {
+                        it.view?.allBlocks()?.firstOrNull { block -> block.id == "block:1" }?.owner == "client:test"
+                    }
+                }
+                // A later event proves the owner change above reached the claim before the reply.
+                rex.reportProgramStatus("session:1", "block:1", "working")
+                withTimeout(5_000) {
+                    session.state.first { it.blockStatus["block:1"]?.state == "working" }
+                }
+                assertFalse("the claim is not answered yet", session.state.value.owning)
+
+                reply()
+                withTimeout(5_000) { session.state.first { it.owning } }
+
+                watch.cancelAndJoin()
+                session.deactivateTerminal()
+                assertNull(rex.ownerOf("block:1"))
+                assertEquals(Phase.Live, session.state.value.phase)
+                assertEquals(1, rex.controlConnectionCount.get())
+            } finally {
+                session.stop()
+                scope.cancel()
+            }
+        }
+    }
+
+    @Test
+    fun aDesktopTakeBeforeTheOwnReplyMakesThePhoneYieldItsQueuedClaim(): Unit = runBlocking {
+        FakeRexForClose(sendBlockClosedEvent = true, holdOwnReplyAfterOwnerEvent = true).use { rex ->
+            val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+            val session = PocketSession(rex.endpoint)
+            try {
+                session.start(scope)
+                withTimeout(5_000) { session.awaitReady() }
+                withTimeout(5_000) { session.state.first { "block:1" in it.statusKnown } }
+                val watch = scope.launch { session.watchPane("block:1").collect { } }
+                val reply = withTimeout(5_000) { rex.heldOwnReply.await() }
+                withTimeout(5_000) {
+                    session.state.first {
+                        it.view?.allBlocks()?.firstOrNull { block -> block.id == "block:1" }?.owner == "client:test"
+                    }
+                }
+
+                rex.takeAsDesktop("block:1")
+                // The later event proves the desktop take reached the claim before the reply.
+                rex.reportProgramStatus("session:1", "block:1", "working")
+                withTimeout(5_000) {
+                    session.state.first { it.blockStatus["block:1"]?.state == "working" }
+                }
+                assertFalse("the claim is not answered yet", session.state.value.owning)
+
+                reply()
+                withTimeout(5_000) {
+                    while (!session.state.value.released || rex.hasQueuedClaim("block:1")) delay(20)
+                }
+                assertFalse(session.state.value.owning)
+                assertEquals("client:desktop", rex.ownerOf("block:1"))
+
+                rex.releaseDesktop("block:1")
+                assertNull("the phone's queued claim must be disowned", rex.ownerOf("block:1"))
+                assertEquals(Phase.Live, session.state.value.phase)
+                assertEquals(1, rex.controlConnectionCount.get())
+                watch.cancelAndJoin()
+            } finally {
+                session.stop()
+                scope.cancel()
+            }
+        }
+    }
+
+    @Test
     fun scriptedKeyRetirementReleasesClaimsInOtherSessionsWithoutClosingControl(): Unit = runBlocking {
         FakeRexForClose(sendBlockClosedEvent = true, scriptClaimsSession = "session:2",
             initialSessions = linkedMapOf("session:1" to listOf("block:1"),
@@ -1016,6 +1098,8 @@ private class FakeRexForClose(
     private val holdViewForSession: String? = null,
     private val holdLayoutReply: Boolean = false,
     private val holdOwnReply: Boolean = false,
+    /** Sends the owner changes at once, but holds the reply until the test releases it. */
+    private val holdOwnReplyAfterOwnerEvent: Boolean = false,
     private val failFirstBootstrap: Boolean = false,
     private val statusRecordsBeforeReply: JSONArray? = null,
     private val scriptClaimsSession: String? = null,
@@ -1063,6 +1147,9 @@ private class FakeRexForClose(
         get() = Endpoint(server.hostName, server.port, plaintext = true)
 
     fun ownerOf(blockId: String): String? = owners[blockId]
+
+    /** True while Rex still has a claim this phone queued, even when another client owns the pane. */
+    fun hasQueuedClaim(blockId: String): Boolean = blockId in phoneClaims
 
     /** Changes an owner the way something outside the connection would: no event reaches anyone. */
     fun setOwnerQuietly(blockId: String, owner: String?) {
@@ -1393,7 +1480,13 @@ private class FakeRexForClose(
                     webSocket.send(reply)
                     Unit
                 }
-                if (!holdOwnReply || !heldOwnReply.complete(answer)) answer()
+                if (holdOwnReplyAfterOwnerEvent) {
+                    events.forEach { webSocket.send(it) }
+                    val release: () -> Unit = { webSocket.send(reply); Unit }
+                    if (!heldOwnReply.complete(release)) release()
+                } else if (!holdOwnReply || !heldOwnReply.complete(answer)) {
+                    answer()
+                }
             }
             "session.disown_block" -> {
                 val sid = payload.getString("session_id")
