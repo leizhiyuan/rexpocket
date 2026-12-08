@@ -59,11 +59,18 @@ internal class BlockOwnership {
     /** The [epoch] the pending claim was sent in. */
     private var claimEpoch = 0L
 
+    /**
+     * True once a change naming this phone arrives while its claim is on the wire, so a later
+     * change naming another client is a takeover after the claim took effect, not a stale one.
+     */
+    private var claimSeen = false
+
     /** A new control connection is a new client: the old owners and any claim describe the old one. */
     @Synchronized
     fun reset() {
         owners.clear()
         pending = null
+        claimSeen = false
     }
 
     /** Takes the owners of a connection's first snapshot; events take over from there. */
@@ -83,7 +90,10 @@ internal class BlockOwnership {
     @Synchronized
     fun forget(blockId: String) {
         owners.remove(blockId)
-        if (pending == blockId) pending = null
+        if (pending == blockId) {
+            pending = null
+            claimSeen = false
+        }
     }
 
     @Synchronized
@@ -128,7 +138,10 @@ internal class BlockOwnership {
         if (change.owner != null && change.owner != me) epoch++
         owners[blockId] = change.owner
         // A claim for this pane is on the wire: its answer decides, not an older change.
-        if (pending == blockId) return OwnershipDecision.Idle
+        if (pending == blockId) {
+            if (change.owner == me) claimSeen = true
+            return OwnershipDecision.Idle
+        }
         if (change.owner == me) return OwnershipDecision.Owned
         if (!shown || released) return OwnershipDecision.Idle
         if (change.owner == null) {
@@ -144,20 +157,34 @@ internal class BlockOwnership {
         return OwnershipDecision.Yield
     }
 
-    /** The claim finished: [owner] is what Rex answered with, or null when it could not be sent. */
+    /**
+     * The claim finished: [owner] is what Rex answered with, or null when it could not be sent.
+     *
+     * Returns the owner the caller should act on: the event that superseded the answer when the
+     * claim had already taken effect before a takeover, or [owner] otherwise.
+     */
     @Synchronized
-    fun claimSettled(blockId: String, owner: String?) {
+    fun claimSettled(blockId: String, owner: String?): String? {
         // An answer that arrives after a change of owner is older than that change, so it only
         // settles the claim: it must not name an owner the events already replaced.
-        val current = pending == blockId && claimEpoch == epoch
-        if (pending == blockId) pending = null
+        val isPending = pending == blockId
+        val current = isPending && claimEpoch == epoch
+        val superseded = isPending && claimSeen && owners[blockId] != null && owners[blockId] != owner
+        if (isPending) {
+            pending = null
+            claimSeen = false
+        }
         if (owner != null && current) owners[blockId] = owner
+        return if (superseded) owners[blockId] else owner
     }
 
     /** The claim ended without an answer; it may be sent again on the next change. */
     @Synchronized
     fun abandonClaim(blockId: String) {
-        if (pending == blockId) pending = null
+        if (pending == blockId) {
+            pending = null
+            claimSeen = false
+        }
     }
 
     /**
@@ -170,6 +197,7 @@ internal class BlockOwnership {
         if (pending == blockId) return
         pending = blockId
         claimEpoch = epoch
+        claimSeen = false
     }
 
     private fun claim(blockId: String): OwnershipDecision {
@@ -177,6 +205,7 @@ internal class BlockOwnership {
         if (pending == blockId) return OwnershipDecision.Idle
         pending = blockId
         claimEpoch = epoch
+        claimSeen = false
         return OwnershipDecision.Claim
     }
 }

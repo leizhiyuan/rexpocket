@@ -176,8 +176,39 @@ class BlockOwnershipTest {
         // The desktop took the pane while this phone's own_block was on the wire.
         ownership.onOwnerChanged(me, block, shown = true, released = false, change(desk, me))
         // Its answer arrives late and still says the claim won: the newer event stands.
-        ownership.claimSettled(block, me)
+        assertEquals(me, ownership.claimSettled(block, me))
         assertEquals(desk, ownership.ownerOf(block))
+    }
+
+    @Test
+    fun aStaleChangeOfOwnerBeforeThisPhoneTookThePaneDoesNotOutrankTheAnswer() {
+        val ownership = BlockOwnership()
+        assertEquals(OwnershipDecision.Claim, ownership.onShown(me, block, released = false))
+        // A change queued before own_block was applied still names the desktop when it arrives.
+        assertEquals(
+            OwnershipDecision.Idle,
+            ownership.onOwnerChanged(me, block, shown = true, released = false, change(desk, me)),
+        )
+        // The answer says this phone won, and the stale change must not make it yield.
+        assertEquals(me, ownership.claimSettled(block, me))
+        assertEquals(desk, ownership.ownerOf(block))
+    }
+
+    @Test
+    fun aChangeNamingThisPhoneAfterAStaleOneKeepsTheClaimsAnswer() {
+        val ownership = BlockOwnership()
+        assertEquals(OwnershipDecision.Claim, ownership.onShown(me, block, released = false))
+        assertEquals(
+            OwnershipDecision.Idle,
+            ownership.onOwnerChanged(me, block, shown = true, released = false, change(desk, me)),
+        )
+        // The claim took effect before the answer: Rex names this phone next.
+        assertEquals(
+            OwnershipDecision.Idle,
+            ownership.onOwnerChanged(me, block, shown = true, released = false, change(me, desk)),
+        )
+        assertEquals(me, ownership.claimSettled(block, me))
+        assertEquals(me, ownership.ownerOf(block))
     }
 
     @Test
@@ -232,7 +263,7 @@ class BlockOwnershipTest {
             ownership.onOwnerChanged(me, block, shown = true, released = false, change(desk, me)),
         )
         // The late answer names this phone, but the newer event stands.
-        ownership.claimSettled(block, me)
+        assertEquals(desk, ownership.claimSettled(block, me))
         assertEquals(desk, ownership.ownerOf(block))
     }
 
