@@ -203,6 +203,40 @@ class BlockOwnershipTest {
     }
 
     @Test
+    fun aChangeNamingThisPhoneWhileTheClaimIsOnTheWireWaitsForTheAnswer() {
+        val ownership = BlockOwnership()
+        assertEquals(OwnershipDecision.Claim, ownership.onShown(me, block, released = false))
+        // Rex names this phone before its answer arrives, but the claim is still on the wire.
+        assertEquals(
+            OwnershipDecision.Idle,
+            ownership.onOwnerChanged(me, block, shown = true, released = false, change(me, null)),
+        )
+        assertEquals(me, ownership.ownerOf(block))
+        // Showing the pane again still waits for the answer instead of settling the claim.
+        assertEquals(OwnershipDecision.Idle, ownership.onShown(me, block, released = false))
+        ownership.claimSettled(block, me)
+        assertEquals(OwnershipDecision.Owned, ownership.onShown(me, block, released = false))
+    }
+
+    @Test
+    fun aChangeNamingAnotherClientAfterThisPhoneStillOutranksTheClaimsAnswer() {
+        val ownership = BlockOwnership()
+        assertEquals(OwnershipDecision.Claim, ownership.onShown(me, block, released = false))
+        assertEquals(
+            OwnershipDecision.Idle,
+            ownership.onOwnerChanged(me, block, shown = true, released = false, change(me, null)),
+        )
+        // The desktop took the pane while the answer was still on the wire.
+        assertEquals(
+            OwnershipDecision.Idle,
+            ownership.onOwnerChanged(me, block, shown = true, released = false, change(desk, me)),
+        )
+        // The late answer names this phone, but the newer event stands.
+        ownership.claimSettled(block, me)
+        assertEquals(desk, ownership.ownerOf(block))
+    }
+
+    @Test
     fun anotherPanesChangeIsRememberedAndDecidesNothing() {
         val ownership = BlockOwnership()
         ownership.seed(mapOf(block to me))

@@ -1764,13 +1764,15 @@ class PocketSession(
         // Rex names the owner after the take, so its answer says whether the pane was this
         // phone's. A server that leaves the list out is taken at its word, as it was before.
         paneOwners.claimSettled(block, owner ?: me)
+        // A change that named another client while the claim was on the wire outranks the answer.
+        val settledOwner = paneOwners.ownerOf(block) ?: owner
         if (block in releasedBlocks) {
             releaseTrackedClaim(client)
             markReleased()
             return
         }
-        if (me != null && owner != null && owner != me) {
-            trace("pane $block: take did not win; $owner has it")
+        if (me != null && settledOwner != null && settledOwner != me) {
+            trace("pane $block: take did not win; $settledOwner has it")
             releasedBlocks.add(block)
             markReleased()
             releaseTrackedClaim(client)
