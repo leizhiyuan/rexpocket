@@ -1159,6 +1159,7 @@ class PocketSession(
     }
 
     private suspend fun refreshKeymap(client: RexClient, force: Boolean = false) {
+        if ((client.welcome?.apiRevision ?: 0) < SERVER_ACTIONS_API_REVISION) return
         keymapMutex.withLock {
             if (clientRef.get() !== client || !attached.value) return
             val response = try {

@@ -435,4 +435,58 @@ class ServerActionsTest {
             }
         }
     }
+
+    @Test
+    fun olderServerBelowApiRevision17SkipsKeymapFetch() = runBlocking {
+        val keymapCalls = AtomicInteger(0)
+        MockWebServer().use { server ->
+            val listener = object : WebSocketListener() {
+                override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+                    webSocket.close(code, reason)
+                }
+
+                override fun onMessage(webSocket: WebSocket, text: String) {
+                    val msg = JSONObject(text)
+                    if (msg.getString("type") == "hello") {
+                        webSocket.send(
+                            JSONObject()
+                                .put("type", "welcome")
+                                .put("protocol", "rex.control.v1")
+                                .put("api_revision", 11)
+                                .put("limits", JSONObject().put("max_message_bytes", 1_048_576))
+                                .put("client", JSONObject().put("id", "client:old"))
+                                .toString(),
+                        )
+                        return
+                    }
+                    val id = msg.getString("id")
+                    val method = msg.getString("method")
+                    if (method == "client.keymap") keymapCalls.incrementAndGet()
+                    val response = JSONObject().put("type", "response").put("id", id).put("seq", 1)
+                    if (method == "session.bootstrap") {
+                        response.put("payload", JSONObject("""{"attach_all":{"sessions":[]}}"""))
+                    } else {
+                        response.put("payload", JSONObject())
+                    }
+                    webSocket.send(response.toString())
+                }
+            }
+            server.enqueue(MockResponse().withWebSocketUpgrade(listener).setHeader("Sec-WebSocket-Protocol", "rex.control.v1"))
+            val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+            val session = PocketSession(Endpoint(server.hostName, server.port, plaintext = true))
+            try {
+                withTimeout(10_000) {
+                    session.start(scope)
+                    session.awaitReady()
+                    kotlinx.coroutines.delay(150)
+                    assertEquals(Phase.Live, session.state.value.phase)
+                    assertEquals(0, keymapCalls.get())
+                    assertTrue(session.state.value.serverActions.isEmpty())
+                }
+            } finally {
+                session.stop()
+                scope.cancel()
+            }
+        }
+    }
 }
