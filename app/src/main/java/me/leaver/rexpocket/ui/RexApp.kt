@@ -380,6 +380,28 @@ fun RexPocketApp(model: RexViewModel) {
                 onCancel = { model.disconnect(sshHost.id) },
             )
         }
+        val promptEntry = selectedHostId?.let { id ->
+            pocket.pendingPrompt?.let { prompt -> Triple(id, pocket, prompt) }
+        } ?: hosts.firstNotNullOfOrNull { h ->
+            val st = hostStates[h.id] ?: return@firstNotNullOfOrNull null
+            st.pendingPrompt?.let { prompt -> Triple(h.id, st, prompt) }
+        }
+        if (promptEntry != null) {
+            val (promptHostId, promptState, prompt) = promptEntry
+            val actionTitle = prompt.action?.let { name ->
+                promptState.serverActions.firstOrNull { it.name == name }?.title ?: name
+            }
+            val promptHostLabel = hosts.takeIf { it.size > 1 }
+                ?.firstOrNull { it.id == promptHostId }?.label
+            key(promptHostId, prompt.callId) {
+                ServerPromptSheet(
+                    prompt = prompt,
+                    actionTitle = actionTitle,
+                    hostLabel = promptHostLabel,
+                    onReply = { reply -> model.replyPrompt(promptHostId, prompt.callId, reply) },
+                )
+            }
+        }
     }
 }
 

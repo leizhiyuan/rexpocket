@@ -61,7 +61,7 @@ class RexClient(
     private val http: OkHttpClient = defaultHttp(),
     private val connectTimeoutMs: Long = 12_000,
     /** The API revision asked for in the hello; Rex answers the highest it knows up to this one. */
-    private val apiRevision: Int = 7,
+    private val apiRevision: Int = SERVER_ACTIONS_API_REVISION,
     /** Why the transport itself failed, when OkHttp reduced it to "exhausted all routes". */
     private val transportFailure: () -> Throwable? = { null },
     /** Who Rex shows this connection as; the app passes its own build version. */
@@ -300,11 +300,19 @@ class RexClient(
             .build()
 
         /** A client whose sockets go through the app's own Tailscale inbound on [socksPort]. */
-        fun forSocksPort(socksPort: Int, apiRevision: Int = 7, client: ClientInfo = ClientInfo()): RexClient =
+        fun forSocksPort(
+            socksPort: Int,
+            apiRevision: Int = SERVER_ACTIONS_API_REVISION,
+            client: ClientInfo = ClientInfo(),
+        ): RexClient =
             RexClient(defaultHttp(socksPort), apiRevision = apiRevision, client = client)
 
         /** A client whose sockets are exec channels on [tunnel], so Rex is reached over SSH. */
-        fun forSsh(tunnel: SshTunnel, apiRevision: Int = 7, client: ClientInfo = ClientInfo()): RexClient =
+        fun forSsh(
+            tunnel: SshTunnel,
+            apiRevision: Int = SERVER_ACTIONS_API_REVISION,
+            client: ClientInfo = ClientInfo(),
+        ): RexClient =
             RexClient(
                 tunnel.http(),
                 apiRevision = apiRevision,

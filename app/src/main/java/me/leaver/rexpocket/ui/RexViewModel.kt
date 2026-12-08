@@ -22,6 +22,7 @@ import me.leaver.rexpocket.core.Phase
 import me.leaver.rexpocket.core.PocketSession
 import me.leaver.rexpocket.core.PocketState
 import me.leaver.rexpocket.core.Problem
+import me.leaver.rexpocket.core.PromptReply
 import me.leaver.rexpocket.core.SshCredentials
 import me.leaver.rexpocket.core.SshSettings
 import me.leaver.rexpocket.core.SshTunnel
@@ -1078,6 +1079,20 @@ class RexViewModel(app: Application) : AndroidViewModel(app) {
                 throw e
             } catch (e: Exception) {
                 if (isCurrentTarget(epoch, target)) s.note(e.toProblem())
+            }
+        }
+    }
+
+    /** Answers an open `rex.ui` prompt on [hostId] without being tied to a single terminal pane. */
+    fun replyPrompt(hostId: String, callId: String, reply: PromptReply) {
+        val s = connections[hostId]?.session ?: return
+        viewModelScope.launch {
+            try {
+                s.replyPrompt(callId, reply)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                s.note(e.toProblem())
             }
         }
     }

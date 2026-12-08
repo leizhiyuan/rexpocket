@@ -300,4 +300,11 @@
     <string name="rename_restore_default_hint">留空以還原預設名稱。</string>
     <string name="host_already_saved">「%1$s」已在主機清單中。</string>
     <string name="level_tab">分頁</string>
+    <string name="action_run">執行</string>
+    <string name="prompt_filter_placeholder">篩選…</string>
+    <string name="prompt_input_placeholder">輸入內容…</string>
+    <string name="prompt_use_text">使用「%1$s」</string>
+    <string name="prompt_submit">送出</string>
+    <string name="prompt_confirm_count">確認（%1$d）</string>
+    <string name="prompt_empty">沒有可選項</string>
 </resources>

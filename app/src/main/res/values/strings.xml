@@ -304,4 +304,11 @@
     <string name="rename_restore_default_hint">Leave empty to restore the default.</string>
     <string name="host_already_saved">\"%1$s\" is already in your hosts.</string>
     <string name="level_tab">Tab</string>
+    <string name="action_run">Run</string>
+    <string name="prompt_filter_placeholder">Filter…</string>
+    <string name="prompt_input_placeholder">Enter a value…</string>
+    <string name="prompt_use_text">Use \"%1$s\"</string>
+    <string name="prompt_submit">Submit</string>
+    <string name="prompt_confirm_count">Confirm (%1$d)</string>
+    <string name="prompt_empty">No choices available</string>
 </resources>
