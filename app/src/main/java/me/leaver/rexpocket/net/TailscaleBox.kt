@@ -23,8 +23,33 @@ import me.leaver.rexpocket.go.tailnet.Tailnet
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.net.Authenticator
+import java.net.PasswordAuthentication
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
+
+/** Android's SOCKS Socket implementation asks the process authenticator for RFC 1929 credentials. */
+private object TailnetProxyAuth : Authenticator() {
+    private val passwords = ConcurrentHashMap<Int, String>()
+
+    init {
+        setDefault(this)
+    }
+
+    fun register(port: Int, password: String) {
+        passwords[port] = password
+    }
+
+    fun forget(port: Int) {
+        passwords.remove(port)
+    }
+
+    override fun getPasswordAuthentication(): PasswordAuthentication? {
+        if (requestingProtocol != "SOCKS5" || requestingSite?.hostAddress != "127.0.0.1") return null
+        return passwords[requestingPort]?.let { PasswordAuthentication("rexpocket", it.toCharArray()) }
+    }
+}
 
 /** What the user filled in for the built-in Tailscale node. */
 data class TailscaleConfig(val authKey: String, val hostname: String)
@@ -104,7 +129,9 @@ class TailscaleBox(private val context: Context) {
         }
         node = started
         running = config
-        port = started.proxyPort()
+        val proxyPort = started.proxyPort()
+        TailnetProxyAuth.register(proxyPort, started.proxyPassword())
+        port = proxyPort
         _status.value = TailscaleStatus(backendState = "Starting")
         watchNetwork()
         readState()
@@ -246,6 +273,7 @@ class TailscaleBox(private val context: Context) {
         val current = node
         node = null
         running = null
+        if (port != 0) TailnetProxyAuth.forget(port)
         port = 0
         peers = emptyMap()
         _status.value = TailscaleStatus()

@@ -1,10 +1,15 @@
 package tailnet
 
 import (
+	"context"
+	"crypto/rand"
 	"net"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
+
+	"golang.org/x/net/proxy"
 )
 
 type fakePlatform struct{ interfaces string }
@@ -78,5 +83,61 @@ func TestAppDirsFillWhatAndroidLeavesEmpty(t *testing.T) {
 	}
 	if fi, err := os.Stat(filepath.Join(dir, "logs")); err != nil || !fi.IsDir() {
 		t.Errorf("logs directory not made: %v", err)
+	}
+}
+
+func TestLocalProxyRequiresNodePassword(t *testing.T) {
+	node := &Node{platform: fakePlatform{}, proxyPassword: rand.Text()}
+	server := node.socksServer()
+	target, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer target.Close()
+	dialed := make(chan struct{}, 3)
+	server.Dialer = func(context.Context, string, string) (net.Conn, error) {
+		dialed <- struct{}{}
+		return net.Dial("tcp", target.Addr().String())
+	}
+	listener, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	go server.Serve(listener)
+	for _, tc := range []struct {
+		name    string
+		auth    *proxy.Auth
+		allowed bool
+	}{
+		{"anonymous", nil, false},
+		{"wrong password", &proxy.Auth{User: "rexpocket", Password: "incorrect"}, false},
+		{"app credentials", &proxy.Auth{User: "rexpocket", Password: node.ProxyPassword()}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dialer, err := proxy.SOCKS5("tcp", listener.Addr().String(), tc.auth, &net.Dialer{Timeout: time.Second})
+			if err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+			defer cancel()
+			conn, err := dialer.(proxy.ContextDialer).DialContext(ctx, "tcp", "example.invalid:443")
+			if conn != nil {
+				conn.Close()
+			}
+			if (err == nil) != tc.allowed {
+				t.Fatalf("dial returned %v, allowed=%v", err, tc.allowed)
+			}
+			select {
+			case <-dialed:
+				if !tc.allowed {
+					t.Fatal("unauthorized connection reached dialer")
+				}
+			default:
+				if tc.allowed {
+					t.Fatal("authenticated connection missed dialer")
+				}
+			}
+		})
 	}
 }

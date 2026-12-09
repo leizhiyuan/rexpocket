@@ -8,6 +8,7 @@ package tailnet
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -63,11 +64,12 @@ func install() {
 
 // Node is one running Tailscale node and its local SOCKS5 proxy.
 type Node struct {
-	platform Platform
-	server   *tsnet.Server
-	proxy    net.Listener
-	cancel   context.CancelFunc
-	closed   atomic.Bool
+	platform      Platform
+	server        *tsnet.Server
+	proxy         net.Listener
+	proxyPassword string
+	cancel        context.CancelFunc
+	closed        atomic.Bool
 }
 
 // Start brings the node up with its state in dir - the login lives there, so it survives a
@@ -81,7 +83,7 @@ func Start(dir, hostname, authKey string, platform Platform) (*Node, error) {
 	if err := useAppDirs(dir); err != nil {
 		return nil, err
 	}
-	n := &Node{platform: platform}
+	n := &Node{platform: platform, proxyPassword: rand.Text()}
 	n.server = &tsnet.Server{
 		Dir:      dir,
 		Hostname: hostname,
@@ -101,16 +103,25 @@ func Start(dir, hostname, authKey string, platform Platform) (*Node, error) {
 		return nil, err
 	}
 	n.proxy = ln
-	proxy := &socks5.Server{
-		Logf:   func(format string, args ...any) { platform.Log("socks: " + fmt.Sprintf(format, args...)) },
-		Dialer: n.server.Dial,
-	}
+	proxy := n.socksServer()
 	go proxy.Serve(ln)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	n.cancel = cancel
 	go n.watch(ctx)
 	return n, nil
+}
+
+// ProxyPassword authenticates app sockets to this running node.
+func (n *Node) ProxyPassword() string { return n.proxyPassword }
+
+func (n *Node) socksServer() *socks5.Server {
+	return &socks5.Server{
+		Username: "rexpocket",
+		Password: n.proxyPassword,
+		Logf:     func(format string, args ...any) { n.platform.Log("socks: " + fmt.Sprintf(format, args...)) },
+		Dialer:   n.server.Dial,
+	}
 }
 
 // useAppDirs gives the node somewhere to write besides its state file. An Android app process has
