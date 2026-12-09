@@ -24,15 +24,13 @@ import java.util.Base64
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
-/** How to sign in to the machine that runs Rex. One of the two must be set. */
+/** How to sign in to the machine that runs Rex. Tailscale SSH can authenticate the peer without a password or key. */
 data class SshCredentials(
     val password: String? = null,
     val privateKey: String? = null,
     /** The passphrase of [privateKey], when it has one. */
     val passphrase: String? = null,
-) {
-    val usable: Boolean get() = !password.isNullOrEmpty() || !privateKey.isNullOrBlank()
-}
+)
 
 /**
  * A host reached by SSH instead of a Rex port. [hostKey] is the `SHA256:...` fingerprint the person
@@ -159,7 +157,6 @@ class SshTunnel(
         session?.disconnect()
         session = null
         if (closed.get()) throw SshException("The SSH connection is closed")
-        if (!settings.credentials.usable) throw SshAuthException("No SSH password or key was given")
 
         hostKey = null
         lastFailure = null
@@ -183,7 +180,8 @@ class SshTunnel(
                 !credentials.privateKey.isNullOrBlank() && !credentials.password.isNullOrEmpty() ->
                     "publickey,password,keyboard-interactive"
                 !credentials.privateKey.isNullOrBlank() -> "publickey"
-                else -> "password,keyboard-interactive"
+                !credentials.password.isNullOrEmpty() -> "password,keyboard-interactive"
+                else -> "" // JSch tries SSH none authentication before these fallback methods.
             },
         )
         next.setHostKeyRepository(HostKeys())

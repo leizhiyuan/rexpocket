@@ -106,8 +106,7 @@ internal fun HostDialog(
     val sameSshHost = initial != null && initial.viaSsh && parsed != null &&
         initial.host == parsed.host && initial.port == parsed.port && initial.sshUser == user
     val pinned = if (sameSshHost) initial.sshHostKey else ""
-    val credentialReady = if (useKey) privateKey.isNotBlank() else password.isNotBlank()
-    val identityReady = !ssh || (user.isNotBlank() && credentialReady)
+    val identityReady = !ssh || (user.isNotBlank() && (!useKey || privateKey.isNotBlank()))
     val canSave = parsed != null && identityReady
 
     fun savedHost(viaTailscale: Boolean): SavedHost? {

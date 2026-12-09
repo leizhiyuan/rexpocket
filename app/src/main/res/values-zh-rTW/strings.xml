@@ -21,7 +21,7 @@
     <string name="ssh_user_required">登入需要帳號。</string>
     <string name="ssh_auth_password">密碼</string>
     <string name="ssh_auth_key">私鑰</string>
-    <string name="ssh_password">密碼</string>
+    <string name="ssh_password">密碼（使用 Tailscale SSH 時留空）</string>
     <string name="ssh_private_key">私鑰（OpenSSH 或 PEM）</string>
     <string name="ssh_passphrase">私鑰密碼詞（如有）</string>
     <string name="ssh_key_file">選擇私鑰檔案</string>
