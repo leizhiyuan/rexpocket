@@ -21,7 +21,7 @@
     <string name="ssh_user_required">The account is needed to sign in.</string>
     <string name="ssh_auth_password">Password</string>
     <string name="ssh_auth_key">Private key</string>
-    <string name="ssh_password">Password</string>
+    <string name="ssh_password">Password (leave blank for Tailscale SSH)</string>
     <string name="ssh_private_key">Private key (OpenSSH or PEM)</string>
     <string name="ssh_passphrase">Passphrase (if the key has one)</string>
     <string name="ssh_key_file">Choose key file</string>
