@@ -1,4 +1,6 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- TailnetProxyTest runs a client in this test APK's separate UID via `run-as`, so that APK
+         must be debuggable. -->
     <application android:debuggable="true" />
 </manifest>

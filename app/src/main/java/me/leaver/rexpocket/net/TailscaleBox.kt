@@ -30,7 +30,7 @@ import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 
 /** Android's SOCKS Socket implementation asks the process authenticator for RFC 1929 credentials. */
-private object TailnetProxyAuth : Authenticator() {
+internal object TailnetProxyAuth : Authenticator() {
     private val passwords = ConcurrentHashMap<Int, String>()
 
     init {
