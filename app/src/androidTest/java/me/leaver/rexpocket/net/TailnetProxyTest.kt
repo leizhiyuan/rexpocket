@@ -4,14 +4,19 @@ import android.content.ContextWrapper
 import android.os.ParcelFileDescriptor
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.fail
 import org.junit.Test
 import java.io.DataInputStream
 import java.io.File
-import java.nio.file.Files
 import java.net.Authenticator
 import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.Proxy
 import java.net.Socket
+import java.net.SocketException
+import java.nio.file.Files
 
 class TailnetProxyTest {
     @androidx.test.filters.SdkSuppress(minSdkVersion = 31)
@@ -56,6 +61,21 @@ class TailnetProxyTest {
                 input.readFully(response)
                 assertArrayEquals(byteArrayOf(1, 0), response)
             }
+
+            // A real SocksSocketImpl, not a hand-written handshake: it must pass RFC 1929
+            // authentication from the process Authenticator before the node sees the CONNECT.
+            val proxy = Proxy(Proxy.Type.SOCKS, InetSocketAddress("127.0.0.1", port))
+            val error = try {
+                Socket(proxy).use { socket ->
+                    socket.soTimeout = 8_000
+                    socket.connect(InetSocketAddress.createUnresolved("example.invalid", 443), 8_000)
+                }
+                fail("expected CONNECT to example.invalid to fail")
+                throw AssertionError("unreachable")
+            } catch (e: SocketException) {
+                e
+            }
+            assertEquals("SOCKS server general failure", error.message)
         } finally {
             box.stop()
             directory.deleteRecursively()
