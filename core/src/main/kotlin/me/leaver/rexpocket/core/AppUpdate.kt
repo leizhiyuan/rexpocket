@@ -2,6 +2,7 @@ package me.leaver.rexpocket.core
 
 import org.json.JSONArray
 import org.json.JSONObject
+import java.net.URI
 
 /**
  * A version as the app writes them in its tags: `0.0.16`, `0.1.0-alpha1`. Numeric parts compare as
@@ -82,12 +83,36 @@ class AppVersion private constructor(
 /** The one APK a release carries, as the feed describes it. */
 data class UpdateApk(
     val name: String,
-    /** Where to download it: GitHub's own redirect, so the app needs no token. */
+    /** Where to download it: GitHub's own HTTPS redirect, so the app needs no token. */
     val url: String,
     val size: Long,
-    /** `sha256:` + hex, when the feed has one; checked after the download. */
-    val sha256: String?,
+    /** `sha256:` + 64 hex digits from the feed; always verified after the download. */
+    val sha256: String,
 )
+
+/** True when [name] is a single plain `.apk` filename without path separators or traversal. */
+fun isSafeApkName(name: String): Boolean =
+    name.endsWith(".apk") &&
+        name.length > 4 &&
+        !name.startsWith('.') &&
+        '/' !in name &&
+        '\\' !in name &&
+        ".." !in name &&
+        name.none { it.isISOControl() }
+
+/** True when [url] is an HTTPS URL with a non-empty host. */
+fun isHttpsUpdateUrl(url: String): Boolean {
+    val uri = runCatching { URI(url) }.getOrNull() ?: return false
+    return uri.scheme.equals("https", ignoreCase = true) && !uri.host.isNullOrBlank()
+}
+
+private val SHA256_HEX = Regex("^[0-9a-fA-F]{64}$")
+
+/** Returns the normalized 64-character lowercase hex digest from `sha256:<hex>`, or null if invalid. */
+fun parseSha256Digest(digest: String?): String? {
+    val hex = digest?.removePrefix("sha256:")?.takeIf { it != digest } ?: return null
+    return hex.takeIf { SHA256_HEX.matches(it) }?.lowercase()
+}
 
 /** A published build of the app. */
 data class AppRelease(
@@ -127,14 +152,18 @@ data class AppRelease(
             for (i in 0 until assets.length()) {
                 val asset = assets.optJSONObject(i) ?: continue
                 val name = asset.optString("name")
-                if (!name.endsWith(".apk")) continue
+                if (!isSafeApkName(name)) continue
                 val url = asset.optString("browser_download_url")
-                if (url.isEmpty()) continue
+                if (!isHttpsUpdateUrl(url)) continue
+                val size = asset.optLong("size")
+                if (size <= 0L) continue
+                val digest = asset.optString("digest")
+                val hex = parseSha256Digest(digest) ?: continue
                 return UpdateApk(
                     name = name,
                     url = url,
-                    size = asset.optLong("size"),
-                    sha256 = asset.optString("digest").takeIf { it.startsWith("sha256:") },
+                    size = size,
+                    sha256 = "sha256:$hex",
                 )
             }
             return null

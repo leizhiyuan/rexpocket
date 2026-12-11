@@ -19,7 +19,10 @@ import me.leaver.rexpocket.core.AppVersion
 import me.leaver.rexpocket.core.UpdateApk
 import me.leaver.rexpocket.core.UpdateChannel
 import me.leaver.rexpocket.core.defaultChannel
+import me.leaver.rexpocket.core.isHttpsUpdateUrl
+import me.leaver.rexpocket.core.isSafeApkName
 import me.leaver.rexpocket.core.newestFor
+import me.leaver.rexpocket.core.parseSha256Digest
 import me.leaver.rexpocket.diagnostics.Diagnostics
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -75,6 +78,8 @@ class Updater(context: Context) {
     private val client = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(30, TimeUnit.SECONDS)
+        // Refuse HTTPS-to-HTTP downgrade redirects even though the manifest allows cleartext for LAN Rex hosts.
+        .followSslRedirects(false)
         .build()
 
     /** The release the last check offered, kept so that downloading it needs no second look. */
@@ -173,13 +178,39 @@ class Updater(context: Context) {
     }
 
     private suspend fun download(release: AppRelease, apk: UpdateApk) {
+        if (!isHttpsUpdateUrl(apk.url)) {
+            Diagnostics.event(TAG, "download rejected: non-HTTPS URL")
+            _state.value = UpdateState.Failed("update URL must use HTTPS")
+            return
+        }
+        if (!isSafeApkName(apk.name)) {
+            Diagnostics.event(TAG, "download rejected: invalid filename")
+            _state.value = UpdateState.Failed("invalid APK filename")
+            return
+        }
+        val wanted = parseSha256Digest(apk.sha256)
+        if (wanted == null) {
+            Diagnostics.event(TAG, "download rejected: missing or invalid checksum")
+            _state.value = UpdateState.Failed("missing checksum")
+            return
+        }
+        if (apk.size <= 0L || apk.size > MAX_APK_BYTES) {
+            Diagnostics.event(TAG, "download rejected: invalid size ${apk.size}")
+            _state.value = UpdateState.Failed("invalid APK size")
+            return
+        }
         _state.value = UpdateState.Downloading(release.tag, 0, apk.size)
         dir.mkdirs()
         dir.listFiles()?.forEach { it.delete() }
         val part = File(dir, "${apk.name}.part")
+        val file = File(dir, apk.name)
         val digest = MessageDigest.getInstance("SHA-256")
         var received = 0L
         try {
+            val canonicalDir = dir.canonicalFile
+            if (part.canonicalFile.parentFile != canonicalDir || file.canonicalFile.parentFile != canonicalDir) {
+                throw IOException("invalid APK path")
+            }
             get(apk.url).use { response ->
                 if (!response.isSuccessful) throw IOException("download answered HTTP ${response.code}")
                 val body = response.body ?: throw IOException("download has no body")
@@ -191,20 +222,21 @@ class Updater(context: Context) {
                             currentCoroutineContext().ensureActive()
                             val read = input.read(buffer)
                             if (read < 0) break
+                            received += read
+                            if (received > MAX_APK_BYTES || received > apk.size) {
+                                throw IOException("download exceeded expected size")
+                            }
                             out.write(buffer, 0, read)
                             digest.update(buffer, 0, read)
-                            received += read
                             _state.value = UpdateState.Downloading(release.tag, received, total)
                         }
                     }
                 }
             }
-            if (apk.size > 0 && received != apk.size) throw IOException("got $received of ${apk.size} bytes")
-            val wanted = apk.sha256?.removePrefix("sha256:")?.lowercase()
-            if (wanted != null && digest.digest().joinToString("") { "%02x".format(it) } != wanted) {
+            if (received != apk.size) throw IOException("got $received of ${apk.size} bytes")
+            if (digest.digest().joinToString("") { "%02x".format(it) } != wanted) {
                 throw IOException("checksum does not match")
             }
-            val file = File(dir, apk.name)
             if (!part.renameTo(file)) throw IOException("cannot keep the download")
             Diagnostics.event(TAG, "downloaded ${release.tag} to ${file.name}")
             _state.value = UpdateState.Ready(release.tag, file)
@@ -245,5 +277,6 @@ class Updater(context: Context) {
         const val KEY_CHECKED_AT = "update.checkedAt"
         const val KEY_CHANNEL = "update.channel"
         const val CHECK_INTERVAL_MS = 24 * 60 * 60 * 1000L
+        const val MAX_APK_BYTES = 200L * 1024 * 1024
     }
 }
