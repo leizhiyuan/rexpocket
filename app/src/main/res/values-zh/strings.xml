@@ -308,4 +308,13 @@
     <string name="prompt_confirm_count">确认（%1$d）</string>
     <string name="prompt_empty">没有可选项</string>
     <string name="link_open_in_leaf">在 Leaf 中打开</string>
+    <string name="clipboard_read_title">读取剪贴板</string>
+    <string name="clipboard_read_off">关闭</string>
+    <string name="clipboard_read_ask">每次会话询问</string>
+    <string name="clipboard_read_always">始终允许</string>
+    <string name="clipboard_read_prompt_title">允许读取剪贴板？</string>
+    <string name="clipboard_read_prompt_body">%1$s 中的程序请求读取手机剪贴板，本次请求已拦截。是否允许本次会话或始终允许后续读取？</string>
+    <string name="clipboard_read_allow_session">仅本次会话允许</string>
+    <string name="clipboard_read_allow_always">始终允许</string>
+    <string name="clipboard_read_deny">拒绝</string>
 </resources>

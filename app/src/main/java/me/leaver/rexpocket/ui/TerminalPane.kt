@@ -78,6 +78,8 @@ internal fun TerminalPane(
     onSwipe: ((forward: Boolean) -> Unit)? = null,
     /** Reported when the lowest visible row with content or the cell height changes. */
     onContentBounds: (contentBottomRow: Int, cellHeightPx: Float) -> Unit = { _, _ -> },
+    /** Called on the emulator worker thread before fulfilling an OSC 52 / 5522 clipboard read. */
+    canReadClipboard: () -> Boolean = { false },
     onError: (Exception) -> Unit = {},
 ) {
     val context = LocalContext.current
@@ -97,6 +99,7 @@ internal fun TerminalPane(
     val currentContentBounds = rememberUpdatedState(onContentBounds)
     val currentKeyboard = rememberUpdatedState(onKeyboard)
     val currentFont = rememberUpdatedState(onFont)
+    val currentCanReadClipboard = rememberUpdatedState(canReadClipboard)
     val input = remember { InputBatcher { bytes -> currentInput.value(bytes) } }
 
     LaunchedEffect(blockId, attempt) {
@@ -118,7 +121,17 @@ internal fun TerminalPane(
                             Diagnostics.event(CONN_TAG, "pane $blockId: the snapshot did not restore")
                             return@collect
                         }
-                        bind(restored, input, currentTyped, currentResize, currentInput, clipboardManager, mainHandler, context)
+                        bind(
+                            restored,
+                            input,
+                            currentTyped,
+                            currentResize,
+                            currentInput,
+                            currentCanReadClipboard,
+                            clipboardManager,
+                            mainHandler,
+                            context,
+                        )
                         // The old emulator goes only after the new one is ready, so nothing flashes.
                         val previous = session
                         session = restored
@@ -221,6 +234,7 @@ private fun bind(
     typed: androidx.compose.runtime.State<(ByteArray, () -> Unit) -> Boolean>,
     resize: androidx.compose.runtime.State<(Int, Int, Int, Int) -> Unit>,
     rawInput: androidx.compose.runtime.State<(ByteArray) -> Unit>,
+    canReadClipboard: androidx.compose.runtime.State<() -> Boolean>,
     clipboardManager: ClipboardManager?,
     mainHandler: Handler,
     context: Context,
@@ -259,10 +273,13 @@ private fun bind(
             return true
         }
 
-        override fun read(): String? = runCatching {
-            val clip = clipboardManager?.primaryClip ?: return@runCatching null
-            if (clip.itemCount <= 0) null else clip.getItemAt(0).coerceToText(context)?.toString()
-        }.getOrNull()
+        override fun read(): String? {
+            if (!canReadClipboard.value()) return null
+            return runCatching {
+                val clip = clipboardManager?.primaryClip ?: return@runCatching null
+                if (clip.itemCount <= 0) null else clip.getItemAt(0).coerceToText(context)?.toString()
+            }.getOrNull()
+        }
     }
 }
 

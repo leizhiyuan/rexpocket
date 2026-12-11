@@ -38,6 +38,7 @@ import me.leaver.rexpocket.core.TerminalFeed
 import me.leaver.rexpocket.core.UpdateChannel
 import me.leaver.rexpocket.core.toProblem
 import me.leaver.rexpocket.core.RexClient
+import me.leaver.rexpocket.data.ClipboardReadPolicy
 import me.leaver.rexpocket.data.DesignMode
 import me.leaver.rexpocket.data.TerminalThemePreset
 import me.leaver.rexpocket.data.HostStore
@@ -48,6 +49,9 @@ import me.leaver.rexpocket.net.NetworkWatcher
 import me.leaver.rexpocket.net.TailscaleBox
 import me.leaver.rexpocket.net.TailscaleConfig
 import me.leaver.rexpocket.net.TailscaleStatus
+import me.leaver.rexpocket.terminal.ClipboardReadDecision
+import me.leaver.rexpocket.terminal.ClipboardReadGate
+import me.leaver.rexpocket.terminal.ClipboardReadScope
 import me.leaver.rexpocket.update.InstallResult
 import me.leaver.rexpocket.update.UpdateState
 import me.leaver.rexpocket.update.Updater
@@ -115,6 +119,9 @@ sealed interface Route {
 
 /** Captured from the rendered terminal, not reconstructed from a late callback. */
 data class TerminalTarget(val hostId: String, val sessionId: String, val blockId: String)
+
+/** Pending confirmation shown when a remote program asks to read the device clipboard. */
+data class ClipboardReadPrompt(val scope: ClipboardReadScope, val label: String)
 
 data class TerminalUi(
     val route: Route = Route.Home,
@@ -256,6 +263,41 @@ class RexViewModel(app: Application) : AndroidViewModel(app) {
     fun setTerminalThemePreset(preset: TerminalThemePreset) {
         store.setTerminalThemePreset(preset)
         terminalThemePreset.value = preset
+    }
+
+    val clipboardReadPolicy = MutableStateFlow(store.clipboardReadPolicy())
+    private val clipboardReadGate = ClipboardReadGate()
+    private val _clipboardReadPrompt = MutableStateFlow<ClipboardReadPrompt?>(null)
+    val clipboardReadPrompt: StateFlow<ClipboardReadPrompt?> = _clipboardReadPrompt
+
+    fun setClipboardReadPolicy(policy: ClipboardReadPolicy) {
+        store.setClipboardReadPolicy(policy)
+        clipboardReadPolicy.value = policy
+        clipboardReadGate.clearAll()
+        _clipboardReadPrompt.value = null
+    }
+
+    /** Evaluates an OSC 52 / 5522 clipboard read request; safe to call from the emulator worker thread. */
+    fun requestClipboardRead(hostId: String, sessionId: String, label: String): Boolean {
+        val scope = ClipboardReadScope(hostId, sessionId)
+        return when (clipboardReadGate.evaluate(scope, clipboardReadPolicy.value)) {
+            ClipboardReadDecision.Allow -> true
+            ClipboardReadDecision.Deny -> false
+            ClipboardReadDecision.Prompt -> {
+                _clipboardReadPrompt.value = ClipboardReadPrompt(scope, label)
+                false
+            }
+        }
+    }
+
+    fun allowClipboardReadForSession(scope: ClipboardReadScope) {
+        clipboardReadGate.allowForSession(scope)
+        if (_clipboardReadPrompt.value?.scope == scope) _clipboardReadPrompt.value = null
+    }
+
+    fun denyClipboardReadForSession(scope: ClipboardReadScope) {
+        clipboardReadGate.denyForSession(scope)
+        if (_clipboardReadPrompt.value?.scope == scope) _clipboardReadPrompt.value = null
     }
 
     /** True when the key bar is kept on screen with a keyboard attached, which is not the default. */
@@ -1107,6 +1149,8 @@ class RexViewModel(app: Application) : AndroidViewModel(app) {
             job
         } else null
         connections.remove(c, terminalRetired)
+        clipboardReadGate.clearHost(hostId)
+        if (_clipboardReadPrompt.value?.scope?.hostId == hostId) _clipboardReadPrompt.value = null
         Alerts.clearHost(getApplication(), hostId)
     }
 }

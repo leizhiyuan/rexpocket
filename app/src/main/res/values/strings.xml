@@ -312,4 +312,13 @@
     <string name="prompt_confirm_count">Confirm (%1$d)</string>
     <string name="prompt_empty">No choices available</string>
     <string name="link_open_in_leaf">Open in Leaf</string>
+    <string name="clipboard_read_title">Clipboard read</string>
+    <string name="clipboard_read_off">Off</string>
+    <string name="clipboard_read_ask">Ask each session</string>
+    <string name="clipboard_read_always">Always allow</string>
+    <string name="clipboard_read_prompt_title">Allow clipboard read?</string>
+    <string name="clipboard_read_prompt_body">A program in %1$s asked to read your phone\'s clipboard. That request was blocked. Allow future reads for this session, or always?</string>
+    <string name="clipboard_read_allow_session">Allow for this session</string>
+    <string name="clipboard_read_allow_always">Always allow</string>
+    <string name="clipboard_read_deny">Deny</string>
 </resources>
