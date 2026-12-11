@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<full-backup-content>
+    <!-- Tailscale state holds private machine/node keys and must stay on this device. -->
+    <exclude domain="file" path="tailscale" />
+    <!-- Diagnostic journals and recordings are unmasked on disk until exported. -->
+    <exclude domain="file" path="diagnostics" />
+</full-backup-content>
