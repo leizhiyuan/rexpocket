@@ -3,11 +3,15 @@ package me.leaver.rexpocket.core
 import me.leaver.rexpocket.core.UpdateChannel.Preview
 import me.leaver.rexpocket.core.UpdateChannel.Stable
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AppUpdateTest {
+
+    private val validHex = "a".repeat(64)
+    private val validDigest = "sha256:$validHex"
 
     private fun feed(vararg releases: String): String = releases.joinToString(",", "[", "]")
 
@@ -16,9 +20,13 @@ class AppUpdateTest {
         prerelease: Boolean = false,
         draft: Boolean = false,
         asset: String? = "RexPocket-$tag.apk",
+        url: String? = asset?.let { "https://example.test/$it" },
+        size: Long = 42,
+        digest: String? = validDigest,
     ): String {
         val assets = asset?.let {
-            """[{"name":"$it","browser_download_url":"https://example.test/$it","size":42,"digest":"sha256:abc"}]"""
+            val digestField = digest?.let { d -> ""","digest":"$d"""" } ?: ""
+            """[{"name":"$it","browser_download_url":"${url.orEmpty()}","size":$size$digestField}]"""
         } ?: "[]"
         return """{"tag_name":"$tag","prerelease":$prerelease,"draft":$draft,"assets":$assets}"""
     }
@@ -61,7 +69,7 @@ class AppUpdateTest {
         assertEquals(listOf("v1.1.0", "v1.2.0"), releases.map { it.tag })
         assertNull(releases.first().apk)
         assertEquals("https://example.test/RexPocket-v1.2.0.apk", releases.last().apk?.url)
-        assertEquals("sha256:abc", releases.last().apk?.sha256)
+        assertEquals(validDigest, releases.last().apk?.sha256)
     }
 
     @Test
@@ -126,5 +134,58 @@ class AppUpdateTest {
             ),
         )
         assertEquals("v0.0.17", releases.newestFor(AppVersion.parse("0.0.14")!!, Stable)?.tag)
+    }
+
+    @Test
+    fun `rejects non-https download URLs`() {
+        val releases = AppRelease.parseFeed(
+            feed(
+                release("v1.0.0", url = "http://example.test/RexPocket-v1.0.0.apk"),
+                release("v1.1.0", url = "file:///tmp/RexPocket-v1.1.0.apk"),
+                release("v1.2.0", url = "https://"),
+            ),
+        )
+        assertTrue(releases.all { it.apk == null })
+        assertFalse(isHttpsUpdateUrl("http://example.test/a.apk"))
+        assertTrue(isHttpsUpdateUrl("https://github.com/leizhiyuan/rexpocket/releases/download/v1.0.0/app.apk"))
+    }
+
+    @Test
+    fun `rejects unsafe APK filenames`() {
+        val badNames = listOf(
+            "../evil.apk",
+            "sub/RexPocket.apk",
+            "sub\\RexPocket.apk",
+            "a..b.apk",
+            ".hidden.apk",
+            ".apk",
+            "bad\u0000name.apk",
+        )
+        for (name in badNames) {
+            assertFalse("expected $name to be rejected", isSafeApkName(name))
+        }
+        assertTrue(isSafeApkName("RexPocket-0.2.4.apk"))
+        val releases = AppRelease.parseFeed(
+            feed(
+                release("v1.0.0", asset = "../escape.apk", url = "https://example.test/escape.apk"),
+            ),
+        )
+        assertNull(releases.single().apk)
+    }
+
+    @Test
+    fun `rejects missing or malformed sha256 digests and non-positive sizes`() {
+        val releases = AppRelease.parseFeed(
+            feed(
+                release("v1.0.0", digest = null),
+                release("v1.1.0", digest = "sha256:abc"),
+                release("v1.2.0", digest = "md5:${"a".repeat(32)}"),
+                release("v1.3.0", digest = "sha256:${"z".repeat(64)}"),
+                release("v1.4.0", size = 0),
+                release("v1.5.0", digest = "sha256:${"A".repeat(64)}"),
+            ),
+        )
+        assertTrue(releases.dropLast(1).all { it.apk == null })
+        assertEquals("sha256:${"a".repeat(64)}", releases.last().apk?.sha256)
     }
 }
