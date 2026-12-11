@@ -308,4 +308,13 @@
     <string name="prompt_confirm_count">確認（%1$d）</string>
     <string name="prompt_empty">沒有可選項</string>
     <string name="link_open_in_leaf">在 Leaf 中開啟</string>
+    <string name="clipboard_read_title">讀取剪貼簿</string>
+    <string name="clipboard_read_off">關閉</string>
+    <string name="clipboard_read_ask">每次工作階段詢問</string>
+    <string name="clipboard_read_always">一律允許</string>
+    <string name="clipboard_read_prompt_title">允許讀取剪貼簿？</string>
+    <string name="clipboard_read_prompt_body">%1$s 中的程式要求讀取手機剪貼簿，這次要求已攔截。是否允許本次工作階段或一律允許後續讀取？</string>
+    <string name="clipboard_read_allow_session">僅這次工作階段允許</string>
+    <string name="clipboard_read_allow_always">一律允許</string>
+    <string name="clipboard_read_deny">拒絕</string>
 </resources>

@@ -44,6 +44,9 @@ enum class TerminalThemePreset {
     TokyoNight,
 }
 
+/** Whether remote programs may read the device clipboard via OSC 52 / OSC 5522. */
+enum class ClipboardReadPolicy { Off, Ask, Always }
+
 class HostStore(context: Context) {
     private val prefs = context.applicationContext.getSharedPreferences("rexpocket", Context.MODE_PRIVATE)
     private val secrets = SecretBox()
@@ -235,6 +238,15 @@ class HostStore(context: Context) {
         prefs.edit().putFloat(KEY_FONT, scale.coerceIn(0.7f, 1.8f)).apply()
     }
 
+    fun clipboardReadPolicy(): ClipboardReadPolicy {
+        val saved = prefs.getString(KEY_CLIPBOARD_READ, null)
+        return ClipboardReadPolicy.entries.firstOrNull { it.name == saved } ?: ClipboardReadPolicy.Ask
+    }
+
+    fun setClipboardReadPolicy(policy: ClipboardReadPolicy) {
+        prefs.edit().putString(KEY_CLIPBOARD_READ, policy.name).apply()
+    }
+
     private fun write(hosts: List<SavedHost>) {
         val arr = JSONArray()
         hosts.forEach { h ->
@@ -270,6 +282,7 @@ class HostStore(context: Context) {
         private const val KEY_TAILSCALE_MODE = "tailscale_mode"
         private const val KEY_TAILSCALE_ENABLED = "tailscale_enabled"
         private const val KEY_TAILSCALE_HOSTNAME = "tailscale_hostname"
+        private const val KEY_CLIPBOARD_READ = "clipboard_read_policy"
         fun newId(): String = UUID.randomUUID().toString()
         private fun lastKey(id: String) = "last:$id"
         private fun panesKey(id: String) = "panes:$id"

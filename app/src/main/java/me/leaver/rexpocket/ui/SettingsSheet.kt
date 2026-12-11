@@ -42,6 +42,7 @@ import me.leaver.rexpocket.R
 import me.leaver.rexpocket.core.PocketState
 import me.leaver.rexpocket.core.TailscaleMode
 import me.leaver.rexpocket.core.UpdateChannel
+import me.leaver.rexpocket.data.ClipboardReadPolicy
 import me.leaver.rexpocket.data.DesignMode
 import me.leaver.rexpocket.data.SavedHost
 import me.leaver.rexpocket.data.TailscaleSettings
@@ -91,6 +92,8 @@ internal fun SettingsSheet(
     keyBar: Boolean,
     onKeyBar: (Boolean) -> Unit,
     onFontSettings: () -> Unit,
+    clipboardReadPolicy: ClipboardReadPolicy,
+    onClipboardReadPolicy: (ClipboardReadPolicy) -> Unit,
     recording: Boolean,
     onDiagnostics: () -> Unit,
     update: UpdateState,
@@ -213,6 +216,17 @@ internal fun SettingsSheet(
                 val fontLabel = stringResource(R.string.terminal_font_title)
                 if (fontLabel.lowercase().contains(query)) {
                     add { SheetItem(fontLabel, icon = R.drawable.ic_settings, onClick = onFontSettings) }
+                }
+                val clipboardReadLabel = stringResource(R.string.clipboard_read_title)
+                if (clipboardReadLabel.lowercase().contains(query)) {
+                    add {
+                        CategoryNavRow(
+                            label = clipboardReadLabel,
+                            icon = R.drawable.ic_paste,
+                            detail = stringResource(clipboardReadPolicy.label),
+                            onClick = { page = SettingsPage.Terminal; search = "" },
+                        )
+                    }
                 }
                 val keyBarLabel = stringResource(R.string.keybar_title)
                 if (keyBarLabel.lowercase().contains(query)) {
@@ -419,6 +433,16 @@ internal fun SettingsSheet(
                             }
                         }
                     }
+                    Group(stringResource(R.string.clipboard_read_title), icons = false) {
+                        for (option in ClipboardReadPolicy.entries) {
+                            SheetItem(
+                                label = stringResource(option.label),
+                                marked = option == clipboardReadPolicy,
+                                keepOpen = true,
+                                onClick = { onClipboardReadPolicy(option) },
+                            )
+                        }
+                    }
                 }
 
                 SettingsPage.Keyboard -> {
@@ -617,4 +641,11 @@ private val TerminalThemePreset.label: Int
         TerminalThemePreset.PureBlack -> R.string.theme_pure_black
         TerminalThemePreset.SolarizedLight -> R.string.theme_solarized_light
         TerminalThemePreset.TokyoNight -> R.string.theme_tokyo_night
+    }
+
+private val ClipboardReadPolicy.label: Int
+    get() = when (this) {
+        ClipboardReadPolicy.Off -> R.string.clipboard_read_off
+        ClipboardReadPolicy.Ask -> R.string.clipboard_read_ask
+        ClipboardReadPolicy.Always -> R.string.clipboard_read_always
     }

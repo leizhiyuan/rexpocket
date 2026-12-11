@@ -188,6 +188,8 @@ internal fun TermScreen(
     paneHint: Boolean = false,
     /** Opens the app settings sheet directly from the terminal overflow menu or command palette. */
     onOpenSettings: (() -> Unit)? = null,
+    /** Evaluates whether a program-initiated clipboard read is currently allowed for this pane. */
+    canReadClipboard: () -> Boolean = { false },
 ) {
     val context = LocalContext.current
     val ime = LocalSoftwareKeyboardController.current
@@ -380,6 +382,7 @@ internal fun TermScreen(
                             contentBottomRow = bottomRow
                             cellHeightPx = cellHeight
                         },
+                        canReadClipboard = canReadClipboard,
                         onError = { onAct { note(it.toProblem()) } },
                         modifier = Modifier.fillMaxSize()
                             // Moved, not resized: see imeShift. An offset keeps the pane's measured size
