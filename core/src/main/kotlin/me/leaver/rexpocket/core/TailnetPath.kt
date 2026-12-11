@@ -25,9 +25,10 @@ fun tailnetRoute(hostOnTailnet: Boolean, mode: TailscaleMode, builtInJoined: Boo
 /**
  * The tailnet address of [host] among [peers] - each peer's MagicDNS name and host name to its
  * address - or null while the node does not know it. A literal address is its own.
+ * Saved Rex addresses may include URL user info before the host name.
  */
 fun peerFor(host: String, peers: Map<String, String>): String? =
-    host.trim().trimEnd('.').lowercase().takeIf { it.isNotEmpty() }?.let { name ->
+    host.substringAfterLast('@').trim().trimEnd('.').lowercase().takeIf { it.isNotEmpty() }?.let { name ->
         peers[name] ?: peers[name.substringBefore('.')] ?: name.takeIf { it.first().isDigit() || ':' in it }
     }
 
