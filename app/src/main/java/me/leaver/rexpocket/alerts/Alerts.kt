@@ -1,6 +1,7 @@
 package me.leaver.rexpocket.alerts
 
 import android.Manifest
+import android.app.Notification
 import android.app.NotificationChannel
 import android.content.pm.PackageManager
 import android.app.NotificationManager
@@ -75,6 +76,7 @@ object Alerts {
             .setStyle(NotificationCompat.BigTextStyle().bigText(alert.text))
             .setCategory(NotificationCompat.CATEGORY_MESSAGE)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
             .setContentIntent(tap)
             .setAutoCancel(true)
             .build()
@@ -118,11 +120,17 @@ object Alerts {
         val manager = context.getSystemService(NotificationManager::class.java) ?: return
         manager.createNotificationChannel(
             NotificationChannel(CHANNEL_WATCH, context.getString(R.string.alerts_channel_watch), NotificationManager.IMPORTANCE_MIN)
-                .apply { description = context.getString(R.string.alerts_channel_watch_body) },
+                .apply {
+                    description = context.getString(R.string.alerts_channel_watch_body)
+                    lockscreenVisibility = Notification.VISIBILITY_PRIVATE
+                },
         )
         manager.createNotificationChannel(
             NotificationChannel(CHANNEL_ATTENTION, context.getString(R.string.alerts_channel_attention), NotificationManager.IMPORTANCE_HIGH)
-                .apply { description = context.getString(R.string.alerts_channel_attention_body) },
+                .apply {
+                    description = context.getString(R.string.alerts_channel_attention_body)
+                    lockscreenVisibility = Notification.VISIBILITY_PRIVATE
+                },
         )
     }
 
@@ -163,6 +171,7 @@ class WatchService : Service() {
             .setOngoing(true)
             .setSilent(true)
             .setPriority(NotificationCompat.PRIORITY_MIN)
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
             .setContentIntent(open)
             .addAction(0, getString(R.string.alerts_stop), stop)
             .build()
