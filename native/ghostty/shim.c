@@ -203,13 +203,24 @@ int rp_decode(const uint8_t *bytes, size_t len, RpTerminal **out, size_t *offset
   RpTerminal *t = calloc(1, sizeof(*t));
   if (!t) return GHOSTTY_OUT_OF_MEMORY;
   GhosttySnapshotDecoder decoder = NULL;
+  size_t pos = 0;
   int r = ghostty_snapshot_decoder_new_buf(NULL, &decoder, bytes, len);
-  if (r == 0) r = ghostty_snapshot_decoder_decode(decoder, &t->terminal);
+  // READY restores the renderable pane. The history behind it is optional: a snapshot too large
+  // for a phone is cut at READY, and then there is nothing left to decode.
+  if (r == 0) r = ghostty_snapshot_decoder_ready(decoder, &t->terminal);
   if (r == 0) r = ghostty_snapshot_decoder_get(decoder,
-      GHOSTTY_SNAPSHOT_DECODER_DATA_SOURCE_OFFSET, offset);
+      GHOSTTY_SNAPSHOT_DECODER_DATA_SOURCE_OFFSET, &pos);
+  if (r == 0 && pos < len) {
+    // Restore the scrollback page by page; NO_VALUE means FINISH validated the whole snapshot.
+    while ((r = ghostty_snapshot_decoder_next(decoder)) == 0) {}
+    if (r == GHOSTTY_NO_VALUE) r = 0;
+    if (r == 0) r = ghostty_snapshot_decoder_get(decoder,
+        GHOSTTY_SNAPSHOT_DECODER_DATA_SOURCE_OFFSET, &pos);
+  }
   ghostty_snapshot_decoder_free(decoder);
   if (r == 0) r = configure(t);
   if (r != 0) { rp_free(t); return r; }
+  if (offset) *offset = pos;
   *out = t;
   return 0;
 }

@@ -95,6 +95,38 @@ class TerminalSessionTest {
     }
 
     @Test
+    fun aCutSnapshotRestoresThePaneAndTheStreamAfterItContinuesIt() {
+        val stream = javaClass.getResourceAsStream("/rex-stream.bin")!!.readBytes()
+        // Cut where READY ends: the pane as it is now, with none of the scrollback behind it.
+        val session = requireNotNull(TerminalSession.restore(stream.copyOfRange(0, SNAPSHOT_READY_BYTES))) {
+            "did not restore"
+        }
+        sessions += session
+
+        val restored = session.frameOf().lines().joinToString("\n")
+        assertTrue(restored, restored.contains("λ🦀"))
+
+        session.feedOutput(stream.copyOfRange(SNAPSHOT_BYTES, stream.size))
+        val continued = session.frameOf().lines().joinToString("\n")
+        assertTrue(continued, continued.contains("REPLY:during-gap"))
+    }
+
+    @Test
+    fun aSnapshotCutBeforeReadyOrWithBrokenHistoryDoesNotRestore() {
+        val stream = javaClass.getResourceAsStream("/rex-stream.bin")!!.readBytes()
+        val cut = stream.copyOfRange(0, SNAPSHOT_READY_BYTES)
+
+        // Cut inside READY: there is no renderable pane in it.
+        assertNull(TerminalSession.restore(stream.copyOfRange(0, SNAPSHOT_READY_BYTES - 1)))
+        // READY, then a FINISH with no history record in front of it.
+        assertNull(TerminalSession.restore(cut + stream.copyOfRange(SNAPSHOT_BYTES - 10, SNAPSHOT_BYTES)))
+        // READY, then a history record whose header is cut short.
+        assertNull(TerminalSession.restore(cut + stream.copyOfRange(SNAPSHOT_READY_BYTES, SNAPSHOT_READY_BYTES + 5)))
+        // READY, then history that ends before its payload does.
+        assertNull(TerminalSession.restore(cut + stream.copyOfRange(SNAPSHOT_READY_BYTES, SNAPSHOT_BYTES - 3)))
+    }
+
+    @Test
     fun aSnapshotThatIsNotOneDoesNotRestore() {
         assertNull(TerminalSession.restore(ByteArray(64) { 7 }))
     }
@@ -519,5 +551,8 @@ class TerminalSessionTest {
 
     private companion object {
         const val SNAPSHOT_BYTES = 1260
+
+        /** Where READY ends in that snapshot: after the terminal, screen, page and continuation records. */
+        const val SNAPSHOT_READY_BYTES = 1234
     }
 }

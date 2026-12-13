@@ -15,6 +15,9 @@ internal object SnapshotFrame {
     private const val VERSION_BYTES = 2
     private const val RECORD_HEADER = 10
 
+    /** `GHOSTSNP` and the version word ahead of the first record: `MAGIC.size + VERSION_BYTES`. */
+    const val ENVELOPE_BYTES = 10
+
     /** Longest record this accepts; the format's pages are far smaller, and a wrong guess must not wait forever. */
     private const val MAX_RECORD = 64 * 1024 * 1024
 
@@ -55,28 +58,6 @@ internal object SnapshotFrame {
             if (readShort(bytes, at) == TAG_READY) return end
             at = end
         }
-    }
-
-    /** The empty FINISH record, with the CRC32C the format requires, that closes a cut snapshot. */
-    fun finishRecord(): ByteArray {
-        val prefix = byteArrayOf(TAG_FINISH.toByte(), 0, 0, 0, 0, 0)
-        val crc = crc32c(prefix)
-        return prefix + byteArrayOf(
-            crc.toByte(),
-            (crc shr 8).toByte(),
-            (crc shr 16).toByte(),
-            (crc shr 24).toByte(),
-        )
-    }
-
-    /** CRCs cover a record's tag and length, then its payload. */
-    private fun crc32c(bytes: ByteArray): Int {
-        var crc = -1
-        for (b in bytes) {
-            crc = crc xor (b.toInt() and 0xff)
-            repeat(8) { crc = if (crc and 1 != 0) (crc ushr 1) xor 0x82F63B78.toInt() else crc ushr 1 }
-        }
-        return crc.inv()
     }
 
     private fun readShort(bytes: ByteArray, at: Int): Int =
@@ -138,31 +119,33 @@ internal class StreamDecoder(
         var fresh = bytes
         if (skipping) {
             val resumeAt = skipHistory(fresh)
-            if (resumeAt < 0) return out
+            if (resumeAt < 0 || resumeAt == fresh.size) return out
             fresh = fresh.copyOfRange(resumeAt, fresh.size)
-            if (fresh.isEmpty()) return out
         }
         append(fresh)
         var at = 0
         if (!snapshotDone) {
             val length = SnapshotFrame.length(buffer, size)
             val head = SnapshotFrame.renderableLength(buffer, size)
-            val tooLarge = (length == 0 && size > maxSnapshot) || length > maxSnapshot
+            val tooLarge = size >= SnapshotFrame.ENVELOPE_BYTES &&
+                ((length == 0 && size > maxSnapshot) || length > maxSnapshot)
             if (length == -1) {
                 // Not a snapshot after all: the bytes are program output.
                 snapshotDone = true
             } else if (tooLarge) {
                 // The history outgrew what a phone holds, so it is not coming: the state up to READY
-                // is all the pane can show.
-                if (head <= 0) {
-                    dropSnapshot()
-                    return out
+                // is all the pane can show, and without READY there is nothing to show at all.
+                if (head in 1..maxSnapshot) {
+                    if (!painted) {
+                        out += TerminalFeed.Snapshot(buffer.copyOfRange(0, head))
+                        painted = true
+                    }
+                    at = head
+                } else {
+                    // Dropped from the first record on: the framing behind the envelope is Rex's,
+                    // and must not reach the screen as bytes.
+                    at = SnapshotFrame.ENVELOPE_BYTES
                 }
-                if (!painted) {
-                    out += TerminalFeed.Snapshot(buffer.copyOfRange(0, head) + SnapshotFrame.finishRecord())
-                    painted = true
-                }
-                at = head
                 snapshotDone = true
                 startSkipping()
             } else if (length > 0) {
@@ -174,7 +157,7 @@ internal class StreamDecoder(
                 // Still arriving. Painting from the prefix as soon as enough history has piled up
                 // behind it keeps a long scrollback from holding the pane back.
                 if (!painted && head > 0 && size - head > earlyPaint) {
-                    out += TerminalFeed.Snapshot(buffer.copyOfRange(0, head) + SnapshotFrame.finishRecord())
+                    out += TerminalFeed.Snapshot(buffer.copyOfRange(0, head))
                     painted = true
                 }
                 return out
@@ -182,13 +165,18 @@ internal class StreamDecoder(
         }
         if (skipping) {
             // What is left in the buffer belongs to the scrollback being dropped, up to the FINISH
-            // record; past it the stream is ordinary output again.
-            val leftover = buffer.copyOfRange(at, size)
-            size = 0
-            buffer = ByteArray(0)
-            val resumeAt = skipHistory(leftover)
-            if (resumeAt < 0) return out
-            append(leftover.copyOfRange(resumeAt, leftover.size))
+            // record; past it the stream is ordinary output again. The buffer is scanned where it
+            // is, so a snapshot that never gets small again costs nothing per piece.
+            val resumeAt = skipHistory(buffer, at, size)
+            if (resumeAt < 0) {
+                size = 0
+                buffer = ByteArray(0)
+                return out
+            }
+            val tail = if (resumeAt < size) buffer.copyOfRange(resumeAt, size) else ByteArray(0)
+            buffer = tail
+            size = tail.size
+            if (size == 0) return out
             at = 0
         }
         val text = stripRexMessages(buffer, at, size)
@@ -220,13 +208,6 @@ internal class StreamDecoder(
         size = rest.size
     }
 
-    /** Drops a snapshot too large to use, so the stream carries on as plain output. */
-    private fun dropSnapshot() {
-        snapshotDone = true
-        size = 0
-        buffer = ByteArray(0)
-    }
-
     private fun startSkipping() {
         skipping = true
         headerHave = 0
@@ -235,14 +216,14 @@ internal class StreamDecoder(
 
     /**
      * Drops whole records until FINISH, reading only their headers: the scrollback of a snapshot
-     * never lands in the buffer. Returns where ordinary output starts in [bytes], or -1 if the
-     * FINISH record is still to come.
+     * never lands in the buffer. Scans [bytes] from [from] to [end]; returns where ordinary output
+     * starts in [bytes], or -1 if the FINISH record is still to come.
      */
-    private fun skipHistory(bytes: ByteArray): Int {
-        var i = 0
-        while (i < bytes.size) {
+    private fun skipHistory(bytes: ByteArray, from: Int = 0, end: Int = bytes.size): Int {
+        var i = from
+        while (i < end) {
             if (payloadLeft > 0) {
-                val n = minOf(payloadLeft, bytes.size - i)
+                val n = minOf(payloadLeft, end - i)
                 payloadLeft -= n
                 i += n
                 continue
