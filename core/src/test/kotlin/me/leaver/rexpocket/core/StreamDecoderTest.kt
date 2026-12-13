@@ -49,16 +49,102 @@ class StreamDecoderTest {
         val feeds = StreamDecoder(nonce, maxSnapshot = 64).feed(stream)
 
         val snapshot = (feeds.first() as TerminalFeed.Snapshot).bytes
-        assertArrayEquals(
-            "GHOSTSNP".toByteArray() + byteArrayOf(1, 0) + ready + SnapshotFrame.finishRecord(),
-            snapshot,
-        )
+        // Cut at READY: no FINISH behind it, because the records after it were dropped.
+        assertArrayEquals("GHOSTSNP".toByteArray() + byteArrayOf(1, 0) + ready, snapshot)
         assertEquals("after\r\n", (feeds.last() as TerminalFeed.Output).bytes.decodeToString())
     }
 
     private fun record(tag: Int, payload: String): ByteArray {
         val body = payload.toByteArray()
         return byteArrayOf(tag.toByte(), 0) + le32(body.size) + byteArrayOf(0, 0, 0, 0) + body
+    }
+
+    private fun List<TerminalFeed>.outputText(): String =
+        filterIsInstance<TerminalFeed.Output>().joinToString("") { it.bytes.decodeToString() }
+
+    /** A snapshot that outgrows the phone before READY arrives: no pane, only framing to drop. */
+    private fun snapshotWithoutReady(): ByteArray =
+        "GHOSTSNP".toByteArray() + byteArrayOf(1, 0) +
+            record(1, "x".repeat(200)) + record(4, "manifest") + record(3, "page") + record(6, "")
+
+    @Test
+    fun anOversizedSnapshotDroppedBeforeReadyShowsNothingAndSkipsItsFraming() {
+        // READY never arrives within what a phone holds, so there is no pane to show at all. The
+        // framing behind it is Rex's, not the program's, and must not reach the screen as bytes.
+        val feeds = StreamDecoder(nonce, maxSnapshot = 64).feed(snapshotWithoutReady() + "after\r\n".toByteArray())
+
+        assertTrue(feeds.none { it is TerminalFeed.Snapshot })
+        assertEquals("after\r\n", feeds.outputText())
+    }
+
+    @Test
+    fun anOversizedSnapshotWhoseReadyArrivesTooLateIsDroppedWithoutPainting() {
+        // READY is there, but only past what the phone holds: the prefix cannot be shown either.
+        val stream = "GHOSTSNP".toByteArray() + byteArrayOf(1, 0) + record(1, "x".repeat(200)) +
+            record(5, "") + record(4, "manifest") + record(6, "") + "after\r\n".toByteArray()
+
+        val feeds = StreamDecoder(nonce, maxSnapshot = 64).feed(stream)
+
+        assertTrue(feeds.none { it is TerminalFeed.Snapshot })
+        assertEquals("after\r\n", feeds.outputText())
+    }
+
+    @Test
+    fun anOversizedSnapshotDroppedBeforeReadyComesOutTheSameOneByteAtATime() {
+        val stream = snapshotWithoutReady() + "after\r\n".toByteArray()
+        val decoder = StreamDecoder(nonce, maxSnapshot = 64)
+        val text = StringBuilder()
+        var snapshots = 0
+        for (b in stream) {
+            for (feed in decoder.feed(byteArrayOf(b))) {
+                when (feed) {
+                    is TerminalFeed.Snapshot -> snapshots++
+                    is TerminalFeed.Output -> text.append(feed.bytes.decodeToString())
+                }
+            }
+        }
+
+        assertEquals(0, snapshots)
+        assertEquals("after\r\n", text.toString())
+    }
+
+    @Test
+    fun theFinishRecordAndTheOutputBehindItCanArriveTogether() {
+        val before = snapshotWithoutReady()
+        val decoder = StreamDecoder(nonce, maxSnapshot = 64)
+        assertTrue(decoder.feed(before.copyOfRange(0, before.size - 5)).isEmpty())
+
+        val feeds = decoder.feed(before.copyOfRange(before.size - 5, before.size) + "after\r\n".toByteArray())
+
+        assertEquals("after\r\n", feeds.outputText())
+    }
+
+    @Test
+    fun theFinishRecordAloneEndsTheSkippedScrollback() {
+        val before = snapshotWithoutReady()
+        val decoder = StreamDecoder(nonce, maxSnapshot = 64)
+        assertTrue(decoder.feed(before).isEmpty())
+
+        assertEquals("after\r\n", decoder.feed("after\r\n".toByteArray()).outputText())
+    }
+
+    @Test
+    fun aSnapshotPaintedEarlyIsNotPaintedAgainWhenItsHistoryTurnsOutTooLarge() {
+        // The pane was painted from its renderable prefix already; the scrollback that follows it
+        // outgrew the phone, so it is dropped rather than painted again.
+        val ready = record(1, "terminal") + record(2, "screen") + record(5, "")
+        val history = record(4, "manifest") + record(3, "x".repeat(300)) + record(6, "")
+        val head = "GHOSTSNP".toByteArray() + byteArrayOf(1, 0) + ready
+        val decoder = StreamDecoder(nonce, maxSnapshot = 300, earlyPaint = 64)
+
+        val early = decoder.feed(head + history.copyOfRange(0, 80))
+
+        assertArrayEquals(head, (early.single() as TerminalFeed.Snapshot).bytes)
+
+        val rest = decoder.feed(history.copyOfRange(80, history.size) + "after\r\n".toByteArray())
+
+        assertTrue(rest.none { it is TerminalFeed.Snapshot })
+        assertEquals("after\r\n", rest.outputText())
     }
 
     @Test
@@ -72,7 +158,7 @@ class StreamDecoderTest {
 
         val early = decoder.feed(head + history.copyOfRange(0, 80))
 
-        assertArrayEquals(head + SnapshotFrame.finishRecord(), (early.single() as TerminalFeed.Snapshot).bytes)
+        assertArrayEquals(head, (early.single() as TerminalFeed.Snapshot).bytes)
 
         val rest = decoder.feed(history.copyOfRange(80, history.size))
 
