@@ -108,7 +108,27 @@ internal fun TerminalPane(
         // good enough, so it is logged with the snapshot's size.
         val askedAt = SystemClock.elapsedRealtime()
         val stream = StreamMeter(blockId)
-        // The stream reports its own failures; anything that still escapes must not take the app down.
+        // Replaced when Rex sends a new snapshot: a reconnect, or a pane whose stream started over.
+        // A snapshot too large to hold leaves no emulator to restore, so one is made on first output:
+        // the pane then shows live output instead of dying on the way in.
+        suspend fun attach(terminal: TerminalSession) {
+            bind(
+                terminal,
+                input,
+                currentTyped,
+                currentResize,
+                currentInput,
+                currentCanReadClipboard,
+                clipboardManager,
+                mainHandler,
+                context,
+            )
+            // The old emulator goes only after the new one is ready, so nothing flashes.
+            val previous = session
+            session = terminal
+            onSession(terminal)
+            withContext(Dispatchers.Default) { previous?.close() }
+        }
         try {
             feeds(blockId).collect { feed ->
                 when (feed) {
@@ -121,26 +141,20 @@ internal fun TerminalPane(
                             Diagnostics.event(CONN_TAG, "pane $blockId: the snapshot did not restore")
                             return@collect
                         }
-                        bind(
-                            restored,
-                            input,
-                            currentTyped,
-                            currentResize,
-                            currentInput,
-                            currentCanReadClipboard,
-                            clipboardManager,
-                            mainHandler,
-                            context,
-                        )
-                        // The old emulator goes only after the new one is ready, so nothing flashes.
-                        val previous = session
-                        session = restored
-                        onSession(restored)
-                        withContext(Dispatchers.Default) { previous?.close() }
+                        attach(restored)
                     }
                     is TerminalFeed.Output -> {
-                        // One reader, in order: a second coroutine would interleave the bytes.
-                        withContext(Dispatchers.Default) { session?.feedOutput(feed.bytes) }
+                        // No snapshot to restore: the first output makes an empty terminal so the pane
+                        // works instead of waiting for a picture that was dropped for its size.
+                        var active = session
+                        if (active == null) {
+                            active = withContext(Dispatchers.Default) { TerminalSession.create(80, 24) }
+                            if (active != null) {
+                                Diagnostics.event(CONN_TAG, "pane $blockId: no snapshot, starting empty")
+                                attach(active)
+                            }
+                        }
+                        withContext(Dispatchers.Default) { active?.feedOutput(feed.bytes) }
                         stream.add(feed.bytes.size)
                     }
                 }
