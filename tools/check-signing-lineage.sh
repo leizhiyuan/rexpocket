@@ -1,13 +1,16 @@
 #!/bin/sh
 # Checks the signing-key rotation the Release workflow uses, with throwaway keys and a throwaway
-# APK: a release signed by the old key alone, then the APK the workflow re-signs with the old key
-# for v2 (which Android 8.0/8.1 verify) and the rotated key for v3 (which Android 9 and up verify),
-# the lineage that proves the second descends from the first, and the capability flags it carries.
-# It also holds the two `apksigner sign` behaviours the workflow depends on: that the rotated key
-# reaches Android 9 to 12 only with --rotation-min-sdk-version 28 (the default targets the v3.1
-# block, Android 13 and up), and that signing with the new key alone is refused while v1/v2 signing
-# is on. What a device's package manager does with an installed APK and a lineage is not something
-# apksigner can show: an update over an installed build needs `adb install -r` on real platforms.
+# APK: a release signed by the old key alone, then the APK the workflow re-signs in place with the
+# active (new) key and the lineage that proves it descends from the old one. minSdk is 28, so every
+# device verifies v3 (Android 9 and up) and the new key alone signs the APK: v1, v2, v3.1 and v4
+# stay off, and --rotation-min-sdk-version 28 keeps the rotation in the v3 block, which is what
+# Android 9 to 12 read. The old key makes the lineage, it does not sign, so CI never needs its
+# keystore. It also holds the two `apksigner sign` behaviours the workflow depends on: that without
+# --rotation-min-sdk-version 28 the new key alone covers no signer for Android 9 to 12 (apksigner
+# wants one that targets SDK version 28), and that signing with the new key alone is refused while
+# v1/v2 signing is on, because their oldest signer is the old key. What a device's package manager
+# does with an installed APK and a lineage is not something apksigner can show: an update over an
+# installed build needs `adb install -r` on real platforms.
 #
 #   tools/check-signing-lineage.sh
 set -eu
@@ -63,41 +66,43 @@ keytool -genkeypair -keystore new.jks -storepass newpass -keypass newpass -alias
 cat > AndroidManifest.xml <<'MANIFEST'
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="dev.rexpocket.signing">
-    <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="35"/>
+    <uses-sdk android:minSdkVersion="28" android:targetSdkVersion="35"/>
     <application android:hasCode="false"/>
 </manifest>
 MANIFEST
 "$AAPT2" link -o base.apk --manifest AndroidManifest.xml -I "$ANDROID_JAR"
 
-# What the last release is: the old key, alone, the way Gradle signs it.
+# What the last release is: the old key, alone, the way Gradle signed it.
 "$APKSIGNER" sign --ks old.jks --ks-pass pass:oldpass --ks-key-alias old --key-pass pass:oldpass \
     --out released.apk base.apk
-old=$(cert_at 26 27 released.apk)
+old=$(cert_at 28 32 released.apk)
 
-# What the rotated key alone presents, so assertions below compare rotated.apk against new.jks.
+# What the new key alone presents, so assertions below compare rotated.apk against new.jks.
 "$APKSIGNER" sign --ks new.jks --ks-pass pass:newpass --ks-key-alias new --key-pass pass:newpass \
     --out new-only.apk base.apk
 new=$(cert_at 28 32 new-only.apk)
 
-# The lineage, then the release that rotates: apksigner signs the Gradle-signed APK in place, as
-# the workflow does, with the old key first for v2 and the new one for v3.
+# The lineage, then the release that rotates: Gradle signs the APK with the new key first, and the
+# workflow re-signs it in place with the same key and the lineage, v3 alone, so it carries the new
+# certificate for Android 9 and up plus the proof it descends from the old one.
 "$APKSIGNER" rotate --out lineage.bin \
     --old-signer --ks old.jks --ks-pass pass:oldpass --ks-key-alias old \
     --new-signer --ks new.jks --ks-pass pass:newpass --ks-key-alias new
-cp released.apk rotated.apk
-"$APKSIGNER" sign --ks old.jks --ks-pass pass:oldpass --ks-key-alias old --key-pass pass:oldpass \
-    --next-signer --ks new.jks --ks-pass pass:newpass --ks-key-alias new --key-pass pass:newpass \
-    --lineage lineage.bin --rotation-min-sdk-version 28 --v4-signing-enabled false rotated.apk
+cp new-only.apk rotated.apk
+"$APKSIGNER" sign --ks new.jks --ks-pass pass:newpass --ks-key-alias new --key-pass pass:newpass \
+    --lineage lineage.bin \
+    --v1-signing-enabled false --v2-signing-enabled false \
+    --rotation-min-sdk-version 28 --v4-signing-enabled false rotated.apk
 
-expect "Android 8.0/8.1 keep verifying against the old certificate" "$old" "$(cert_at 26 27 rotated.apk)"
+expect "both certificates were read from the APKs" "yes" \
+    "$([ -n "$old" ] && [ -n "$new" ] && echo yes || echo no)"
+expect "the rotation changed who signs the app" "yes" \
+    "$([ "$old" != "$new" ] && echo yes || echo no)"
 expect "Android 9 to 12 verify against the new certificate" "$new" "$(cert_at 28 32 rotated.apk)"
 expect "Android 13 and up verify against the new certificate" "$new" "$(cert_at 33 10000 rotated.apk)"
-expect "Android 8.0/8.1 verify with v2 alone" "v2," "$(verified_with 26 27 rotated.apk)"
-expect "Android 9 and up verify with v3 alone, never v3.1" "v3," "$(verified_with 28 10000 rotated.apk)"
+expect "Android 9 and up verify with v3 alone, never v1/v2/v3.1" "v3," "$(verified_with 28 10000 rotated.apk)"
 expect "the APK carries a lineage from the old certificate" "$old" "$(lineage_cert rotated.apk first)"
 expect "the lineage the APK carries ends at the new certificate" "$new" "$(lineage_cert rotated.apk last)"
-expect "the rotation changed who signs Android 9 and up" "yes" \
-    "$([ -n "$old" ] && [ -n "$new" ] && [ "$old" != "$new" ] && echo yes || echo no)"
 
 # The lineage has to carry the install over: same app data, and no way back to a lower versionCode.
 caps=$("$APKSIGNER" lineage --in rotated.apk --print-certs -v)
@@ -110,19 +115,28 @@ expect "the lineage leaves rollback to the old key off" "yes" \
         && ! echo "$caps" | grep -q 'Has rollback capability *: *true' \
         && echo yes || echo no)"
 
-# Without the flag the rotated key lands in the v3.1 block and Android 9 to 12 stay on the old one.
-cp released.apk untargeted.apk
-"$APKSIGNER" sign --ks old.jks --ks-pass pass:oldpass --ks-key-alias old --key-pass pass:oldpass \
-    --next-signer --ks new.jks --ks-pass pass:newpass --ks-key-alias new --key-pass pass:newpass \
-    --lineage lineage.bin --v4-signing-enabled false untargeted.apk
-expect "without --rotation-min-sdk-version Android 9-12 still see the old certificate" \
-    "$old" "$(cert_at 28 32 untargeted.apk)"
+# Without the flag the new key alone targets the v3.1 block (Android 13 and up), which leaves no
+# signer for the v3 range Android 9 to 12 read, so the sign fails instead of shipping an APK that
+# would not install there.
+if reason=$("$APKSIGNER" sign --ks new.jks --ks-pass pass:newpass --ks-key-alias new \
+    --key-pass pass:newpass --lineage lineage.bin \
+    --v1-signing-enabled false --v2-signing-enabled false --v4-signing-enabled false \
+    --out untargeted.apk base.apk 2>&1); then
+    echo "apksigner signed without --rotation-min-sdk-version 28; check where the rotation landed" >&2
+    fail=1
+else
+    case "$reason" in
+        *"SDK version 28"*|*"targeted signer"*)
+            echo "ok: without --rotation-min-sdk-version 28 the new key covers no signer for Android 9 to 12" ;;
+        *) echo "apksigner refused for another reason: $reason" >&2; fail=1 ;;
+    esac
+fi
 
-# apksigner refuses the new key alone while v1/v2 must be signed, so the workflow cannot drop the
-# old key from those schemes: it is what Android 8.0/8.1 verify.
+# apksigner refuses the new key alone while v1/v2 must be signed, so the workflow cannot leave the
+# old key in those schemes: it turns v1/v2 off instead, and minSdk 28 means nothing reads them.
 if reason=$("$APKSIGNER" sign --ks new.jks --ks-pass pass:newpass --ks-key-alias new \
     --key-pass pass:newpass --lineage lineage.bin --rotation-min-sdk-version 28 \
-    --out refused.apk base.apk 2>&1); then
+    --v4-signing-enabled false --out refused.apk base.apk 2>&1); then
     echo "apksigner signed with the new key alone; the v1/v2 schemes no longer carry the old key" >&2
     fail=1
 else

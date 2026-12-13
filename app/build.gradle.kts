@@ -25,7 +25,7 @@ android {
 
     defaultConfig {
         applicationId = "me.leaver.rexpocket"
-        minSdk = 26
+        minSdk = 28
         targetSdk = 35
         versionCode = 46
         versionName = "0.2.5"

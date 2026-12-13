@@ -17,25 +17,25 @@ name: Release
 # by hand with `replace` set is the only way past that.
 #
 # Repository secrets (Settings → Secrets and variables → Actions → Secrets):
-#   REXPOCKET_KEYSTORE_BASE64    the keystore file, base64-encoded
+#   REXPOCKET_KEYSTORE_BASE64    the keystore file of the active signing key, base64-encoded
 #   REXPOCKET_KEYSTORE_PASSWORD
 #   REXPOCKET_KEY_ALIAS
 #   REXPOCKET_KEY_PASSWORD
 #
-# A release that rotates the signing key keeps the secrets above as they are - they stay the key
-# Android 8.0/8.1 verify - and adds the key that replaces it and the lineage between them
-# (`apksigner rotate`; see the README). Without these there is no rotation and one key signs.
-#   REXPOCKET_ROTATED_KEYSTORE_BASE64, REXPOCKET_ROTATED_KEYSTORE_PASSWORD,
-#   REXPOCKET_ROTATED_KEY_ALIAS, REXPOCKET_ROTATED_KEY_PASSWORD
+# A release that rotates the signing key replaces those secrets with the new key's and adds the
+# lineage from the certificate the published releases carry to it (`apksigner rotate`; see the
+# README). Without the lineage there is no rotation and one key signs. With `minSdk` 28 (Android 9
+# and up) the v3 scheme alone is verified, so the APK is signed with the active key alone and the
+# old keystore is not needed in CI once the lineage exists.
 #   REXPOCKET_SIGNING_LINEAGE_BASE64
 #
 # Repository variables (Settings → Secrets and variables → Actions → Variables):
 #   REXPOCKET_CERT_SHA256          the certificate the published releases were signed with,
 #                                  colons optional. A rotation keeps it: it is the root of the
-#                                  lineage, and what Android 8.0/8.1 go on verifying.
+#                                  lineage, not the certificate the APK is signed with.
 #   REXPOCKET_ROTATED_CERT_SHA256  set once the key has been rotated, to the certificate releases
-#                                  are signed with from then on (Android 9 and up). Keep it: while
-#                                  it is set, a release without the lineage secrets is refused.
+#                                  are signed with from then on. Keep it: while it is set, a
+#                                  release without REXPOCKET_SIGNING_LINEAGE_BASE64 is refused.
 
 on:
   push:
@@ -127,7 +127,6 @@ jobs:
       - name: Restore the signing keys
         env:
           KEYSTORE_BASE64: ${{ secrets.REXPOCKET_KEYSTORE_BASE64 }}
-          ROTATED_KEYSTORE_BASE64: ${{ secrets.REXPOCKET_ROTATED_KEYSTORE_BASE64 }}
           LINEAGE_BASE64: ${{ secrets.REXPOCKET_SIGNING_LINEAGE_BASE64 }}
         run: |
           set -eu
@@ -138,23 +137,14 @@ jobs:
           keystore="$RUNNER_TEMP/rexpocket.jks"
           printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$keystore"
           echo "REXPOCKET_KEYSTORE=$keystore" >> "$GITHUB_ENV"
-          # A rotation is all of it or none of it: a lineage without the key it starts at, or a key
-          # without the lineage that carries existing installs over to it, is a broken release.
-          if [ -z "$ROTATED_KEYSTORE_BASE64" ] && [ -z "$LINEAGE_BASE64" ]; then
+          # Without the lineage there is no rotation: one key signs, and the checks below hold the
+          # APK to REXPOCKET_CERT_SHA256 alone.
+          if [ -z "$LINEAGE_BASE64" ]; then
             exit 0
           fi
-          if [ -z "$ROTATED_KEYSTORE_BASE64" ] || [ -z "$LINEAGE_BASE64" ]; then
-            echo "::error::a signing key rotation needs both REXPOCKET_ROTATED_KEYSTORE_BASE64 and REXPOCKET_SIGNING_LINEAGE_BASE64; see the header of this workflow"
-            exit 1
-          fi
-          rotated="$RUNNER_TEMP/rexpocket-rotated.jks"
-          printf '%s' "$ROTATED_KEYSTORE_BASE64" | base64 -d > "$rotated"
           lineage="$RUNNER_TEMP/rexpocket-lineage"
           printf '%s' "$LINEAGE_BASE64" | base64 -d > "$lineage"
-          {
-            echo "REXPOCKET_ROTATED_KEYSTORE=$rotated"
-            echo "REXPOCKET_SIGNING_LINEAGE=$lineage"
-          } >> "$GITHUB_ENV"
+          echo "REXPOCKET_SIGNING_LINEAGE=$lineage" >> "$GITHUB_ENV"
 
       - name: Run the unit tests and build the release APK
         # The rest of the key stays in this step's environment, not in the ones after it.
@@ -173,25 +163,24 @@ jobs:
           ./gradlew :core:test :app:testReleaseUnitTest :app:assembleRelease --stacktrace
 
       - name: Sign with the signing lineage
-        # v2, which Android 8.0/8.1 verify, keeps the certificate the installed apps trust; v3,
-        # which Android 9 and up verify, carries the rotated one and the lineage that proves it
-        # descends from that certificate. `--rotation-min-sdk-version 28` keeps the rotation in the
-        # v3 block: without it apksigner targets v3.1 (Android 13+) and Android 9 to 12 would still
-        # see the old certificate. Gradle signed with the old key above and this replaces that
-        # signature, so the bytes that are published are the ones signed here.
+        # `minSdk` is 28, so every device verifies the v3 scheme and the APK is signed with the
+        # active key alone: the lineage in that block proves it descends from the certificate the
+        # installed apps trust. v1 and v2 are off - apksigner refuses to sign either with anything
+        # but the oldest signer of the lineage anyway - and so is v4, whose sidecar file a release
+        # does not carry. `--rotation-min-sdk-version 28` keeps the rotation in the v3 block, which
+        # Android 9 and up read: without it apksigner targets the v3.1 block (Android 13 and up)
+        # and Android 9 to 12 would still verify the old certificate. Gradle signed with the active
+        # key above and this replaces that signature, so the bytes that are published are the ones
+        # signed here.
         if: env.REXPOCKET_SIGNING_LINEAGE != ''
         env:
-          ROTATED_KEYSTORE_PASSWORD: ${{ secrets.REXPOCKET_ROTATED_KEYSTORE_PASSWORD }}
-          ROTATED_KEY_ALIAS: ${{ secrets.REXPOCKET_ROTATED_KEY_ALIAS }}
-          ROTATED_KEY_PASSWORD: ${{ secrets.REXPOCKET_ROTATED_KEY_PASSWORD }}
           KEYSTORE_PASSWORD: ${{ secrets.REXPOCKET_KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.REXPOCKET_KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.REXPOCKET_KEY_PASSWORD }}
         run: |
           set -eu
           # The passwords stay in this step's environment, not in the ones after it.
-          for name in ROTATED_KEYSTORE_PASSWORD ROTATED_KEY_ALIAS ROTATED_KEY_PASSWORD \
-            KEYSTORE_PASSWORD KEY_ALIAS KEY_PASSWORD; do
+          for name in KEYSTORE_PASSWORD KEY_ALIAS KEY_PASSWORD; do
             if [ -z "$(printenv "$name" || true)" ]; then
               echo "::error::the REXPOCKET_$name secret is missing; see the header of this workflow"
               exit 1
@@ -199,19 +188,14 @@ jobs:
           done
           apksigner="$ANDROID_HOME/build-tools/36.1.0/apksigner"
           apk=app/build/outputs/apk/release/app-release.apk
-          # The oldest signer of the lineage comes first: it is what v2 is signed with on
-          # Android 8.0/8.1.
           "$apksigner" sign \
             --ks "$REXPOCKET_KEYSTORE" \
             --ks-pass env:KEYSTORE_PASSWORD \
             --ks-key-alias "$KEY_ALIAS" \
             --key-pass env:KEY_PASSWORD \
-            --next-signer \
-            --ks "$REXPOCKET_ROTATED_KEYSTORE" \
-            --ks-pass env:ROTATED_KEYSTORE_PASSWORD \
-            --ks-key-alias "$ROTATED_KEY_ALIAS" \
-            --key-pass env:ROTATED_KEY_PASSWORD \
             --lineage "$REXPOCKET_SIGNING_LINEAGE" \
+            --v1-signing-enabled false \
+            --v2-signing-enabled false \
             --rotation-min-sdk-version 28 \
             --v4-signing-enabled false \
             "$apk"
@@ -233,12 +217,11 @@ jobs:
             echo "::error::set the REXPOCKET_CERT_SHA256 variable to the certificate the published releases use"
             exit 1
           fi
-          # Android 8.0/8.1 verify v2 and have only that scheme, Android 9 to 12 verify v3, and
-          # Android 13 and up would verify the v3.1 block if there were one.
-          installed=$(cert_at 26 27)
+          # The app is minSdk 28, so Android 9 to 12 verify v3, and Android 13 and up would verify
+          # the v3.1 block if there were one. There is no older range left to check.
           android9=$(cert_at 28 32)
           android13=$(cert_at 33 10000)
-          if [ -z "$installed" ] || [ -z "$android9" ] || [ -z "$android13" ]; then
+          if [ -z "$android9" ] || [ -z "$android13" ]; then
             echo "::error::could not read the signing certificate from the APK"
             exit 1
           fi
@@ -262,16 +245,12 @@ jobs:
               echo "::error::the lineage ends at $lineage_tip, REXPOCKET_ROTATED_CERT_SHA256 says $rotated"
               exit 1
             fi
+            if [ "$root" = "$rotated" ]; then
+              echo "::error::the lineage rotated nothing: REXPOCKET_CERT_SHA256 and REXPOCKET_ROTATED_CERT_SHA256 are both $rotated"
+              exit 1
+            fi
             if [ "$android9" != "$rotated" ] || [ "$android13" != "$rotated" ]; then
               echo "::error::Android 9 and up are signed with $android9 (9-12) and $android13 (13+), REXPOCKET_ROTATED_CERT_SHA256 says $rotated"
-              exit 1
-            fi
-            if [ "$installed" != "$root" ]; then
-              echo "::error::Android 8.0/8.1 are signed with $installed, not $root: an installed app there would not update"
-              exit 1
-            fi
-            if [ "$installed" = "$android9" ]; then
-              echo "::error::the lineage rotated nothing: Android 8.x and Android 9 and up are both signed with $android9"
               exit 1
             fi
             # A rotation that lands in the v3.1 block leaves Android 9 to 12 on the old certificate.
@@ -294,14 +273,15 @@ jobs:
             echo "CERT_SHA256=$rotated" >> "$GITHUB_ENV"
           else
             # REXPOCKET_ROTATED_CERT_SHA256 stays set on every release after a rotation, so it
-            # says the key was rotated even when the lineage secrets have gone missing. Signing
-            # with the old key alone here would strand every device that took the rotated release.
+            # says the key was rotated even when the lineage secret has gone missing. Without the
+            # lineage the APK installs over neither the releases from before the rotation nor the
+            # ones from after it.
             if [ -n "$rotated" ]; then
-              echo "::error::REXPOCKET_ROTATED_CERT_SHA256 is set, so the key was rotated: the REXPOCKET_ROTATED_KEYSTORE_* and REXPOCKET_SIGNING_LINEAGE_BASE64 secrets are required for every release from then on"
+              echo "::error::REXPOCKET_ROTATED_CERT_SHA256 is set, so the key was rotated: REXPOCKET_SIGNING_LINEAGE_BASE64 is required for every release from then on"
               exit 1
             fi
-            if [ "$installed" != "$root" ] || [ "$android9" != "$root" ] || [ "$android13" != "$root" ]; then
-              echo "::error::signed with $installed (Android 8.x), $android9 (Android 9-12) and $android13 (Android 13+), the published releases use $root: this APK would not install over them"
+            if [ "$android9" != "$root" ] || [ "$android13" != "$root" ]; then
+              echo "::error::signed with $android9 (Android 9-12) and $android13 (Android 13+), the published releases use $root: this APK would not install over them"
               exit 1
             fi
             echo "CERT_SHA256=$root" >> "$GITHUB_ENV"
@@ -368,7 +348,7 @@ jobs:
             if [ "$PRERELEASE" = 1 ]; then echo "- pre-release: yes"; else echo "- pre-release: no"; fi
             if [ "$REPLACE" = "true" ]; then echo "- replaced an existing release"; fi
             if [ -n "${LINEAGE_ROOT:-}" ]; then
-              echo "- signing certificate SHA-256: \`$CERT_SHA256\` (Android 9 and up), rotated from \`$LINEAGE_ROOT\` (Android 8.0/8.1)"
+              echo "- signing certificate SHA-256: \`$CERT_SHA256\`, rotated from \`$LINEAGE_ROOT\`"
             else
               echo "- signing certificate SHA-256: \`$CERT_SHA256\`"
             fi

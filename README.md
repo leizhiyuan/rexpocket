@@ -243,19 +243,18 @@ the last, only after uninstalling, which erases the app's hosts and tailnet logi
    variables → Actions: `REXPOCKET_KEYSTORE_BASE64` (the keystore file, base64-encoded),
    `REXPOCKET_KEYSTORE_PASSWORD`, `REXPOCKET_KEY_ALIAS` and `REXPOCKET_KEY_PASSWORD`, plus a
    `REXPOCKET_CERT_SHA256` variable holding the certificate's SHA-256. It refuses a tag that
-   disagrees with `versionName`, and refuses to publish an APK that Android 8.0/8.1 do not verify
-   against that certificate, or that Android 9 and up do not verify against the certificate the
-   release is signed with - the same one, or the end of the lineage after a rotation. A release
-   cannot go out with a key that will not install over the last one. Building a release on your own
-   computer still works as in step 1.
+   disagrees with `versionName`, and refuses to publish an APK that Android 9 and up do not verify
+   against that certificate - the same one, or, after a rotation, the end of the lineage that
+   starts at it. A release cannot go out with a key that will not install over the last one.
+   Building a release on your own computer still works as in step 1.
 
 ### Rotating the signing key
 
 The published releases are signed with a debug identity (`CN=Android Debug`), which is what Play
 Protect warns about. A new release key can take over without asking anyone to reinstall through an
-APK Signature Scheme v3 signing lineage: the old key keeps signing the v2 scheme, which Android
-8.0/8.1 verify, the new key signs v3, which Android 9 and up verify, and the lineage in v3 proves
-the new key descends from the old one.
+APK Signature Scheme v3 signing lineage: `minSdk` is 28, so every device verifies the v3 scheme
+alone, the new key signs it, and the lineage in that block proves the new key descends from the old
+one - the installed app reads it and updates.
 
 1. Generate the new key and keep it somewhere safe:
    ```sh
@@ -268,18 +267,16 @@ the new key descends from the old one.
      --old-signer --ks release.keystore --ks-key-alias ... \
      --new-signer --ks release-new.keystore --ks-key-alias ...
    ```
-3. In Settings → Secrets and variables → Actions: leave `REXPOCKET_KEYSTORE_BASE64`,
-   `REXPOCKET_KEYSTORE_PASSWORD`, `REXPOCKET_KEY_ALIAS` and `REXPOCKET_KEY_PASSWORD` on the key the
-   published releases use, which Android 8.0/8.1 go on verifying; add the new keystore in
-   `REXPOCKET_ROTATED_KEYSTORE_BASE64`, `REXPOCKET_ROTATED_KEYSTORE_PASSWORD`,
-   `REXPOCKET_ROTATED_KEY_ALIAS` and `REXPOCKET_ROTATED_KEY_PASSWORD`; add the lineage as
-   `REXPOCKET_SIGNING_LINEAGE_BASE64` (`base64 < lineage.bin`); and add a
+3. In Settings → Secrets and variables → Actions: replace `REXPOCKET_KEYSTORE_BASE64`,
+   `REXPOCKET_KEYSTORE_PASSWORD`, `REXPOCKET_KEY_ALIAS` and `REXPOCKET_KEY_PASSWORD` with the new
+   key's; add the lineage as `REXPOCKET_SIGNING_LINEAGE_BASE64` (`base64 < lineage.bin`); and add a
    `REXPOCKET_ROTATED_CERT_SHA256` variable holding the new certificate's SHA-256
-   (`keytool -list -v` prints it). Leave `REXPOCKET_CERT_SHA256` on the old certificate.
-4. Release as usual. The workflow signs v2 with the old key and v3 with the new one, and refuses
+   (`keytool -list -v` prints it). Leave `REXPOCKET_CERT_SHA256` on the old certificate: after the
+   rotation it is the root of the lineage.
+4. Release as usual. The workflow signs the v3 scheme with the new key and the lineage, and refuses
    to publish unless the lineage starts at `REXPOCKET_CERT_SHA256`, ends at
-   `REXPOCKET_ROTATED_CERT_SHA256`, and the APK is signed by those two on the platforms that verify
-   each. [tools/check-signing-lineage.sh](tools/check-signing-lineage.sh) runs the whole chain with
+   `REXPOCKET_ROTATED_CERT_SHA256`, and Android 9 and up verify the new certificate.
+   [tools/check-signing-lineage.sh](tools/check-signing-lineage.sh) runs the whole chain with
    throwaway keys, without a release.
 
 The lineage stays for every release after this one. Dropping it would leave the devices that took
@@ -289,10 +286,12 @@ is set, which is why that variable stays as well. Do not put the rotation into a
 already published either (the workflow's `replace`): the same tag would then hand out two different
 signatures.
 
-Android 8.0/8.1 only understand the v1/v2 schemes, so the old key stays there - `apksigner` refuses
-to sign them with the new key alone - until the app's `minSdk` is 28 or higher. Those versions keep
-seeing `CN=Android Debug`, so Play Protect is expected to warn there until then. Keep the old
-keystore: while `minSdk` is below 28, losing it stops every release, not only Android 8.x updates.
+Android 9 and up verify the v3 scheme alone, so the old keystore is no longer needed in CI: the
+workflow signs with the new key and the lineage, with v1 and v2 off (`apksigner` would only sign
+those with the oldest signer anyway). A future rotation extends `lineage.bin` from the active key
+(`apksigner rotate --in lineage.bin --old-signer <current active key> --new-signer <next key>`), so
+it does not need the old keystore either; keeping an offline backup of the old keystore is still
+prudent.
 
 A release built on your own computer (`./gradlew :app:assembleRelease`, step 1 above) is signed with
 `REXPOCKET_KEYSTORE` alone, so from this release on the workflow's signature is the one to publish;
