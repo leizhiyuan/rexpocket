@@ -19,7 +19,13 @@ sealed interface TerminalFeed {
      * the pieces are handed on as they land: the screen is decoded from the first of them, and the
      * scrollback follows behind it.
      */
-    class Snapshot(val bytes: ByteArray) : TerminalFeed
+    class Snapshot(
+        val bytes: ByteArray,
+        /** Whether this piece opens a snapshot, rather than continuing the one before it. */
+        val start: Boolean = false,
+        /** Whether the snapshot ends with this piece: nothing more of it is to come. */
+        val end: Boolean = false,
+    ) : TerminalFeed
 
     /** Program output, with Rex's own messages taken out. */
     class Output(val bytes: ByteArray) : TerminalFeed
@@ -45,7 +51,8 @@ internal class StreamDecoder(private val nonce: ULong) {
     private var buffer = ByteArray(0)
     private var size = 0
 
-    // Whether the stream opens with a snapshot: not known until enough of the magic has arrived.
+    // Whether the stream opens with a snapshot: settled by the first byte that does not match the
+    // magic, or once all of the magic has arrived.
     private var decided = false
     private var held = ByteArray(0)
     private var snapshotDone = false
@@ -77,17 +84,22 @@ internal class StreamDecoder(private val nonce: ULong) {
         var data = chunk
         if (!decided) {
             held += data
+            // What has arrived is compared as it arrives: a stream that does not open with the magic
+            // is program output from the first byte that differs, so it is shown at once instead of
+            // waiting for the eight bytes the magic takes - a prompt is fewer than eight.
+            for (i in 0 until minOf(held.size, SNAPSHOT_MAGIC.size)) {
+                if (held[i] != SNAPSHOT_MAGIC[i]) {
+                    decided = true
+                    snapshotDone = true
+                    val output = held
+                    held = EMPTY
+                    return output
+                }
+            }
             if (held.size < SNAPSHOT_MAGIC.size) return EMPTY
             decided = true
             data = held
             held = EMPTY
-            for (i in SNAPSHOT_MAGIC.indices) {
-                if (data[i] != SNAPSHOT_MAGIC[i]) {
-                    // Not a snapshot after all: the bytes are program output.
-                    snapshotDone = true
-                    return data
-                }
-            }
         }
         val start = seen
         var i = 0
@@ -122,7 +134,13 @@ internal class StreamDecoder(private val nonce: ULong) {
             if (payloadLeft == 0L && finishing) snapshotEnd = seen
         }
         val split = if (snapshotEnd >= 0) (snapshotEnd - start).toInt() else data.size
-        if (split > 0) out += TerminalFeed.Snapshot(data.copyOfRange(0, split))
+        if (split > 0) {
+            out += TerminalFeed.Snapshot(
+                data.copyOfRange(0, split),
+                start = start == 0L,
+                end = snapshotEnd >= 0,
+            )
+        }
         if (snapshotEnd < 0) return EMPTY
         snapshotDone = true
         return if (split < data.size) data.copyOfRange(split, data.size) else EMPTY

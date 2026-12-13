@@ -3,6 +3,7 @@ package me.leaver.rexpocket.core
 import okio.ByteString.Companion.toByteString
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -33,8 +34,29 @@ class StreamDecoderTest {
         val stream = snapshot() + "hello\r\n".toByteArray()
         val feeds = StreamDecoder(nonce).feed(stream)
         assertEquals(2, feeds.size)
-        assertArrayEquals(snapshot(), (feeds[0] as TerminalFeed.Snapshot).bytes)
+        val piece = feeds[0] as TerminalFeed.Snapshot
+        assertArrayEquals(snapshot(), piece.bytes)
+        // Nothing of the snapshot is known to follow it, so this piece is all of it.
+        assertTrue("it starts the snapshot", piece.start)
+        assertTrue("it ends the snapshot", piece.end)
         assertEquals("hello\r\n", (feeds[1] as TerminalFeed.Output).bytes.decodeToString())
+    }
+
+    @Test
+    fun aSnapshotInPiecesStartsAtItsFirstPieceAndEndsAtItsLast() {
+        val stream = snapshot()
+        // Cut inside the FINISH record: the first piece cannot say where the snapshot ends yet.
+        val cut = stream.size - 3
+        val decoder = StreamDecoder(nonce)
+        val pieces = (decoder.feed(stream.copyOfRange(0, cut)) + decoder.feed(stream.copyOfRange(cut, stream.size)))
+            .map { it as TerminalFeed.Snapshot }
+
+        assertEquals(2, pieces.size)
+        assertTrue("the first piece starts the snapshot", pieces[0].start)
+        assertFalse("the snapshot has not ended before FINISH", pieces[0].end)
+        assertFalse("the second piece continues the snapshot", pieces[1].start)
+        assertTrue("FINISH ends it", pieces[1].end)
+        assertArrayEquals(stream, pieces[0].bytes + pieces[1].bytes)
     }
 
     private fun record(tag: Int, payload: String): ByteArray {
@@ -113,6 +135,25 @@ class StreamDecoderTest {
     fun bytesThatCannotBeASnapshotAreShownAsOutput() {
         val feeds = StreamDecoder(nonce).feed("plain output".toByteArray())
         assertEquals("plain output", (feeds.single() as TerminalFeed.Output).bytes.decodeToString())
+    }
+
+    @Test
+    fun outputShorterThanTheMagicIsShownAtOnce() {
+        // A prompt is a byte or two: waiting for the eight bytes the magic takes would hold the pane
+        // back by a network round trip, and a stream that starts with nothing like it is output.
+        val feeds = StreamDecoder(nonce).feed("a".toByteArray())
+        assertEquals("a", (feeds.single() as TerminalFeed.Output).bytes.decodeToString())
+    }
+
+    @Test
+    fun theBytesMatchingTheMagicAreShownWholeAtTheFirstByteThatDiffers() {
+        val decoder = StreamDecoder(nonce)
+        assertTrue("nothing is shown while the magic still matches", decoder.feed("G".toByteArray()).isEmpty())
+        assertTrue(decoder.feed("H".toByteArray()).isEmpty())
+
+        // 'x' is not the magic's third byte, so the three bytes are program output, not a snapshot.
+        val feeds = decoder.feed("x".toByteArray())
+        assertEquals("GHx", (feeds.single() as TerminalFeed.Output).bytes.decodeToString())
     }
 
     @Test
