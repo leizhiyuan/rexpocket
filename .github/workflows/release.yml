@@ -280,11 +280,13 @@ jobs:
               echo "::error::the rotation is in the v3.1 block: Android 9 to 12 would still verify the old certificate"
               exit 1
             fi
-            if ! echo "$lineage" | grep -q 'Has installed data capability: *true'; then
+            if ! echo "$lineage" | grep -q 'Has installed data capability *: *true' \
+              || echo "$lineage" | grep -q 'Has installed data capability *: *false'; then
               echo "::error::the lineage does not say it keeps the installed data across the rotation"
               exit 1
             fi
-            if ! echo "$lineage" | grep -q 'Has rollback capability *: *false'; then
+            if ! echo "$lineage" | grep -q 'Has rollback capability *: *false' \
+              || echo "$lineage" | grep -q 'Has rollback capability *: *true'; then
               echo "::error::the lineage does not say rollback is off: an attacker holding the old key could roll the app back"
               exit 1
             fi

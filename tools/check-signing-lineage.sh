@@ -74,6 +74,11 @@ MANIFEST
     --out released.apk base.apk
 old=$(cert_at 26 27 released.apk)
 
+# What the rotated key alone presents, so assertions below compare rotated.apk against new.jks.
+"$APKSIGNER" sign --ks new.jks --ks-pass pass:newpass --ks-key-alias new --key-pass pass:newpass \
+    --out new-only.apk base.apk
+new=$(cert_at 28 32 new-only.apk)
+
 # The lineage, then the release that rotates: apksigner signs the Gradle-signed APK in place, as
 # the workflow does, with the old key first for v2 and the new one for v3.
 "$APKSIGNER" rotate --out lineage.bin \
@@ -83,7 +88,6 @@ cp released.apk rotated.apk
 "$APKSIGNER" sign --ks old.jks --ks-pass pass:oldpass --ks-key-alias old --key-pass pass:oldpass \
     --next-signer --ks new.jks --ks-pass pass:newpass --ks-key-alias new --key-pass pass:newpass \
     --lineage lineage.bin --rotation-min-sdk-version 28 --v4-signing-enabled false rotated.apk
-new=$(cert_at 28 32 rotated.apk)
 
 expect "Android 8.0/8.1 keep verifying against the old certificate" "$old" "$(cert_at 26 27 rotated.apk)"
 expect "Android 9 to 12 verify against the new certificate" "$new" "$(cert_at 28 32 rotated.apk)"
@@ -92,14 +96,19 @@ expect "Android 8.0/8.1 verify with v2 alone" "v2," "$(verified_with 26 27 rotat
 expect "Android 9 and up verify with v3 alone, never v3.1" "v3," "$(verified_with 28 10000 rotated.apk)"
 expect "the APK carries a lineage from the old certificate" "$old" "$(lineage_cert rotated.apk first)"
 expect "the lineage the APK carries ends at the new certificate" "$new" "$(lineage_cert rotated.apk last)"
-expect "the rotation changed who signs Android 9 and up" "$new" "$(cert_at 28 32 rotated.apk)"
+expect "the rotation changed who signs Android 9 and up" "yes" \
+    "$([ -n "$old" ] && [ -n "$new" ] && [ "$old" != "$new" ] && echo yes || echo no)"
 
 # The lineage has to carry the install over: same app data, and no way back to a lower versionCode.
 caps=$("$APKSIGNER" lineage --in rotated.apk --print-certs -v)
 expect "the lineage keeps the installed data" "yes" \
-    "$(echo "$caps" | grep -q 'Has installed data capability: true' && echo yes || echo no)"
-expect "the lineage leaves rollback to the old key off" "no" \
-    "$(echo "$caps" | grep -q 'Has rollback capability *: *true' && echo yes || echo no)"
+    "$(echo "$caps" | grep -q 'Has installed data capability *: *true' \
+        && ! echo "$caps" | grep -q 'Has installed data capability *: *false' \
+        && echo yes || echo no)"
+expect "the lineage leaves rollback to the old key off" "yes" \
+    "$(echo "$caps" | grep -q 'Has rollback capability *: *false' \
+        && ! echo "$caps" | grep -q 'Has rollback capability *: *true' \
+        && echo yes || echo no)"
 
 # Without the flag the rotated key lands in the v3.1 block and Android 9 to 12 stay on the old one.
 cp released.apk untargeted.apk
