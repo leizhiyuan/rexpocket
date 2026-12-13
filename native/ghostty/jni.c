@@ -99,17 +99,51 @@ JNIEXPORT jlong JNICALL FN(nativeCreate)(JNIEnv *env, jclass cls, jint cols, jin
   return rp_new((uint16_t)cols, (uint16_t)rows, &t) == 0 ? (jlong)(intptr_t)t : 0;
 }
 
-JNIEXPORT jlong JNICALL FN(nativeRestore)(JNIEnv *env, jclass cls, jbyteArray snapshot) {
+// ---- Snapshots ----------------------------------------------------------------------------
+// A snapshot arrives a piece at a time, so it is fed in as it does and decoded in two steps: the
+// screen as soon as its READY record is in, then the history once the whole of it is.
+
+#define DECODER(h) ((RpDecoder *)(intptr_t)(h))
+
+JNIEXPORT jlong JNICALL FN(nativeDecoderNew)(JNIEnv *env, jclass cls) {
+  (void)env; (void)cls;
+  RpDecoder *d = NULL;
+  return rp_decoder_new(&d) == 0 ? (jlong)(intptr_t)d : 0;
+}
+
+// 0, or 1 once the screen is in, or 2 once all of it is, or -1 when this is not a snapshot it can
+// read.
+JNIEXPORT jint JNICALL FN(nativeDecoderFeed)(JNIEnv *env, jclass cls, jlong handle, jbyteArray bytes,
+                                             jint length) {
   (void)cls;
-  jsize len = (*env)->GetArrayLength(env, snapshot);
+  if (!handle || !bytes || length <= 0 || length > (*env)->GetArrayLength(env, bytes)) return -1;
   // Not a critical region: decoding can call back into Java, for a PNG.
-  jbyte *bytes = (*env)->GetByteArrayElements(env, snapshot, NULL);
-  if (!bytes) return 0;
-  RpTerminal *t = NULL;
-  size_t offset = 0;
-  int r = rp_decode((const uint8_t *)bytes, (size_t)len, &t, &offset);
-  (*env)->ReleaseByteArrayElements(env, snapshot, bytes, JNI_ABORT);
-  return r == 0 ? (jlong)(intptr_t)t : 0;
+  jbyte *data = (*env)->GetByteArrayElements(env, bytes, NULL);
+  if (!data) return -1;
+  int r = rp_decoder_feed(DECODER(handle), (const uint8_t *)data, (size_t)length);
+  (*env)->ReleaseByteArrayElements(env, bytes, data, JNI_ABORT);
+  return r;
+}
+
+// The terminal restored through the screen, its history still to come; 0 before READY arrives or
+// when the snapshot cannot be read.
+JNIEXPORT jlong JNICALL FN(nativeDecoderReady)(JNIEnv *env, jclass cls, jlong handle) {
+  (void)env; (void)cls;
+  if (!handle) return 0;
+  RpTerminal *t = rp_decoder_ready(DECODER(handle));
+  return t ? (jlong)(intptr_t)t : 0;
+}
+
+// Rows added by up to max_pages history pages, -1 once the history is all there, -2 on failure.
+JNIEXPORT jint JNICALL FN(nativeDecoderNext)(JNIEnv *env, jclass cls, jlong handle, jint max_pages) {
+  (void)env; (void)cls;
+  if (!handle) return -2;
+  return rp_decoder_next(DECODER(handle), max_pages);
+}
+
+JNIEXPORT void JNICALL FN(nativeDecoderFree)(JNIEnv *env, jclass cls, jlong handle) {
+  (void)env; (void)cls;
+  rp_decoder_free(DECODER(handle));
 }
 
 JNIEXPORT void JNICALL FN(nativeFree)(JNIEnv *env, jclass cls, jlong handle) {

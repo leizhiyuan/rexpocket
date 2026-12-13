@@ -12,8 +12,24 @@ internal object GhosttyVt {
     /** 0 when the terminal could not be made. */
     @JvmStatic external fun nativeCreate(columns: Int, rows: Int): Long
 
-    /** A terminal rebuilt from a `GHOSTSNP` snapshot: scrollback, colours, cursor and all. 0 on failure. */
-    @JvmStatic external fun nativeRestore(snapshot: ByteArray): Long
+    /**
+     * A decoder for the `GHOSTSNP` snapshot a stream opens with, fed the bytes as they arrive: the
+     * screen is decoded from them first and the scrollback follows. 0 when there is none to be had.
+     */
+    @JvmStatic external fun nativeDecoderNew(): Long
+
+    /**
+     * Appends snapshot bytes: 0, or 1 once the screen is in, or 2 once all of it is, or -1 when this
+     * is not a snapshot it can read.
+     */
+    @JvmStatic external fun nativeDecoderFeed(decoder: Long, bytes: ByteArray, length: Int): Int
+
+    /** The terminal restored through the screen, its scrollback still to come; 0 before it is in. */
+    @JvmStatic external fun nativeDecoderReady(decoder: Long): Long
+
+    /** Rows added by up to [maxPages] scrollback pages, -1 once it is all there, -2 on failure. */
+    @JvmStatic external fun nativeDecoderNext(decoder: Long, maxPages: Int): Int
+    @JvmStatic external fun nativeDecoderFree(decoder: Long)
     @JvmStatic external fun nativeFree(handle: Long)
 
     /** Bridge invoked synchronously during [nativeWrite] for program-initiated clipboard access. */

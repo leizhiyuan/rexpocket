@@ -68,7 +68,23 @@ typedef struct RpTerminal RpTerminal;
 #define RP_INPUT_CURSOR_APP 8
 
 int rp_new(uint16_t cols, uint16_t rows, RpTerminal **out);
-int rp_decode(const uint8_t *bytes, size_t len, RpTerminal **out, size_t *offset);
+// A stream's snapshot arrives a piece at a time: over SSH as many small writes. The decoder keeps
+// the bytes that have arrived and asks libghostty only for what is complete: the screen once its
+// READY record is in, then the history once FINISH is.
+typedef struct RpDecoder RpDecoder;
+
+// 0 when there is no decoder to be had.
+int rp_decoder_new(RpDecoder **out);
+// Appends snapshot bytes that arrived: 0, 1 once the screen (READY) is in, 2 once all of it is, or
+// -1 when this is not a snapshot this build can read.
+int rp_decoder_feed(RpDecoder *d, const uint8_t *bytes, size_t len);
+// The terminal restored through the screen, its history still to come; NULL before READY arrives or
+// when the snapshot cannot be read. Release it with rp_free.
+RpTerminal *rp_decoder_ready(RpDecoder *d);
+// Restores up to max_pages history pages: the rows they added, -1 once the history is all there, or
+// -2 when it cannot be read.
+int rp_decoder_next(RpDecoder *d, int max_pages);
+void rp_decoder_free(RpDecoder *d);
 void rp_free(RpTerminal *t);
 int rp_write(RpTerminal *t, const uint8_t *bytes, size_t len, size_t *consumed,
              const RpWriteCallbacks *callbacks, void *userdata);

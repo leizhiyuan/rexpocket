@@ -1,78 +1,24 @@
 package me.leaver.rexpocket.core
 
-// Record framing of a `GHOSTSNP` snapshot: a u16 tag, a u32 payload length, a u32 CRC, then the payload.
+/** A record of the snapshot's framing: a u16 tag, a u32 payload length, a u32 CRC, then the payload. */
 private const val HEADER_BYTES = 10
 
-/** The terminal is renderable once this record has arrived; the scrollback follows it. */
-private const val TAG_READY = 5
-
-/** Ends the record sequence. */
+/** Ends the record sequence: past it the stream is ordinary program output again. */
 private const val TAG_FINISH = 6
 
-/** Splits the first bytes of a Rex terminal stream off: they are a `GHOSTSNP` snapshot of the pane. */
-internal object SnapshotFrame {
-    private val MAGIC = "GHOSTSNP".toByteArray(Charsets.US_ASCII)
-    private const val VERSION_BYTES = 2
-    private const val RECORD_HEADER = 10
+/** The first bytes of a Rex terminal stream: they are a `GHOSTSNP` snapshot of the pane. */
+private val SNAPSHOT_MAGIC = "GHOSTSNP".toByteArray(Charsets.US_ASCII)
 
-    /** `GHOSTSNP` and the version word ahead of the first record: `MAGIC.size + VERSION_BYTES`. */
-    const val ENVELOPE_BYTES = 10
-
-    /** Longest record this accepts; the format's pages are far smaller, and a wrong guess must not wait forever. */
-    private const val MAX_RECORD = 64 * 1024 * 1024
-
-    /**
-     * Length of the snapshot at the start of [bytes], or null while more bytes are needed. Malformed
-     * input returns -1: the caller then treats it as program output rather than losing it.
-     */
-    fun length(bytes: ByteArray, size: Int = bytes.size): Int {
-        for (i in 0 until minOf(size, MAGIC.size)) if (bytes[i] != MAGIC[i]) return -1
-        if (size < MAGIC.size + VERSION_BYTES) return 0
-        var at = MAGIC.size + VERSION_BYTES
-        while (true) {
-            if (at + RECORD_HEADER > size) return 0
-            val tag = readShort(bytes, at)
-            val payload = readInt(bytes, at + 2)
-            if (payload < 0 || payload > MAX_RECORD) return -1
-            val end = at + RECORD_HEADER + payload
-            if (end > size) return 0
-            if (tag == TAG_FINISH) return end
-            at = end
-        }
-    }
-
-    /**
-     * End offset of the READY record, or -1 while it has not arrived. Everything up to it is the
-     * terminal as it is now; only the scrollback that follows it makes a snapshot huge.
-     */
-    fun renderableLength(bytes: ByteArray, size: Int = bytes.size): Int {
-        for (i in 0 until minOf(size, MAGIC.size)) if (bytes[i] != MAGIC[i]) return -1
-        if (size < MAGIC.size + VERSION_BYTES) return -1
-        var at = MAGIC.size + VERSION_BYTES
-        while (true) {
-            if (at + RECORD_HEADER > size) return -1
-            val payload = readInt(bytes, at + 2)
-            if (payload < 0 || payload > MAX_RECORD) return -1
-            val end = at + RECORD_HEADER + payload
-            if (end > size) return -1
-            if (readShort(bytes, at) == TAG_READY) return end
-            at = end
-        }
-    }
-
-    private fun readShort(bytes: ByteArray, at: Int): Int =
-        (bytes[at].toInt() and 0xff) or ((bytes[at + 1].toInt() and 0xff) shl 8)
-
-    private fun readInt(bytes: ByteArray, at: Int): Int =
-        (bytes[at].toInt() and 0xff) or
-            ((bytes[at + 1].toInt() and 0xff) shl 8) or
-            ((bytes[at + 2].toInt() and 0xff) shl 16) or
-            ((bytes[at + 3].toInt() and 0xff) shl 24)
-}
+/** The magic is followed by a u16 version; the records begin after both. */
+private val SNAPSHOT_PREFIX = SNAPSHOT_MAGIC.size + 2
 
 /** Something to put into the terminal's emulator, in the order it arrived. */
 sealed interface TerminalFeed {
-    /** The whole pane as Rex has it: the start of every stream, and again after a reconnect. */
+    /**
+     * A piece of the pane's snapshot, in the order it arrived. Rex sends the whole pane up front, so
+     * the pieces are handed on as they land: the screen is decoded from the first of them, and the
+     * scrollback follows behind it.
+     */
     class Snapshot(val bytes: ByteArray) : TerminalFeed
 
     /** Program output, with Rex's own messages taken out. */
@@ -81,115 +27,116 @@ sealed interface TerminalFeed {
 
 /**
  * Turns the bytes of a terminal data stream into what the emulator takes. A stream begins with a
- * `GHOSTSNP` snapshot; after it, program output arrives with Rex's own messages in it, each an
- * `ESC _ rex1;<nonce>;<json> ESC \` carrying a resize or a theme. Those are the client's own
- * business, and are dropped here; one whose nonce differs was printed by a program and is kept.
+ * `GHOSTSNP` snapshot, which is passed on in the pieces it arrives in: nothing here holds it, so a
+ * pane whose history is hundreds of megabytes costs nothing to open. After it, program output
+ * arrives with Rex's own messages in it, each an `ESC _ rex1;<nonce>;<json> ESC \` carrying a resize
+ * or a theme. Those are the client's own business, and are dropped here; one whose nonce differs was
+ * printed by a program and is kept.
  *
  * Not thread-safe: one reader feeds it in order.
  */
-internal class StreamDecoder(
-    private val nonce: ULong,
-    /** Longest snapshot to hold; tests use a small one. */
-    private val maxSnapshot: Int = MAX_SNAPSHOT,
-    /** History bytes to take before painting the pane without the rest of it; tests use a small one. */
-    private val earlyPaint: Int = EARLY_PAINT,
-) {
+internal class StreamDecoder(private val nonce: ULong) {
     private val nonceText = nonce.toString()
 
     /**
-     * The bytes of the stream not decoded yet, and how many of [buffer] they occupy. A large
-     * snapshot arrives in whatever pieces the network hands over - many small ones over SSH - so
-     * appending grows the array geometrically instead of copying all of it on every piece.
+     * The output bytes not decoded yet, and how many of [buffer] they occupy. A Rex message can be
+     * split by the end of a piece any way the network likes, so its start waits here.
      */
     private var buffer = ByteArray(0)
     private var size = 0
+
+    // Whether the stream opens with a snapshot: not known until enough of the magic has arrived.
+    private var decided = false
+    private var held = ByteArray(0)
     private var snapshotDone = false
-    // The pane has been painted from the renderable prefix; a snapshot with its history may follow.
-    private var painted = false
-    // Skipping the scrollback of a snapshot too large to hold: state for the record framing.
-    private var skipping = false
+
+    // Walking the snapshot's record headers to find where it ends, a piece at a time.
+    private var seen = 0L
+    private var snapshotEnd = -1L
     private val header = ByteArray(HEADER_BYTES)
     private var headerHave = 0
-    private var payloadLeft = 0
+    private var payloadLeft = 0L
+    private var finishing = false
 
     /** Takes the next bytes of the stream and returns what is ready to be shown. */
     fun feed(bytes: ByteArray): List<TerminalFeed> {
         if (bytes.isEmpty()) return emptyList()
+        if (snapshotDone) return output(bytes)
         val out = ArrayList<TerminalFeed>(2)
-        var fresh = bytes
-        if (skipping) {
-            val resumeAt = skipHistory(fresh)
-            if (resumeAt < 0 || resumeAt == fresh.size) return out
-            fresh = fresh.copyOfRange(resumeAt, fresh.size)
-        }
-        append(fresh)
-        var at = 0
-        if (!snapshotDone) {
-            val length = SnapshotFrame.length(buffer, size)
-            val head = SnapshotFrame.renderableLength(buffer, size)
-            val tooLarge = size >= SnapshotFrame.ENVELOPE_BYTES &&
-                ((length == 0 && size > maxSnapshot) || length > maxSnapshot)
-            if (length == -1) {
-                // Not a snapshot after all: the bytes are program output.
-                snapshotDone = true
-            } else if (tooLarge) {
-                // The history outgrew what a phone holds, so it is not coming: the state up to READY
-                // is all the pane can show, and without READY there is nothing to show at all.
-                if (head in 1..maxSnapshot) {
-                    if (!painted) {
-                        out += TerminalFeed.Snapshot(buffer.copyOfRange(0, head))
-                        painted = true
-                    }
-                    at = head
-                } else {
-                    // Dropped from the first record on: the framing behind the envelope is Rex's,
-                    // and must not reach the screen as bytes.
-                    at = SnapshotFrame.ENVELOPE_BYTES
-                }
-                snapshotDone = true
-                startSkipping()
-            } else if (length > 0) {
-                // The whole snapshot: painted again, now with the scrollback behind it.
-                out += TerminalFeed.Snapshot(buffer.copyOfRange(0, length))
-                at = length
-                snapshotDone = true
-            } else {
-                // Still arriving. Painting from the prefix as soon as enough history has piled up
-                // behind it keeps a long scrollback from holding the pane back.
-                if (!painted && head > 0 && size - head > earlyPaint) {
-                    out += TerminalFeed.Snapshot(buffer.copyOfRange(0, head))
-                    painted = true
-                }
-                return out
-            }
-        }
-        if (skipping) {
-            // What is left in the buffer belongs to the scrollback being dropped, up to the FINISH
-            // record; past it the stream is ordinary output again. The buffer is scanned where it
-            // is, so a snapshot that never gets small again costs nothing per piece.
-            val resumeAt = skipHistory(buffer, at, size)
-            if (resumeAt < 0) {
-                size = 0
-                buffer = ByteArray(0)
-                return out
-            }
-            val tail = if (resumeAt < size) buffer.copyOfRange(resumeAt, size) else ByteArray(0)
-            buffer = tail
-            size = tail.size
-            if (size == 0) return out
-            at = 0
-        }
-        val text = stripRexMessages(buffer, at, size)
-        if (text != null) {
-            if (text.first.isNotEmpty()) out += TerminalFeed.Output(text.first)
-            consume(text.second)
-        } else {
-            size = 0
-        }
+        val left = snapshot(bytes, out)
+        if (left.isNotEmpty()) out += output(left)
         return out
     }
 
-    /** Appends without copying the old bytes every time: a snapshot can be megabytes. */
+    /**
+     * Hands on the snapshot bytes that arrived, and says where the snapshot ends: the bytes after it
+     * are program output. Empty while the snapshot lasts, and everything when the stream turns out
+     * not to start with one.
+     */
+    private fun snapshot(chunk: ByteArray, out: MutableList<TerminalFeed>): ByteArray {
+        var data = chunk
+        if (!decided) {
+            held += data
+            if (held.size < SNAPSHOT_MAGIC.size) return EMPTY
+            decided = true
+            data = held
+            held = EMPTY
+            for (i in SNAPSHOT_MAGIC.indices) {
+                if (data[i] != SNAPSHOT_MAGIC[i]) {
+                    // Not a snapshot after all: the bytes are program output.
+                    snapshotDone = true
+                    return data
+                }
+            }
+        }
+        val start = seen
+        var i = 0
+        // The magic and the version in front of it are not a record: the walk starts behind them.
+        if (seen < SNAPSHOT_PREFIX) {
+            val n = minOf(SNAPSHOT_PREFIX - seen, data.size.toLong()).toInt()
+            seen += n
+            i = n
+        }
+        while (i < data.size && snapshotEnd < 0) {
+            if (payloadLeft > 0) {
+                val n = minOf(payloadLeft, (data.size - i).toLong())
+                payloadLeft -= n
+                seen += n
+                i += n.toInt()
+                if (payloadLeft == 0L && finishing) snapshotEnd = seen
+                continue
+            }
+            header[headerHave++] = data[i++]
+            seen++
+            if (headerHave < HEADER_BYTES) continue
+            val tag = readShort(header, 0)
+            val payload = readInt(header, 2)
+            headerHave = 0
+            if (payload < 0 || payload > MAX_RECORD) {
+                // The framing is not what it claimed to be: what follows is shown as output.
+                snapshotEnd = seen
+                break
+            }
+            if (tag == TAG_FINISH) finishing = true
+            payloadLeft = payload.toLong()
+            if (payloadLeft == 0L && finishing) snapshotEnd = seen
+        }
+        val split = if (snapshotEnd >= 0) (snapshotEnd - start).toInt() else data.size
+        if (split > 0) out += TerminalFeed.Snapshot(data.copyOfRange(0, split))
+        if (snapshotEnd < 0) return EMPTY
+        snapshotDone = true
+        return if (split < data.size) data.copyOfRange(split, data.size) else EMPTY
+    }
+
+    /** Program output from [bytes], with Rex's own messages taken out and one split in two held back. */
+    private fun output(bytes: ByteArray): List<TerminalFeed> {
+        append(bytes)
+        val text = stripRexMessages(buffer, 0, size)
+        consume(text.second)
+        return if (text.first.isEmpty()) emptyList() else listOf(TerminalFeed.Output(text.first))
+    }
+
+    /** Appends without copying the old bytes every time: Rex messages can be large. */
     private fun append(bytes: ByteArray) {
         val needed = size + bytes.size
         if (needed > buffer.size) {
@@ -203,56 +150,13 @@ internal class StreamDecoder(
 
     /** Keeps [rest] as the start of the next message, in the same array when there is room. */
     private fun consume(rest: ByteArray) {
-        // A buffer grown to hold a snapshot is released once what is left of the stream is small again.
+        // A buffer grown for a large message is released once what is left of the stream is small again.
         if (rest.size > buffer.size || buffer.size > LARGE_APPEND) buffer = rest.copyOf() else rest.copyInto(buffer, 0)
         size = rest.size
     }
 
-    private fun startSkipping() {
-        skipping = true
-        headerHave = 0
-        payloadLeft = 0
-    }
-
-    /**
-     * Drops whole records until FINISH, reading only their headers: the scrollback of a snapshot
-     * never lands in the buffer. Scans [bytes] from [from] to [end]; returns where ordinary output
-     * starts in [bytes], or -1 if the FINISH record is still to come.
-     */
-    private fun skipHistory(bytes: ByteArray, from: Int = 0, end: Int = bytes.size): Int {
-        var i = from
-        while (i < end) {
-            if (payloadLeft > 0) {
-                val n = minOf(payloadLeft, end - i)
-                payloadLeft -= n
-                i += n
-                continue
-            }
-            header[headerHave++] = bytes[i++]
-            if (headerHave == HEADER_BYTES) {
-                val tag = (header[0].toInt() and 0xff) or ((header[1].toInt() and 0xff) shl 8)
-                val length = (header[2].toInt() and 0xff) or
-                    ((header[3].toInt() and 0xff) shl 8) or
-                    ((header[4].toInt() and 0xff) shl 16) or
-                    ((header[5].toInt() and 0xff) shl 24)
-                headerHave = 0
-                if (length < 0) {
-                    // The framing is not what it claimed to be: stop dropping and show what comes.
-                    skipping = false
-                    return i
-                }
-                if (tag == TAG_FINISH) {
-                    skipping = false
-                    return i
-                }
-                payloadLeft = length
-            }
-        }
-        return -1
-    }
-
     /** Output from [from], up to [end], and the unfinished message held back (if any). */
-    private fun stripRexMessages(buffer: ByteArray, from: Int, end: Int): Pair<ByteArray, ByteArray>? {
+    private fun stripRexMessages(buffer: ByteArray, from: Int, end: Int): Pair<ByteArray, ByteArray> {
         val out = java.io.ByteArrayOutputStream(end - from)
         var i = from
         while (i < end) {
@@ -265,9 +169,7 @@ internal class StreamDecoder(
                 when (val match = matchRexMessage(buffer, i, end)) {
                     is RexMatch.Mine -> i = match.end
                     RexMatch.Partial -> {
-                        if (end - i <= MAX_HELD) {
-                            return out.toByteArray() to buffer.copyOfRange(i, end)
-                        }
+                        if (end - i <= MAX_HELD) return out.toByteArray() to buffer.copyOfRange(i, end)
                         out.write(buffer[i].toInt())
                         i++
                     }
@@ -281,7 +183,7 @@ internal class StreamDecoder(
             out.write(buffer[i].toInt())
             i++
         }
-        return out.toByteArray() to ByteArray(0)
+        return out.toByteArray() to EMPTY
     }
 
     /** Whether the APC at [start] is one of Rex's, complete ([RexMatch.Mine]) or still arriving. */
@@ -307,6 +209,15 @@ internal class StreamDecoder(
         return RexMatch.Partial
     }
 
+    private fun readShort(bytes: ByteArray, at: Int): Int =
+        (bytes[at].toInt() and 0xff) or ((bytes[at + 1].toInt() and 0xff) shl 8)
+
+    private fun readInt(bytes: ByteArray, at: Int): Int =
+        (bytes[at].toInt() and 0xff) or
+            ((bytes[at + 1].toInt() and 0xff) shl 8) or
+            ((bytes[at + 2].toInt() and 0xff) shl 16) or
+            ((bytes[at + 3].toInt() and 0xff) shl 24)
+
     private sealed interface RexMatch {
         class Mine(val end: Int) : RexMatch
         data object Partial : RexMatch
@@ -314,6 +225,7 @@ internal class StreamDecoder(
     }
 
     private companion object {
+        val EMPTY = ByteArray(0)
         val PREFIX = "rex1;".toByteArray(Charsets.US_ASCII)
         const val ESC = 0x1b.toByte()
         const val APC = '_'.code.toByte()
@@ -323,19 +235,8 @@ internal class StreamDecoder(
         /** A program that prints the start of a Rex message and never ends it must not stall the screen. */
         const val MAX_HELD = 64 * 1024
 
-        /**
-         * Longest snapshot buffered before its scrollback is dropped. Rex sends the pane's whole
-         * history: 127 MB arrived for a long-lived agent pane, which no phone can allocate. Panes
-         * under this keep every history page, so the limit is what decides how far back a pane can
-         * be scrolled; the copy that hands the snapshot to libghostty doubles it while it is live.
-         */
-        const val MAX_SNAPSHOT = 48 * 1024 * 1024
-
-        /**
-         * History bytes to take before the pane is painted without the rest of the scrollback. Rex
-         * sends the whole history up front, so waiting for it is what makes a long pane slow to open.
-         */
-        const val EARLY_PAINT = 512 * 1024
+        /** Longest record the framing can describe; the format's pages are far smaller. */
+        const val MAX_RECORD = 64 * 1024 * 1024
 
         /** Above this size, a buffer kept for later messages is released rather than reused. */
         const val LARGE_APPEND = 4 * 1024 * 1024
