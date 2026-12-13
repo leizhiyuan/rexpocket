@@ -86,8 +86,9 @@ jobs:
           yes | sdkmanager --licenses >/dev/null || true
           sdkmanager "platforms;android-36" "build-tools;36.1.0"
 
-      # The rotation the Release workflow uses, with keys made here: what Android 8.0/8.1 and
-      # Android 9 and up each verify, and that apksigner needs the old key for v1/v2 at all.
+      # The rotation the Release workflow uses, with keys made here: that Android 9 and up verify
+      # the new key with v3 alone, and that apksigner refuses the new key alone without
+      # --rotation-min-sdk-version 28 and while v1/v2 signing is on.
       - name: Check the signing key rotation
         run: tools/check-signing-lineage.sh
 

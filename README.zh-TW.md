@@ -179,11 +179,11 @@ arm64-v8a。`app/libs/tailnet.aar` 已經放在儲存庫裡，它由 `tailnet/` 
    ```
 2. 在 `app/build.gradle.kts` 裡提高 `versionCode` 和 `versionName`，以 `build: release <version>` 提交。
 3. 推送標籤：`git tag v<version> && git push origin v<version>`。`Release` 工作流在 GitHub 上建置並簽署 APK，然後發布帶 `RexPocket-<version>.apk` 的 GitHub release；release 內容取自發布提交的提交說明。帶預發布後綴的版本（`-alpha1`、`-beta2`、`-rc1`）會標為 pre-release：已安裝的正式版只接受正式版。不要取代已發布 release 的 APK，修正就發新版本；標籤上已經有 release 時工作流會中止，只有手動執行並勾選 `replace` 才能越過。
-4. 工作流從儲存庫 secrets 取得金鑰，在 Settings → Secrets and variables → Actions 裡設定一次：`REXPOCKET_KEYSTORE_BASE64`（金鑰庫檔案的 base64）、`REXPOCKET_KEYSTORE_PASSWORD`、`REXPOCKET_KEY_ALIAS` 與 `REXPOCKET_KEY_PASSWORD`，再加一個 `REXPOCKET_CERT_SHA256` 變數存放憑證的 SHA-256。標籤與 `versionName` 不一致會中止；Android 8.0/8.1 驗證的憑證不是該摘要，或 Android 9 以上驗證的憑證不是發布所用的那把（同一把，或換過金鑰後譜系的末端），也不會發布。所以不可能用一把無法覆蓋安裝的金鑰發版。在自己電腦上建置發布版仍按第 1 步。
+4. 工作流從儲存庫 secrets 取得金鑰，在 Settings → Secrets and variables → Actions 裡設定一次：`REXPOCKET_KEYSTORE_BASE64`（金鑰庫檔案的 base64）、`REXPOCKET_KEYSTORE_PASSWORD`、`REXPOCKET_KEY_ALIAS` 與 `REXPOCKET_KEY_PASSWORD`，再加一個 `REXPOCKET_CERT_SHA256` 變數存放憑證的 SHA-256。標籤與 `versionName` 不一致會中止；Android 9 以上驗證的憑證不是該摘要（同一把，或換過金鑰後從它開始那條譜系的末端），也不會發布。所以不可能用一把無法覆蓋安裝的金鑰發版。在自己電腦上建置發布版仍按第 1 步。
 
 ### 更換簽署金鑰
 
-已發布的版本用的是除錯身分的憑證（`CN=Android Debug`），這正是 Play Protect 警告的來源。藉由 APK Signature Scheme v3 的簽署譜系（signing lineage），新金鑰可以接手，而不需要任何人重新安裝：舊金鑰繼續簽 v2（Android 8.0/8.1 驗證的方案），新金鑰簽 v3（Android 9 以上驗證），v3 裡的譜系證明新金鑰來自舊金鑰。
+已發布的版本用的是除錯身分的憑證（`CN=Android Debug`），這正是 Play Protect 警告的來源。藉由 APK Signature Scheme v3 的簽署譜系（signing lineage），新金鑰可以接手，而不需要任何人重新安裝：`minSdk` 是 28，所有裝置都只驗證 v3 方案，由新金鑰簽署，v3 裡的譜系證明它來自舊金鑰，已安裝的應用程式讀到它就能更新。
 
 1. 產生新金鑰並妥善保存：
    ```sh
@@ -196,12 +196,12 @@ arm64-v8a。`app/libs/tailnet.aar` 已經放在儲存庫裡，它由 `tailnet/` 
      --old-signer --ks release.keystore --ks-key-alias ... \
      --new-signer --ks release-new.keystore --ks-key-alias ...
    ```
-3. 在 Settings → Secrets and variables → Actions 裡：`REXPOCKET_KEYSTORE_BASE64`、`REXPOCKET_KEYSTORE_PASSWORD`、`REXPOCKET_KEY_ALIAS` 與 `REXPOCKET_KEY_PASSWORD` 保持為已發布版本所用的那把金鑰（Android 8.0/8.1 仍用它驗證）；在 `REXPOCKET_ROTATED_KEYSTORE_BASE64`、`REXPOCKET_ROTATED_KEYSTORE_PASSWORD`、`REXPOCKET_ROTATED_KEY_ALIAS` 與 `REXPOCKET_ROTATED_KEY_PASSWORD` 裡加上新金鑰庫；把譜系放進 `REXPOCKET_SIGNING_LINEAGE_BASE64`（`base64 < lineage.bin`）；再加一個 `REXPOCKET_ROTATED_CERT_SHA256` 變數存放新憑證的 SHA-256（`keytool -list -v` 會印出）。`REXPOCKET_CERT_SHA256` 保持為舊憑證不變。
-4. 照常發布。工作流會用舊金鑰簽 v2、用新金鑰簽 v3；譜系的起點不是 `REXPOCKET_CERT_SHA256`、終點不是 `REXPOCKET_ROTATED_CERT_SHA256`，或兩者沒有分別落在各自平台驗證的簽章上時，拒絕發布。[tools/check-signing-lineage.sh](tools/check-signing-lineage.sh) 會用一次性金鑰把整條鏈路跑一遍，不用發版。
+3. 在 Settings → Secrets and variables → Actions 裡：把 `REXPOCKET_KEYSTORE_BASE64`、`REXPOCKET_KEYSTORE_PASSWORD`、`REXPOCKET_KEY_ALIAS` 與 `REXPOCKET_KEY_PASSWORD` 換成新金鑰的；把譜系放進 `REXPOCKET_SIGNING_LINEAGE_BASE64`（`base64 < lineage.bin`）；再加一個 `REXPOCKET_ROTATED_CERT_SHA256` 變數存放新憑證的 SHA-256（`keytool -list -v` 會印出）。`REXPOCKET_CERT_SHA256` 保持為舊憑證不變：換過之後它是譜系的起點。
+4. 照常發布。工作流用新金鑰加譜系簽 v3 方案；譜系的起點不是 `REXPOCKET_CERT_SHA256`、終點不是 `REXPOCKET_ROTATED_CERT_SHA256`，或 Android 9 以上驗證的不是新憑證時，拒絕發布。[tools/check-signing-lineage.sh](tools/check-signing-lineage.sh) 會用一次性金鑰把整條鏈路跑一遍，不用發版。
 
 此後每個版本都要帶著譜系。去掉它的話，收下這一版的裝置用新金鑰、沒收下的用舊金鑰，之後沒有任何 APK 能同時裝上兩者；只要 `REXPOCKET_ROTATED_CERT_SHA256` 還在，工作流就會拒絕這樣的發布，所以這個變數也要留著。也不要透過工作流的 `replace` 把這次輪換塞進已經發布的 release：同一個標籤會發出兩種不同的簽章。
 
-Android 8.0/8.1 只認得 v1/v2，所以在 `minSdk` 提到 28 之前，舊金鑰必須留在那裡（`apksigner` 不允許只用新金鑰簽 v1/v2）。在那之前這些版本看到的仍是 `CN=Android Debug`，Play Protect 的警告會繼續出現。舊金鑰庫一定要留住：`minSdk` 低於 28 期間，丟了它所有版本都發不出去，不只是 Android 8.x 的更新。
+Android 9 以上只驗證 v3 方案，所以簽署不需要舊金鑰庫，CI 也不留它：工作流用新金鑰加譜系簽署，v1/v2 關掉（`apksigner` 本來也只允許用譜系裡最舊的那把簽它們）。下一次輪換是用目前活躍金鑰配合 `--in lineage.bin` 延續譜系，舊金鑰庫不再用於 CI 簽署，僅建議離線歸檔備份。
 
 在自己電腦上建置的發布版（上面的第 1 步，`./gradlew :app:assembleRelease`）只用 `REXPOCKET_KEYSTORE` 簽署，所以從這個版本起要發布的是工作流簽的那個；需要手動簽時，用同樣的 `apksigner sign` 命令。
 

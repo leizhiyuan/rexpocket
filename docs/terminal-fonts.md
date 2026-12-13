@@ -19,7 +19,7 @@ Nerd Font files come from the pinned Nerd Fonts 3.4.0 commit, also checked indiv
 
 The complete verified family is saved in private application files and the selection in preferences. After downloading, it works offline, including after restarting the app or switching to system monospace and back. A failed or incomplete download keeps the previous selection; tap the font again to retry. Network access to GitHub is needed for the first download.
 
-On Android 10+, a custom font family supplies all four styles with the same ASCII advance (0.6 em). Android 8–9 uses the downloaded regular face with synthetic styles. JetBrains Mono does not include Chinese glyphs; CJK continues to use Android font fallback.
+On Android 10+, a custom font family supplies all four styles with the same ASCII advance (0.6 em). Android 9 uses the downloaded regular face with synthetic styles. JetBrains Mono does not include Chinese glyphs; CJK continues to use Android font fallback.
 
 ## Importing custom fonts and removing saved fonts
 
@@ -45,7 +45,7 @@ The code: `TerminalView.measureFont` (cell measurement) and `TerminalView.drawTe
 
 The download store's tests cover verified offline reuse, checksum rejection, interrupted-download retry, corruption repair, abandoned partial downloads, missing family members, and family removal with redownload.
 
-Additional tests check independent family caches, files larger than 1 MB, unique catalog IDs/styles, legacy cache compatibility, and custom font imports (`ImportedFontsTest`: repairing a corrupt cached copy on re-import, cleaning up staging directories after a rejected import, and falling back to URI filenames when metadata queries fail or return blank). On a device, select each Nerd Font, import a custom monospace font and try rejecting a proportional one, delete both imported and downloaded fonts, check the preview and remote prompt, switch families, restart offline, and check regular/bold/italic output. On Android 8–9, verify synthetic styles too.
+Additional tests check independent family caches, files larger than 1 MB, unique catalog IDs/styles, legacy cache compatibility, and custom font imports (`ImportedFontsTest`: repairing a corrupt cached copy on re-import, cleaning up staging directories after a rejected import, and falling back to URI filenames when metadata queries fail or return blank). On a device, select each Nerd Font, import a custom monospace font and try rejecting a proportional one, delete both imported and downloaded fonts, check the preview and remote prompt, switch families, restart offline, and check regular/bold/italic output. On Android 9, verify synthetic styles too.
 
 Device regression checks for the settings version:
 

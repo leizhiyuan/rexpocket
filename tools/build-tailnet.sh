@@ -48,7 +48,7 @@ mkdir -p "$ROOT/app/libs"
 gomobile bind \
     -o "$ROOT/app/libs/tailnet.aar" \
     -target android/arm64 \
-    -androidapi 26 \
+    -androidapi 28 \
     -javapkg me.leaver.rexpocket.go \
     -trimpath \
     -ldflags "-s -w -buildid= -extldflags=-Wl,-z,max-page-size=16384" \
