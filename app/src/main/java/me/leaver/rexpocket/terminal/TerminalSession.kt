@@ -224,8 +224,7 @@ internal class TerminalSession private constructor(private var handle: Long) {
         fun create(columns: Int, rows: Int): TerminalSession? =
             GhosttyVt.nativeCreate(columns, rows).takeIf { it != 0L }?.let(::TerminalSession)
 
-        /** The terminal a `GHOSTSNP` snapshot describes, or null if libghostty could not read it. */
-        fun restore(snapshot: ByteArray): TerminalSession? =
-            GhosttyVt.nativeRestore(snapshot).takeIf { it != 0L }?.let(::TerminalSession)
+        /** The terminal a snapshot's decoder restored through the screen: its scrollback follows. */
+        fun restored(handle: Long): TerminalSession? = handle.takeIf { it != 0L }?.let(::TerminalSession)
     }
 }

@@ -82,7 +82,7 @@ class TerminalSessionTest {
     fun aSnapshotFromRexRestoresThePaneAndTheStreamAfterItContinuesIt() {
         val stream = javaClass.getResourceAsStream("/rex-stream.bin")!!.readBytes()
         // Real stream from a Rex server: its first 1260 bytes are the GHOSTSNP snapshot.
-        val session = requireNotNull(TerminalSession.restore(stream.copyOfRange(0, SNAPSHOT_BYTES))) { "did not restore" }
+        val session = requireNotNull(restoredSnapshot(stream.copyOfRange(0, SNAPSHOT_BYTES))) { "did not restore" }
         sessions += session
         session.feedOutput(stream.copyOfRange(SNAPSHOT_BYTES, stream.size))
         val frame = session.frameOf()
@@ -97,10 +97,12 @@ class TerminalSessionTest {
     @Test
     fun aCutSnapshotRestoresThePaneAndTheStreamAfterItContinuesIt() {
         val stream = javaClass.getResourceAsStream("/rex-stream.bin")!!.readBytes()
-        // Cut where READY ends: the pane as it is now, with none of the scrollback behind it.
-        val session = requireNotNull(TerminalSession.restore(stream.copyOfRange(0, SNAPSHOT_READY_BYTES))) {
-            "did not restore"
-        }
+        // Cut where READY ends: the pane as it is now, with none of the scrollback behind it. The cut
+        // snapshot is not whole, so the decoder shows the screen rather than waiting for the rest.
+        val decoder = SnapshotStream()
+        assertEquals(SnapshotStream.SCREEN_IN, decoder.feed(stream.copyOfRange(0, SNAPSHOT_READY_BYTES)))
+        val session = requireNotNull(decoder.ready()) { "did not restore" }
+        decoder.close()
         sessions += session
 
         val restored = session.frameOf().lines().joinToString("\n")
@@ -112,23 +114,39 @@ class TerminalSessionTest {
     }
 
     @Test
-    fun aSnapshotCutBeforeReadyOrWithBrokenHistoryDoesNotRestore() {
+    fun aSnapshotCutBeforeReadyGivesNoScreenAndABrokenHistoryGivesNoScrollback() {
         val stream = javaClass.getResourceAsStream("/rex-stream.bin")!!.readBytes()
         val cut = stream.copyOfRange(0, SNAPSHOT_READY_BYTES)
 
         // Cut inside READY: there is no renderable pane in it.
-        assertNull(TerminalSession.restore(stream.copyOfRange(0, SNAPSHOT_READY_BYTES - 1)))
-        // READY, then a FINISH with no history record in front of it.
-        assertNull(TerminalSession.restore(cut + stream.copyOfRange(SNAPSHOT_BYTES - 10, SNAPSHOT_BYTES)))
-        // READY, then a history record whose header is cut short.
-        assertNull(TerminalSession.restore(cut + stream.copyOfRange(SNAPSHOT_READY_BYTES, SNAPSHOT_READY_BYTES + 5)))
-        // READY, then history that ends before its payload does.
-        assertNull(TerminalSession.restore(cut + stream.copyOfRange(SNAPSHOT_READY_BYTES, SNAPSHOT_BYTES - 3)))
+        assertNull(screenOf(stream.copyOfRange(0, SNAPSHOT_READY_BYTES - 1)))
+
+        // READY, then history that does not parse: the screen is still worth showing, so it restores
+        // and the scrollback behind the break is what goes.
+        for (broken in listOf(
+            // A FINISH with no history record in front of it.
+            cut + stream.copyOfRange(SNAPSHOT_BYTES - 10, SNAPSHOT_BYTES),
+            // A history record whose header is cut short.
+            cut + stream.copyOfRange(SNAPSHOT_READY_BYTES, SNAPSHOT_READY_BYTES + 5),
+            // History that ends before its payload does.
+            cut + stream.copyOfRange(SNAPSHOT_READY_BYTES, SNAPSHOT_BYTES - 3),
+        )) {
+            val decoder = SnapshotStream()
+            try {
+                decoder.feed(broken)
+                assertNotNull(decoder.ready())
+                assertTrue(decoder.history() <= 0)
+            } finally {
+                decoder.close()
+            }
+        }
     }
 
     @Test
     fun aSnapshotThatIsNotOneDoesNotRestore() {
-        assertNull(TerminalSession.restore(ByteArray(64) { 7 }))
+        val decoder = SnapshotStream()
+        assertEquals(SnapshotStream.NOT_A_SNAPSHOT, decoder.feed(ByteArray(64) { 7 }))
+        assertNull(decoder.ready())
     }
 
     @Test
@@ -539,7 +557,7 @@ class TerminalSessionTest {
     @Test
     fun restoringASnapshotDoesNotTriggerClipboardCallbacks() {
         val stream = javaClass.getResourceAsStream("/rex-stream.bin")!!.readBytes()
-        val session = requireNotNull(TerminalSession.restore(stream.copyOfRange(0, SNAPSHOT_BYTES))) { "did not restore" }
+        val session = requireNotNull(restoredSnapshot(stream.copyOfRange(0, SNAPSHOT_BYTES))) { "did not restore" }
         sessions += session
         val clipboard = FakeClipboard()
         session.clipboard = clipboard
@@ -547,6 +565,31 @@ class TerminalSessionTest {
         assertTrue(clipboard.writes.isEmpty())
         session.feedOutput("\u001b]52;c;${b64("after-restore")}\u0007".toByteArray())
         assertEquals(listOf("after-restore"), clipboard.writes)
+    }
+
+    /** The screen in [bytes], if it carries one; the scrollback is left alone. */
+    private fun screenOf(bytes: ByteArray): TerminalSession? {
+        val decoder = SnapshotStream()
+        try {
+            decoder.feed(bytes)
+            return decoder.ready()
+        } finally {
+            decoder.close()
+        }
+    }
+
+    /** The snapshot in [bytes] decoded as the pane does it: the screen, then the scrollback behind it. */
+    private fun restoredSnapshot(bytes: ByteArray): TerminalSession? {
+        val decoder = SnapshotStream()
+        try {
+            if (decoder.feed(bytes) != SnapshotStream.WHOLE) return null
+            val session = decoder.ready() ?: return null
+            var rows = decoder.history()
+            while (rows >= 0) rows = decoder.history()
+            return session
+        } finally {
+            decoder.close()
+        }
     }
 
     private companion object {
