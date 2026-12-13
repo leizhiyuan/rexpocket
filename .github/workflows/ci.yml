@@ -63,6 +63,34 @@ jobs:
             app/build/reports/tests/
           if-no-files-found: ignore
 
+  signing:
+    name: Signing Key Rotation
+    runs-on: ubuntu-latest
+    env:
+      BUILD_TOOLS: "36.1.0"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v4
+
+      - name: Install platform 36 & build-tools 36.1.0
+        run: |
+          yes | sdkmanager --licenses >/dev/null || true
+          sdkmanager "platforms;android-36" "build-tools;36.1.0"
+
+      # The rotation the Release workflow uses, with keys made here: what Android 8.0/8.1 and
+      # Android 9 and up each verify, and that apksigner needs the old key for v1/v2 at all.
+      - name: Check the signing key rotation
+        run: tools/check-signing-lineage.sh
+
   tailnet:
     name: Tailnet Go Tests
     runs-on: ubuntu-latest
