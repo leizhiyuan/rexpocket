@@ -5,11 +5,21 @@ package me.leaver.rexpocket.terminal
  * it and the scrollback out of the rest, so the pane opens without waiting for its history and holds
  * none of the snapshot's bytes itself.
  *
- * Not thread-safe: one reader feeds it, in order, and takes the pieces out on the same thread.
+ * A pane's stream and the thread that draws it are not the same one: bytes arrive on a worker, the
+ * screen is read on the main thread, and the history is restored from whichever thread has the time.
+ * The decoder lends the terminal from [ready] to itself until the history is in, writing the pages
+ * into it, so every use of either takes [lock] - the same lock the restored [TerminalSession] guards
+ * its emulator with. A terminal restored from this snapshot is never resized behind its scrollback
+ * (see [TerminalSession.PendingResize]), and is never freed under a decoder still writing into it
+ * (see [TerminalSession.close]).
  */
 internal class SnapshotStream(private val maxBytes: Long = MAX_BYTES) : AutoCloseable {
+    private val lock = Any()
     private var decoder = GhosttyVt.nativeDecoderNew()
     private var received = 0L
+
+    /** The terminal restored through [ready]: its scrollback is still to be written into it. */
+    private var target: TerminalSession? = null
 
     /**
      * Adds the snapshot bytes that arrived: [MORE_TO_COME] while the screen is still to come,
@@ -17,31 +27,45 @@ internal class SnapshotStream(private val maxBytes: Long = MAX_BYTES) : AutoClos
      * bytes are not one this build can read.
      */
     fun feed(bytes: ByteArray): Int {
-        val handle = decoder
-        if (handle == 0L) return NOT_A_SNAPSHOT
-        received += bytes.size
-        // A pane's history is not worth unbounded memory: past the budget the rest of the snapshot is
-        // skipped, and the pane keeps the screen with whatever scrollback had been restored by then.
-        if (received > maxBytes) {
-            close()
-            return OVER_BUDGET
+        var session: TerminalSession? = null
+        var applied: TerminalSession.PendingResize? = null
+        val state = synchronized(lock) {
+            val handle = decoder
+            if (handle == 0L) return NOT_A_SNAPSHOT
+            received += bytes.size
+            // A pane's history is not worth unbounded memory: past the budget the rest of the snapshot
+            // is skipped, and the pane keeps the screen with whatever scrollback had been restored by then.
+            val result = if (received > maxBytes) {
+                OVER_BUDGET
+            } else {
+                GhosttyVt.nativeDecoderFeed(handle, bytes, bytes.size)
+            }
+            // A snapshot that cannot be read, or one past the budget, leaves nothing to decode: the
+            // pane takes plain output instead, and a size that waited for the history is applied now.
+            if (result == OVER_BUDGET || result == NOT_A_SNAPSHOT) {
+                session = target
+                closeDecoderLocked()
+                applied = session?.finishHistoryLocked()
+            }
+            result
         }
-        val state = GhosttyVt.nativeDecoderFeed(handle, bytes, bytes.size)
-        // A snapshot that cannot be read leaves nothing to decode; the pane takes plain output instead.
-        if (state == NOT_A_SNAPSHOT) close()
+        applied?.let { session?.afterResize(it) }
         return state
     }
 
     /** The terminal restored through the screen, its scrollback still to come; null before it is in. */
     fun ready(): TerminalSession? {
-        val handle = decoder
-        if (handle == 0L) return null
-        val restored = GhosttyVt.nativeDecoderReady(handle)
-        if (restored == 0L) {
-            close()
-            return null
+        val restored = synchronized(lock) {
+            val handle = decoder
+            if (handle == 0L || target != null) return null
+            val terminal = GhosttyVt.nativeDecoderReady(handle)
+            if (terminal == 0L) {
+                closeDecoderLocked()
+                return null
+            }
+            TerminalSession.restored(terminal, decoder = this, lock = lock)?.also { target = it }
         }
-        return TerminalSession.restored(restored)
+        return restored
     }
 
     /**
@@ -49,16 +73,65 @@ internal class SnapshotStream(private val maxBytes: Long = MAX_BYTES) : AutoClos
      * all there, or [HISTORY_FAILED]. The terminal from [ready] keeps whatever was restored.
      */
     fun history(maxPages: Int = PAGES_PER_CALL): Int {
-        val handle = decoder
-        if (handle == 0L) return HISTORY_DONE
-        val rows = GhosttyVt.nativeDecoderNext(handle, maxPages)
-        if (rows == HISTORY_FAILED) close()
+        var session: TerminalSession? = null
+        var progress = false
+        var applied: TerminalSession.PendingResize? = null
+        val rows = synchronized(lock) {
+            val handle = decoder
+            if (handle == 0L) return HISTORY_DONE
+            val restored = target
+            when {
+                restored == null -> {
+                    // Nothing was restored through the screen, so there is no scrollback to put anywhere.
+                    closeDecoderLocked()
+                    HISTORY_FAILED
+                }
+                restored.isClosedLocked() -> {
+                    // The pane was closed under the history: the pages have nowhere to go.
+                    closeDecoderLocked()
+                    HISTORY_DONE
+                }
+                else -> {
+                    session = restored
+                    val result = GhosttyVt.nativeDecoderNext(handle, maxPages)
+                    // The rows and the images the pages added are new to the frame, which caches the
+                    // whole picture: the version is what makes it parse them instead of the old one.
+                    restored.markChangedLocked()
+                    if (result >= 0) {
+                        progress = true
+                    } else {
+                        closeDecoderLocked()
+                        applied = restored.finishHistoryLocked()
+                        progress = applied == null
+                    }
+                    result
+                }
+            }
+        }
+        if (progress) session?.notifyChanged()
+        applied?.let { session?.afterResize(it) }
         return rows
     }
 
     override fun close() {
+        var session: TerminalSession? = null
+        var applied: TerminalSession.PendingResize? = null
+        synchronized(lock) {
+            session = target
+            closeDecoderLocked()
+            applied = session?.finishHistoryLocked()
+        }
+        applied?.let { session?.afterResize(it) }
+    }
+
+    /**
+     * Frees the decoder and forgets the terminal it lent itself, all under [lock]. The terminal itself
+     * outlives it: it is the pane's once [ready] has handed it over.
+     */
+    internal fun closeDecoderLocked() {
         val handle = decoder
         decoder = 0L
+        target = null
         if (handle != 0L) GhosttyVt.nativeDecoderFree(handle)
     }
 

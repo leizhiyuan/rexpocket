@@ -63,7 +63,13 @@ class TerminalStreamTest {
                 scope.launch {
                     stream.feeds().collect { feed ->
                         when (feed) {
-                            is TerminalFeed.Snapshot -> synchronized(snapshot) { snapshot.append(feed.bytes.decodeToString(0, 8)) }
+                            is TerminalFeed.Snapshot -> synchronized(snapshot) {
+                                // The pieces arrive however the network cuts them, so the magic may be
+                                // split across several: the first eight bytes are what say it is a snapshot.
+                                if (snapshot.length < 8) {
+                                    snapshot.append(feed.bytes.decodeToString(0, minOf(8, feed.bytes.size)))
+                                }
+                            }
                             is TerminalFeed.Output -> synchronized(output) { output.append(feed.bytes.decodeToString()) }
                         }
                     }

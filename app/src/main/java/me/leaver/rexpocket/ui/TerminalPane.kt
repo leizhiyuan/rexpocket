@@ -39,6 +39,7 @@ import me.leaver.rexpocket.terminal.TerminalSession
 import me.leaver.rexpocket.terminal.TerminalView
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.delay
@@ -107,32 +108,7 @@ internal fun TerminalPane(
 
     LaunchedEffect(blockId, attempt) {
         if (blockId.isBlank()) return@LaunchedEffect
-        // How long a picture takes to arrive is the number that says whether the tunnel under it is
-        // good enough, so it is logged with the snapshot's size.
-        val askedAt = SystemClock.elapsedRealtime()
         val stream = StreamMeter(blockId)
-        // Replaced when Rex sends a new snapshot: a reconnect, or a pane whose stream started over.
-        // Decoded as it arrives, so the pane shows a screen before the whole of it is in; the bytes
-        // are the decoder's, which is why they are released when this stream is done with.
-        var snapshots: SnapshotStream? = null
-        var shown = false
-        // Set once the snapshot is over the budget: the rest of it is skipped rather than decoded.
-        var dropped = false
-
-        // The scrollback follows the screen; restoring it a few pages at a time lets the pane be drawn
-        // and typed into in between.
-        suspend fun restoreHistory(decoder: SnapshotStream) {
-            while (true) {
-                val rows = withContext(Dispatchers.Default) { decoder.history() }
-                if (rows < 0) {
-                    Diagnostics.event(CONN_TAG, "pane $blockId: scrollback restored after " +
-                        "${SystemClock.elapsedRealtime() - askedAt}ms")
-                    return
-                }
-                session?.onChanged?.invoke()
-                yield()
-            }
-        }
         suspend fun attach(terminal: TerminalSession) {
             bind(
                 terminal,
@@ -152,69 +128,18 @@ internal fun TerminalPane(
             withContext(Dispatchers.Default) { previous?.close() }
         }
         try {
-            feeds(blockId).collect { feed ->
-                when (feed) {
-                    is TerminalFeed.Snapshot -> {
-                        if (dropped) return@collect
-                        val decoder = snapshots ?: SnapshotStream().also { snapshots = it }
-                        when (val state = withContext(Dispatchers.Default) { decoder.feed(feed.bytes) }) {
-                            SnapshotStream.NOT_A_SNAPSHOT -> {
-                                Diagnostics.event(CONN_TAG, "pane $blockId: the snapshot could not be read")
-                                snapshots = null
-                            }
-                            SnapshotStream.MORE_TO_COME -> Unit
-                            SnapshotStream.OVER_BUDGET -> {
-                                // Over the budget the scrollback is dropped, as it was when the whole
-                                // snapshot was buffered first: the screen and the history up to here stay.
-                                dropped = true
-                                snapshots = null
-                                Diagnostics.event(CONN_TAG, "pane $blockId: snapshot over " +
-                                    "${SnapshotStream.MAX_BYTES / 1024 / 1024}MB, scrollback dropped")
-                            }
-                            else -> {
-                                if (!shown) {
-                                    val restored = withContext(Dispatchers.Default) { decoder.ready() }
-                                    if (restored == null) {
-                                        Diagnostics.event(CONN_TAG, "pane $blockId: the snapshot did not restore")
-                                        snapshots = null
-                                    } else {
-                                        shown = true
-                                        Diagnostics.event(CONN_TAG, "pane $blockId: screen after " +
-                                            "${SystemClock.elapsedRealtime() - askedAt}ms")
-                                        attach(restored)
-                                    }
-                                }
-                                if (state == SnapshotStream.WHOLE) {
-                                    restoreHistory(decoder)
-                                    // The pane has the scrollback now, so the decoder is done with.
-                                    snapshots = null
-                                    decoder.close()
-                                }
-                            }
-                        }
-                    }
-                    is TerminalFeed.Output -> {
-                        // No snapshot to restore: the first output makes an empty terminal so the pane
-                        // works instead of waiting for a picture that was dropped for its size.
-                        var active = session
-                        if (active == null) {
-                            active = withContext(Dispatchers.Default) { TerminalSession.create(80, 24) }
-                            if (active != null) {
-                                Diagnostics.event(CONN_TAG, "pane $blockId: no snapshot, starting empty")
-                                attach(active)
-                            }
-                        }
-                        withContext(Dispatchers.Default) { active?.feedOutput(feed.bytes) }
-                        stream.add(feed.bytes.size)
-                    }
-                }
-            }
+            collectTerminalFeeds(
+                blockId = blockId,
+                feeds = feeds(blockId),
+                currentSession = { session },
+                attach = { attach(it) },
+                onEvent = { Diagnostics.event(CONN_TAG, it) },
+                onOutputBytes = { stream.add(it) },
+            )
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             onError(e)
-        } finally {
-            withContext(NonCancellable) { snapshots?.close() }
         }
     }
 
@@ -290,6 +215,158 @@ internal fun TerminalPane(
             }
             session = null
         }
+    }
+}
+
+/**
+ * Collects one pane's stream into its terminal: the snapshot is decoded as it arrives, its screen is
+ * attached as soon as it is in, the scrollback follows behind it, and what comes after it is program
+ * output. Split from [TerminalPane] so a reconnect, an abandoned snapshot and one dropped for its
+ * size are tested without the screen.
+ *
+ * A snapshot the pane cannot show is closed here rather than left to a stream that may never end, and
+ * a terminal restored from one is replaced by the next snapshot's, never shared with it.
+ */
+internal suspend fun collectTerminalFeeds(
+    blockId: String,
+    feeds: Flow<TerminalFeed>,
+    currentSession: () -> TerminalSession?,
+    attach: suspend (TerminalSession) -> Unit,
+    onEvent: (String) -> Unit = {},
+    onOutputBytes: (Int) -> Unit = {},
+    decoderFactory: () -> SnapshotStream = { SnapshotStream() },
+    createEmpty: () -> TerminalSession? = { TerminalSession.create(80, 24) },
+    ioDispatcher: CoroutineDispatcher = Dispatchers.Default,
+) {
+    // How long a picture takes to arrive is the number that says whether the tunnel under it is good
+    // enough, so it is logged with the snapshot's size.
+    val startedAt = SystemClock.elapsedRealtime()
+    // Decoded as it arrives, so the pane shows a screen before the whole of it is in. The bytes are
+    // the decoder's, which is why it is closed when the stream is done with it.
+    var snapshots: SnapshotStream? = null
+    var shown = false
+    // Set once the snapshot is over the budget: the rest of it is skipped rather than decoded.
+    var dropped = false
+
+    // The decoder is freed off the collecting thread: a snapshot's history is megabytes, and the
+    // decoder holds them. A cancelled collector must not leave one open, hence the NonCancellable.
+    suspend fun closeSnapshots() {
+        val abandoned = snapshots ?: return
+        snapshots = null
+        withContext(NonCancellable + ioDispatcher) { abandoned.close() }
+    }
+
+    // The scrollback follows the screen; restoring it a few pages at a time lets the pane be drawn
+    // and typed into in between. Each batch marks the terminal changed as it lands, which is what
+    // makes the next frame parse the rows and the images it added, so nothing has to be told here.
+    suspend fun restoreHistory(decoder: SnapshotStream) {
+        while (true) {
+            val rows = withContext(ioDispatcher) { decoder.history() }
+            if (rows < 0) {
+                val what = if (rows == SnapshotStream.HISTORY_DONE) "scrollback restored" else "scrollback failed"
+                onEvent("pane $blockId: $what after ${SystemClock.elapsedRealtime() - startedAt}ms")
+                return
+            }
+            yield()
+        }
+    }
+
+    try {
+        feeds.collect { feed ->
+            when (feed) {
+                is TerminalFeed.Snapshot -> {
+                    if (feed.start) {
+                        // A snapshot opens here: what is left of the last one is not continued, so its
+                        // decoder goes and nothing of it is remembered.
+                        closeSnapshots()
+                        shown = false
+                        dropped = false
+                    }
+                    if (dropped) {
+                        // Past the budget the rest of the snapshot is skipped: the pane keeps the
+                        // screen and the scrollback restored before it.
+                        if (feed.end) dropped = false
+                        return@collect
+                    }
+                    val decoder = snapshots ?: decoderFactory().also { snapshots = it }
+                    when (val state = withContext(ioDispatcher) { decoder.feed(feed.bytes) }) {
+                        SnapshotStream.NOT_A_SNAPSHOT -> {
+                            // These bytes are not one this build can read: nothing was restored, and
+                            // the stream after them is plain output.
+                            onEvent("pane $blockId: the snapshot could not be read")
+                            snapshots = null
+                            shown = false
+                            dropped = !feed.end
+                        }
+                        SnapshotStream.MORE_TO_COME -> {
+                            // A snapshot that ended before its screen did leaves nothing to attach.
+                            if (feed.end) {
+                                closeSnapshots()
+                                shown = false
+                                dropped = false
+                            }
+                        }
+                        SnapshotStream.OVER_BUDGET -> {
+                            onEvent("pane $blockId: snapshot over " +
+                                "${SnapshotStream.MAX_BYTES / 1024 / 1024}MB, scrollback dropped")
+                            snapshots = null
+                            shown = false
+                            dropped = !feed.end
+                        }
+                        else -> {
+                            if (!shown) {
+                                val restored = withContext(ioDispatcher) { decoder.ready() }
+                                if (restored == null) {
+                                    // There is no terminal to attach and none to restore history into:
+                                    // the decoder has given up on this snapshot, which is done with.
+                                    onEvent("pane $blockId: the snapshot did not restore")
+                                    snapshots = null
+                                    dropped = !feed.end
+                                    return@collect
+                                }
+                                shown = true
+                                onEvent("pane $blockId: screen after " +
+                                    "${SystemClock.elapsedRealtime() - startedAt}ms")
+                                attach(restored)
+                            }
+                            if (state == SnapshotStream.WHOLE) {
+                                restoreHistory(decoder)
+                                // The pane has the scrollback now, so the decoder is done with.
+                                closeSnapshots()
+                                shown = false
+                                dropped = false
+                            } else if (feed.end) {
+                                // A cut snapshot ends here: the scrollback behind it was never sent.
+                                closeSnapshots()
+                                shown = false
+                                dropped = false
+                            }
+                        }
+                    }
+                }
+                is TerminalFeed.Output -> {
+                    // Output is not part of a snapshot: one the stream left unfinished is over, and a
+                    // size it deferred is released with it.
+                    closeSnapshots()
+                    shown = false
+                    dropped = false
+                    // No snapshot to restore: the first output makes an empty terminal so the pane
+                    // works instead of waiting for a picture that was dropped for its size.
+                    var active = currentSession()
+                    if (active == null) {
+                        active = withContext(ioDispatcher) { createEmpty() }
+                        if (active != null) {
+                            onEvent("pane $blockId: no snapshot, starting empty")
+                            attach(active)
+                        }
+                    }
+                    withContext(ioDispatcher) { active?.feedOutput(feed.bytes) }
+                    onOutputBytes(feed.bytes.size)
+                }
+            }
+        }
+    } finally {
+        withContext(NonCancellable + ioDispatcher) { snapshots?.close() }
     }
 }
 
