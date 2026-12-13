@@ -38,6 +38,48 @@ class StreamDecoderTest {
     }
 
     @Test
+    fun anOversizedSnapshotKeepsItsRenderableStateAndDropsTheScrollback() {
+        // Rex sends the pane's whole history, and one of those reached 127 MB: enough to take the
+        // process down. Everything up to READY restores the pane; the pages after it are scrollback.
+        val ready = record(1, "terminal") + record(2, "screen") + record(5, "")
+        val history = record(4, "manifest") + record(3, "x".repeat(200))
+        val stream = "GHOSTSNP".toByteArray() + byteArrayOf(1, 0) + ready + history + record(6, "") +
+            "after\r\n".toByteArray()
+
+        val feeds = StreamDecoder(nonce, maxSnapshot = 64).feed(stream)
+
+        val snapshot = (feeds.first() as TerminalFeed.Snapshot).bytes
+        assertArrayEquals(
+            "GHOSTSNP".toByteArray() + byteArrayOf(1, 0) + ready + SnapshotFrame.finishRecord(),
+            snapshot,
+        )
+        assertEquals("after\r\n", (feeds.last() as TerminalFeed.Output).bytes.decodeToString())
+    }
+
+    private fun record(tag: Int, payload: String): ByteArray {
+        val body = payload.toByteArray()
+        return byteArrayOf(tag.toByte(), 0) + le32(body.size) + byteArrayOf(0, 0, 0, 0) + body
+    }
+
+    @Test
+    fun aLongHistoryPaintsThePaneBeforeAllOfItArrives() {
+        // Rex sends the pane's whole history up front. Waiting for it is what makes a long pane slow
+        // to open, so the renderable prefix is painted as soon as enough history is behind it.
+        val ready = record(1, "terminal") + record(2, "screen") + record(5, "")
+        val history = record(4, "manifest") + record(3, "x".repeat(200)) + record(6, "")
+        val head = "GHOSTSNP".toByteArray() + byteArrayOf(1, 0) + ready
+        val decoder = StreamDecoder(nonce, earlyPaint = 64)
+
+        val early = decoder.feed(head + history.copyOfRange(0, 80))
+
+        assertArrayEquals(head + SnapshotFrame.finishRecord(), (early.single() as TerminalFeed.Snapshot).bytes)
+
+        val rest = decoder.feed(history.copyOfRange(80, history.size))
+
+        assertArrayEquals(head + history, (rest.single() as TerminalFeed.Snapshot).bytes)
+    }
+
+    @Test
     fun aStreamSplitAcrossMessagesComesOutTheSame() {
         val stream = snapshot() + "line 1\r\n".toByteArray() + rex("""{"type":"resize","cols":80}""") + "line 2\r\n".toByteArray()
         val decoder = StreamDecoder(nonce)
