@@ -116,8 +116,14 @@ reaches the server through the machine's own SSH daemon. How the transport works
      confirm its host key
 
    The line under the field shows how the app will connect.
-2. **For a tailnet host, join the tailnet.** Settings › General › Tailscale, give the phone a node name and
-   save. The app opens the sign-in page once; after that the node starts with the app.
+
+   **Or scan the computer.** In the dialog, **Pair via QR Code** opens the camera. On the computer,
+   Rex shows the code under Settings › Server › Pair from Another Device (or `rex server tailscale
+   pair`). It holds only the computer's tailnet address, never a credential; the app puts it in
+   the address field for you to check and save. The phone must use the same Tailscale network.
+2. **For a tailnet host, sign in to Tailscale.** Settings › General › Tailscale, give the phone a node name and
+   tap **Sign in**. The app opens the sign-in page once; after that the node starts with the app. If
+   Rex limits access to one Tailscale account, sign in with the account the computer uses.
 3. **Open a tab.** Tap a tab on the home screen. The plus beside a session makes a new tab; the
    host's menu starts a new session.
 4. **In the terminal:**
