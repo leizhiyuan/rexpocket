@@ -19,6 +19,8 @@ dependencies {
     // own security providers do not offer to JSch.
     implementation("com.github.mwiede:jsch:2.28.8")
     implementation("net.i2p.crypto:eddsa:0.3.0")
+    // Reads the QR code a Rex server shows for pairing; pure Java, so it needs no Play services.
+    implementation("com.google.zxing:core:3.5.3")
     testImplementation("junit:junit:4.13.2")
     testImplementation("com.squareup.okhttp3:mockwebserver:4.12.0")
 }
