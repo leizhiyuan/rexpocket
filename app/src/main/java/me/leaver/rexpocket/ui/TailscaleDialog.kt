@@ -81,6 +81,11 @@ internal fun TailscaleDialog(
                     }
                 }
                 if (mode == TailscaleMode.BuiltIn) {
+                    // Rex for iOS opens its Tailscale page the same way: what signing in gets you, then the button.
+                    if (!builtInJoined) {
+                        Text(stringResource(R.string.tailscale_sign_in_title), color = Colors.ink, fontWeight = FontWeight.SemiBold)
+                        Text(stringResource(R.string.tailscale_sign_in_body), color = Colors.muted, fontSize = TextStyles.label)
+                    }
                     Field(stringResource(R.string.tailscale_hostname), hostname) { hostname = it }
                     if (builtInJoined) {
                         Text(

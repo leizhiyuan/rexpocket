@@ -34,6 +34,8 @@
     <string name="ssh_host_key_changed_body">這台機器回傳的金鑰與已儲存的不一致：\n\n%1$s\n\n可能是重裝系統或更換了金鑰，也可能有人在冒充這台機器。只有在確認金鑰確實變更時才信任。</string>
     <string name="action_trust">信任並連線</string>
     <string name="action_add_host">新增主機</string>
+    <string name="tailscale_sign_in_title">登入 Tailscale</string>
+    <string name="tailscale_sign_in_body">無需 Tailscale App，即可從 Rex 存取你的 tailnet。</string>
     <string name="action_edit_host">編輯主機</string>
     <string name="action_save">儲存</string>
     <string name="action_delete">刪除</string>
@@ -51,13 +53,13 @@
     <string name="tailscale_mode_external">外部 Tailscale</string>
     <string name="tailscale_host_external">外部 Tailscale</string>
     <string name="tailscale_not_joined">未加入</string>
-    <string name="tailscale_join">加入 tailnet</string>
+    <string name="tailscale_join">登入</string>
     <string name="tailscale_leave">離開 tailnet</string>
     <string name="tailscale_hostname">這支手機的節點名稱</string>
-    <string name="tailscale_hint">App 會自己執行一個 Tailscale 節點，所以手機不用安裝 Tailscale、也不會佔用 VPN 位置，就能連上 host.tailnet-xxxx.ts.net 這類 tailnet 名稱和位址。加入時會開啟瀏覽器授權此節點，登入狀態會保留在 App 裡。位址為 tailnet 名稱或 100.x 的主機會自動透過此節點連線。</string>
+    <string name="tailscale_hint">App 會自己執行一個 Tailscale 節點，所以手機不用安裝 Tailscale、也不會佔用 VPN 位置，就能連上 host.tailnet-xxxx.ts.net 這類 tailnet 名稱和位址。加入時會開啟瀏覽器授權此節點，登入狀態會保留在 App 裡。位址為 tailnet 名稱或 100.x 的主機會自動透過此節點連線。若 Rex 僅允許同一個 Tailscale 帳號存取，請使用電腦所用的帳號登入。</string>
     <string name="tailscale_external_hint">不使用 App 內建節點，直接透過手機上安裝的 Tailscale App 存取 tailnet 名稱與 100.x 位址。請確認手機上的 Tailscale 已連線，且未將 RexPocket 排除在代理之外。</string>
     <string name="tailscale_need_join_host">這個位址位於 tailnet 上：請先在 Tailscale 中加入或切換為外部 App（點此設定）。</string>
-    <string name="error_join_tailnet_first">請先在設定 › Tailscale 加入 tailnet，或切換為外部 Tailscale App。</string>
+    <string name="error_join_tailnet_first">請先在設定 › Tailscale 登入 Tailscale，或切換為外部 Tailscale App。</string>
     <string name="tailscale_state_running">執行中</string>
     <string name="tailscale_state_starting">啟動中…</string>
     <string name="tailscale_state_needs_login">需要登入</string>

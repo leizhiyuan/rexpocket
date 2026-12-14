@@ -108,6 +108,8 @@ internal fun HostDialog(
     val pinned = if (sameSshHost) initial.sshHostKey else ""
     val identityReady = !ssh || (user.isNotBlank() && (!useKey || privateKey.isNotBlank()))
     val canSave = parsed != null && identityReady
+    val needsTailnetSignIn = parsed != null &&
+        tailnetRoute(parsed.viaTailscale, tailscale.mode, tailscale.enabled) == TailnetRoute.NeedsBuiltInJoin
 
     fun savedHost(viaTailscale: Boolean): SavedHost? {
         val address = parsed ?: return null
@@ -242,7 +244,7 @@ internal fun HostDialog(
                         Text(stringResource(R.string.ssh_host_key_trusted, pinned), color = Colors.muted, fontSize = TextStyles.label)
                     }
                 }
-                if (parsed != null && tailnetRoute(parsed.viaTailscale, tailscale.mode, tailscale.enabled) == TailnetRoute.NeedsBuiltInJoin) {
+                if (needsTailnetSignIn) {
                     Text(
                         stringResource(R.string.tailscale_need_join_host),
                         color = Colors.amber,
@@ -265,6 +267,8 @@ internal fun HostDialog(
                 onClick = {
                     val address = parsed ?: return@TextButton
                     savedHost(viaTailscale = address.viaTailscale)?.let(onSave)
+                    // Rex for iOS goes straight to its Tailscale sign-in; a saved tailnet host cannot connect before it.
+                    if (needsTailnetSignIn) onJoinTailnet()
                 },
             ) { Text(stringResource(R.string.action_save), color = if (canSave) Colors.accent else Colors.muted) }
         },
