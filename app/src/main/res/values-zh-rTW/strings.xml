@@ -34,6 +34,15 @@
     <string name="ssh_host_key_changed_body">這台機器回傳的金鑰與已儲存的不一致：\n\n%1$s\n\n可能是重裝系統或更換了金鑰，也可能有人在冒充這台機器。只有在確認金鑰確實變更時才信任。</string>
     <string name="action_trust">信任並連線</string>
     <string name="action_add_host">新增主機</string>
+    <string name="action_pair_qr">掃描 QR Code 配對</string>
+    <string name="pair_scan_hint">將相機對準電腦上 Rex 在「從其他裝置配對」中顯示的 QR Code。</string>
+    <string name="pair_same_network">手機必須使用同一個 Tailscale 網路。</string>
+    <string name="host_or">或</string>
+    <string name="pair_camera_denied">RexPocket 無法使用相機。請在設定中允許，或直接輸入主機位址。</string>
+    <string name="pair_open_settings">開啟設定</string>
+    <string name="pair_no_camera">此裝置沒有相機。請直接輸入主機位址。</string>
+    <string name="pair_camera_failed">相機無法啟動。請直接輸入主機位址。</string>
+    <string name="pair_not_rex">這個 QR Code 不是 Rex 伺服器位址。請掃描「從其他裝置配對」中的 QR Code。</string>
     <string name="tailscale_sign_in_title">登入 Tailscale</string>
     <string name="tailscale_sign_in_body">無需 Tailscale App，即可從 Rex 存取你的 tailnet。</string>
     <string name="action_edit_host">編輯主機</string>

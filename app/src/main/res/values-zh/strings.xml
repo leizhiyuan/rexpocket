@@ -34,6 +34,15 @@
     <string name="ssh_host_key_changed_body">这台机器返回的密钥和保存的不一样：\n\n%1$s\n\n可能是重装或换了密钥，也可能有人在冒充它。只有确认密钥确实变了才信任。</string>
     <string name="action_trust">信任并连接</string>
     <string name="action_add_host">添加主机</string>
+    <string name="action_pair_qr">扫描二维码配对</string>
+    <string name="pair_scan_hint">把相机对准电脑上 Rex 在“从其他设备配对”里显示的二维码。</string>
+    <string name="pair_same_network">手机必须使用同一个 Tailscale 网络。</string>
+    <string name="host_or">或</string>
+    <string name="pair_camera_denied">RexPocket 无法使用相机。请在设置中允许，或直接输入主机地址。</string>
+    <string name="pair_open_settings">打开设置</string>
+    <string name="pair_no_camera">此设备没有相机。请直接输入主机地址。</string>
+    <string name="pair_camera_failed">相机无法启动。请直接输入主机地址。</string>
+    <string name="pair_not_rex">这个二维码不是 Rex 服务器地址。请扫描“从其他设备配对”里的二维码。</string>
     <string name="tailscale_sign_in_title">登录 Tailscale</string>
     <string name="tailscale_sign_in_body">无需 Tailscale 应用，即可从 Rex 访问你的 tailnet。</string>
     <string name="action_edit_host">编辑主机</string>

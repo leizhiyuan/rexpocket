@@ -3,8 +3,11 @@ package me.leaver.rexpocket.ui
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.rememberScrollState
@@ -60,6 +63,7 @@ internal fun HostDialog(
     val scope = rememberCoroutineScope()
     var label by remember { mutableStateOf(initial?.label ?: "") }
     var confirmDelete by remember { mutableStateOf(false) }
+    var scanning by remember { mutableStateOf(false) }
     var address by remember {
         mutableStateOf(
             initial?.let { host ->
@@ -258,6 +262,11 @@ internal fun HostDialog(
                 if (parsed?.plaintext == true && !ssh) {
                     Text(stringResource(R.string.field_plaintext_warning), color = Colors.amber, fontSize = TextStyles.label)
                 }
+                // Scanning fills the address field the form above is for, so it follows the typed way, after an "or".
+                if (initial == null) {
+                    OrDivider(stringResource(R.string.host_or))
+                    SecondaryButton(stringResource(R.string.action_pair_qr), icon = R.drawable.ic_qr_scan) { scanning = true }
+                }
             }
         },
         confirmButton = {
@@ -279,6 +288,12 @@ internal fun HostDialog(
             }
         },
     )
+    if (scanning) {
+        QrScannerDialog(
+            onAddress = { scanned -> address = scanned; scanning = false },
+            onDismiss = { scanning = false },
+        )
+    }
     if (confirmDelete && onDelete != null && initial != null) {
         AlertDialog(
             onDismissRequest = { confirmDelete = false },
@@ -327,3 +342,13 @@ private val ADDRESS_EXAMPLES = listOf(
     "ssh://you@studio.local",
     "192.168.1.20:7297",
 )
+
+/** A hairline either side of a short label, between two ways of doing one thing. */
+@Composable
+private fun OrDivider(label: String) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Box(Modifier.weight(1f).height(1.dp).background(Colors.line))
+        Text(label, color = Colors.muted, fontSize = TextStyles.label)
+        Box(Modifier.weight(1f).height(1.dp).background(Colors.line))
+    }
+}

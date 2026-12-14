@@ -11,7 +11,11 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 
+import androidx.annotation.DrawableRes
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.Column
 
 
@@ -77,6 +81,28 @@ internal fun PrimaryButton(label: String, modifier: Modifier = Modifier, enabled
             fontSize = TextStyles.body,
             fontWeight = FontWeight.SemiBold,
         )
+    }
+}
+
+/** A second way to reach what the primary action does: the key plate, the primary's shape, an optional leading mark. */
+@Composable
+internal fun SecondaryButton(
+    label: String,
+    modifier: Modifier = Modifier,
+    @DrawableRes icon: Int? = null,
+    onClick: () -> Unit,
+) {
+    Row(
+        modifier.fillMaxWidth().height(52.dp).clip(RoundedCornerShape(Radius.card)).background(Colors.key)
+            .clickable(role = Role.Button, onClick = onClick),
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (icon != null) {
+            Glyph(icon, Colors.accent, size = 22.dp)
+            Spacer(Modifier.width(10.dp))
+        }
+        Text(label, color = Colors.accent, fontSize = TextStyles.body, fontWeight = FontWeight.SemiBold)
     }
 }
 

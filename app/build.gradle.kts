@@ -151,6 +151,11 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.7")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
+    // The camera behind Pair via QR Code; the code itself is read by zxing in :core.
+    implementation("androidx.camera:camera-core:1.4.2")
+    implementation("androidx.camera:camera-camera2:1.4.2")
+    implementation("androidx.camera:camera-lifecycle:1.4.2")
+    implementation("androidx.camera:camera-view:1.4.2")
     // The official tailscale.com tsnet library behind the tailnet/ Go module, see tools/build-tailnet.sh.
     implementation(files("libs/tailnet.aar"))
 }
