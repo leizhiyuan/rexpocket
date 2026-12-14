@@ -163,6 +163,8 @@
     <string name="problem_ssh_command">无法通过 SSH 启动 Rex：%1$s</string>
     <string name="action_retry_now">立即重试</string>
     <string name="action_dismiss">关闭</string>
+    <string name="terminal_resize_keyboard_on">键盘弹出时调整终端大小：已开启</string>
+    <string name="terminal_resize_keyboard_off">键盘弹出时调整终端大小：已关闭</string>
     <string name="confirm_delete_host">删除 %1$s？</string>
     <string name="confirm_delete_host_body">只删掉保存的地址，那台 Rex 上的会话不受影响。</string>
     <string name="action_back">返回</string>

@@ -401,6 +401,13 @@ class RexViewModel(app: Application) : AndroidViewModel(app) {
         keyBarAlt.value = on
     }
 
+    fun resizeTerminalOnKeyboard(hostId: String, sessionId: String, paneId: String): Boolean =
+        store.resizeTerminalOnKeyboard(hostId, sessionId, paneId)
+
+    fun setResizeTerminalOnKeyboard(hostId: String, sessionId: String, paneId: String, enabled: Boolean) {
+        store.setResizeTerminalOnKeyboard(hostId, sessionId, paneId, enabled)
+    }
+
     fun setAlerts(on: Boolean) {
         Alerts.enabled.value = on
         if (on) updateWatchNotification()

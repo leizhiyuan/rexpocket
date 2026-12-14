@@ -193,6 +193,14 @@ fun RexPocketApp(model: RexViewModel) {
                 val target = terminalHostId?.let { id ->
                     (livePane ?: terminal.pane)?.let { (sid, bid) -> TerminalTarget(id, sid, bid) }
                 }
+                val sessionId = pocket.view?.sessionId
+                val paneId = target?.blockId
+                var resizeTerminalOnKeyboard by remember(terminalHostId, sessionId, paneId) {
+                    mutableStateOf(
+                        terminalHostId != null && sessionId != null && paneId != null &&
+                            model.resizeTerminalOnKeyboard(terminalHostId, sessionId, paneId),
+                    )
+                }
                 val hostLabel = hosts.firstOrNull { it.id == terminalHostId }?.label
                 // A pane switch inside a split shows where the pane sits for a moment. The terminal
                 // below is recreated for every pane, so the switch has to be noticed above that key.
@@ -217,6 +225,14 @@ fun RexPocketApp(model: RexViewModel) {
                     paneHint = paneHint,
                     voiceTyping = voiceTyping,
                     keyBarWithKeyboard = keyBar,
+                    resizeTerminalOnKeyboard = resizeTerminalOnKeyboard,
+                    onResizeTerminalOnKeyboard = { enabled ->
+                        resizeTerminalOnKeyboard = enabled
+                        if (terminalHostId != null && sessionId != null && paneId != null) {
+                            model.setResizeTerminalOnKeyboard(terminalHostId, sessionId, paneId, enabled)
+                        }
+                    },
+
                     keyBarShift = keyBarShift,
                     keyBarAlt = keyBarAlt,
                     state = pocket,

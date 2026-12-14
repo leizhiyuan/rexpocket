@@ -77,11 +77,19 @@ internal class TerminalView(context: Context) : View(context) {
 
     var onSessionChanged: ((previous: TerminalSession?) -> Unit)? = null
     private var keyboardVisible = false
-    fun setKeyboardVisible(visible: Boolean) {
-        if (keyboardVisible == visible) return
+    private var resizeOnKeyboard = false
+    fun setKeyboardResizeState(visible: Boolean, resizeEnabled: Boolean) {
+        if (keyboardVisible == visible && resizeOnKeyboard == resizeEnabled) return
         keyboardVisible = visible
-        if (!visible) fitGrid(immediate = false)
+        resizeOnKeyboard = resizeEnabled
+        // fitGrid keeps the grid steady while the keyboard holds it, unless this pane asks
+        // for the keyboard to resize it.
+        fitGrid(immediate = false)
         invalidate()
+    }
+
+    fun setKeyboardVisible(visible: Boolean) {
+        setKeyboardResizeState(visible, resizeOnKeyboard)
     }
     var beforeTerminalGesture: (() -> Unit)? = null
 
@@ -277,7 +285,7 @@ internal class TerminalView(context: Context) : View(context) {
     }
 
     private fun fitGrid(immediate: Boolean = true) {
-        if (keyboardVisible) return
+        if (keyboardVisible && !resizeOnKeyboard) return
         val active = session ?: return
         if (width <= 0 || height <= 0) return
         val columns = max(1, floor(width / cellWidth).toInt())
@@ -705,8 +713,9 @@ internal class TerminalView(context: Context) : View(context) {
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 selectionDrag = true
-                val toStart = hypot(event.x - x(current.first.column), event.y - (current.first.row + 1) * cellHeight)
-                val toEnd = hypot(event.x - x(current.endColumn(current.last)), event.y - (current.last.row + 1) * cellHeight)
+                val y = event.y + hiddenTopPx(current.frame)
+                val toStart = hypot(event.x - x(current.first.column), y - (current.first.row + 1) * cellHeight)
+                val toEnd = hypot(event.x - x(current.endColumn(current.last)), y - (current.last.row + 1) * cellHeight)
                 if (min(toStart, toEnd) <= HANDLE_REACH_DP * density) {
                     // The start handle is the anchor unless the selection was dragged backwards.
                     grabbedAnchor = (toStart < toEnd) == (current.anchor <= current.extent)
@@ -763,11 +772,12 @@ internal class TerminalView(context: Context) : View(context) {
 
                 override fun onGetContentRect(mode: ActionMode, view: View, outRect: Rect) {
                     val s = selection ?: return super.onGetContentRect(mode, view, outRect)
+                    val hidden = hiddenTopPx(s.frame)
                     outRect.set(
                         x(s.first.column).toInt(),
-                        (s.first.row * cellHeight).toInt(),
+                        (s.first.row * cellHeight - hidden).toInt().coerceIn(0, height),
                         min(width, x(s.endColumn(s.last)).toInt()),
-                        min(height, ((s.last.row + 1) * cellHeight).toInt()),
+                        ((s.last.row + 1) * cellHeight - hidden).toInt().coerceIn(0, height),
                     )
                 }
             },
