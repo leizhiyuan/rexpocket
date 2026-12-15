@@ -16,7 +16,24 @@ object PairingCode {
         val scheme = SCHEMES.firstOrNull { text.startsWith(it, ignoreCase = true) } ?: return null
         val authority = text.substring(scheme.length).removeSuffix("/")
         if (authority.any { it == '/' || it == '?' || it == '#' || it == '@' }) return null
-        val parsed = HostAddressParser.parse(text) ?: return null
-        return text.takeIf { !parsed.viaSsh }
+        val normalized = text.removeSuffix("/")
+        val parsed = HostAddressParser.parse(normalized) ?: return null
+        return normalized.takeIf { isValidHost(parsed.host) }
     }
+
+    private fun isValidHost(host: String): Boolean {
+        if (host.startsWith('[') && host.endsWith(']')) {
+            val inner = host.substring(1, host.length - 1)
+            return inner.contains(':') && inner.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' || it == ':' || it == '.' }
+        }
+        if (host.isEmpty() || host.startsWith('.') || host.endsWith('.')) return false
+        return host.split('.').all { label ->
+            label.length in 1..63 &&
+                label.first().isAsciiAlnum() &&
+                label.last().isAsciiAlnum() &&
+                label.all { it.isAsciiAlnum() || it == '-' }
+        }
+    }
+
+    private fun Char.isAsciiAlnum(): Boolean = this in 'a'..'z' || this in 'A'..'Z' || this in '0'..'9'
 }
