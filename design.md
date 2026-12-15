@@ -174,6 +174,24 @@ The whole screen is the terminal's paper; nothing sits on a band of a second gre
 5. **A link.** A long press on a link in the pane opens a sheet titled with it: Open, Copy, Share.
    Only an http or https link can be opened or shared.
 
+## Adding a host and the scanner
+
+Add host is the typed form first - name, address, the line saying how the app will connect - then a
+hairline with "or" and one **secondary button**: the `key` plate, an `accent` label and the scan mark,
+52 dp, the primary button's shape. Typing and scanning fill the same address field, so the scan
+follows the form; nothing is saved until Save.
+
+Pair via QR Code is a full-screen layer, not a bar over the list:
+
+- The camera, dimmed the same way in both appearances (a camera needs a dark surround whatever the
+  page is), with a square window and four rounded corners in `onAccent`. The corners turn `ok` when a
+  code is read and `danger` for a code that is not a server address.
+- A `surface` card at the foot, 24 dp top corners, carries the title, what to scan, and that the phone
+  must use the same Tailscale network. A missing camera, a refused permission or a camera that did
+  not start is said there, with Open Settings as a secondary button.
+- A round close on `raised`, top left, as the session sheet has.
+- The window is laid out for the whole screen: a full-screen dialog calls `DialogEdgeToEdge()`.
+
 ## Rules the screens follow
 
 - One action colour. Blue means "this does something": a session's dot, the search circle's glyph,

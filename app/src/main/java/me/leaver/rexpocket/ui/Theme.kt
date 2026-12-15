@@ -3,6 +3,8 @@ package me.leaver.rexpocket.ui
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
+import android.view.Gravity
+import android.view.WindowManager
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
@@ -252,6 +254,22 @@ internal fun SystemBarAppearance(dark: Boolean) {
             isAppearanceLightStatusBars = !dark
             isAppearanceLightNavigationBars = !dark
         }
+    }
+}
+
+/** A full-screen Dialog is centred in the area between the system bars but sized for the whole screen, so it sits off the screen's edges. */
+@Composable
+internal fun DialogEdgeToEdge() {
+    val view = LocalView.current
+    SideEffect {
+        val window = (view.parent as? DialogWindowProvider)?.window ?: return@SideEffect
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        window.setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT)
+        window.addFlags(WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS)
+        window.setGravity(Gravity.TOP or Gravity.START)
+        val attributes = window.attributes
+        attributes.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+        window.attributes = attributes
     }
 }
 
