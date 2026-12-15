@@ -62,6 +62,12 @@ internal class TerminalView(context: Context) : View(context) {
         }
 
     var onSessionChanged: ((previous: TerminalSession?) -> Unit)? = null
+    private var keyboardVisible = false
+    fun setKeyboardVisible(visible: Boolean) {
+        if (keyboardVisible == visible) return
+        keyboardVisible = visible
+        invalidate()
+    }
     var beforeTerminalGesture: (() -> Unit)? = null
 
     var theme: TerminalTheme = TerminalTheme(0xFF000000.toInt(), 0xFFFFFFFF.toInt(), 0xFF3366FF.toInt(), 0xFFCCCCCC.toInt())
@@ -252,9 +258,11 @@ internal class TerminalView(context: Context) : View(context) {
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         clearSelection()
         fitGrid()
+        postInvalidateOnAnimation()
     }
 
     private fun fitGrid() {
+        if (keyboardVisible) return
         val active = session ?: return
         if (width <= 0 || height <= 0) return
         val columns = max(1, floor(width / cellWidth).toInt())
@@ -273,6 +281,16 @@ internal class TerminalView(context: Context) : View(context) {
         callback(bottomRow, cellHeight)
     }
 
+    private fun hiddenTopPx(frame: TerminalFrame): Float {
+        if (!keyboardVisible) return 0f
+        val contentBottom = frame.contentBottomRow()
+        if (contentBottom < 0) return 0f
+        val gridHeight = frame.rows * cellHeight
+        val maxOffset = (gridHeight - height).coerceAtLeast(0f)
+        val contentBottomPx = (contentBottom + 1) * cellHeight
+        return (contentBottomPx - height + cellHeight).coerceIn(0f, maxOffset)
+    }
+
     private fun currentFrame(): TerminalFrame? {
         val frame = session?.frame()
         if (frame != null) lastFrame = frame
@@ -282,7 +300,8 @@ internal class TerminalView(context: Context) : View(context) {
     private fun cellAt(x: Float, y: Float): Pair<Int, Int> {
         val frame = currentFrame()
         val column = floor(x / cellWidth).toInt().coerceIn(0, (frame?.columns ?: 1) - 1)
-        val row = floor(y / cellHeight).toInt().coerceIn(0, (frame?.rows ?: 1) - 1)
+        val row = floor((y + (frame?.let(::hiddenTopPx) ?: 0f)) / cellHeight).toInt()
+            .coerceIn(0, (frame?.rows ?: 1) - 1)
         return column to row
     }
 
@@ -294,16 +313,22 @@ internal class TerminalView(context: Context) : View(context) {
         if (frame == null) return
         reportContentBounds(frame)
         val columns = min(frame.columns, ceil(width / cellWidth).toInt())
-        val rows = min(frame.rows, ceil(height / cellHeight).toInt())
+        val hidden = hiddenTopPx(frame)
+        val firstRow = floor(hidden / cellHeight).toInt()
+        val endRow = min(frame.rows, ceil((height + hidden) / cellHeight).toInt())
         val images = if (frame.images.isEmpty()) emptyList() else frame.images.sortedWith(compareBy({ it.layer }, { it.z }))
         keepBitmaps(images)
+        val checkpoint = canvas.save()
+        canvas.clipRect(0f, 0f, width.toFloat(), height.toFloat())
+        canvas.translate(0f, -hidden)
         drawImages(canvas, frame, images, TerminalImage.LAYER_BELOW_BACKGROUND)
-        for (row in 0 until rows) drawBackgrounds(canvas, frame, row, columns)
+        for (row in firstRow until endRow) drawBackgrounds(canvas, frame, row, columns)
         drawImages(canvas, frame, images, TerminalImage.LAYER_BELOW_TEXT)
-        for (row in 0 until rows) drawText(canvas, frame, row, columns)
+        for (row in firstRow until endRow) drawText(canvas, frame, row, columns)
         drawImages(canvas, frame, images, TerminalImage.LAYER_ABOVE_TEXT)
         if (selection == null) drawCursor(canvas, frame)
         drawHandles(canvas)
+        canvas.restoreToCount(checkpoint)
         drawScrollbar(canvas, frame)
     }
 

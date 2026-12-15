@@ -76,7 +76,6 @@ import androidx.compose.ui.semantics.text
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.core.view.ViewCompat
@@ -329,16 +328,15 @@ internal fun TermScreen(
     val hardwareKeys = rememberHardwareKeyboard()
     val dock = keyBarShown(hardwareKeys, keyBarWithKeyboard)
     var bottomPx by remember { mutableIntStateOf(0) }
-    var panePx by remember { mutableIntStateOf(0) }
     val shown = focused?.id
-    var contentBottomRow by remember(shown) { mutableStateOf<Int?>(null) }
-    var cellHeightPx by remember(shown) { mutableFloatStateOf(0f) }
     val density = LocalDensity.current
-    val imeInsets = WindowInsets.ime
-    val navigationBars = WindowInsets.navigationBars
 
     Box(Modifier.fillMaxSize().background(Colors.terminal).statusBarsPadding().navigationBarsPadding()) {
-        Column(Modifier.fillMaxSize().padding(bottom = with(density) { bottomPx.toDp() })) {
+        Column(
+            Modifier.fillMaxSize()
+                .imePadding()
+                .padding(bottom = with(density) { bottomPx.toDp() }),
+        ) {
             SessionTopBar(
                 state = state,
                 view = view,
@@ -369,6 +367,7 @@ internal fun TermScreen(
                         onSession = { termSession = it },
                         onKeyboard = { keyboard = it },
                         hardwareKeyboard = hardwareKeys,
+                        keyboardVisible = imeUp,
                         // A horizontal swipe on the pane moves to the pane beside it, as the dots
                         // under it say there is one.
                         onSwipe = { forward ->
@@ -378,28 +377,10 @@ internal fun TermScreen(
                                 if (next != index) onAct { focusBlock(panes[next].id) }
                             }
                         },
-                        onContentBounds = { bottomRow, cellHeight ->
-                            contentBottomRow = bottomRow
-                            cellHeightPx = cellHeight
-                        },
                         canReadClipboard = canReadClipboard,
                         onError = { onAct { note(it.toProblem()) } },
                         modifier = Modifier.fillMaxSize()
-                            // Moved, not resized: see imeShift. An offset keeps the pane's measured size
-                            // - and so the grid the program was given - exactly as it was, and reading the
-                            // IME inset and bounds here avoids recomposing the screen on every output line.
-                            .offset {
-                                val slide = imeShift(
-                                    imePx = imeInsets.getBottom(this),
-                                    paneHeightPx = panePx,
-                                    contentBottomRow = contentBottomRow,
-                                    cellHeightPx = cellHeightPx,
-                                    bottomInsetPx = navigationBars.getBottom(this),
-                                )
-                                IntOffset(0, -slide.roundToInt())
-                            }
-                            .padding(horizontal = 3.dp, vertical = 2.dp)
-                            .onSizeChanged { panePx = it.height },
+                            .padding(horizontal = 3.dp, vertical = 2.dp),
                     )
                 }
                 OtherHolderNotice(
