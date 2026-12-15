@@ -64,7 +64,14 @@ internal object GhosttyVt {
     @JvmStatic external fun nativeClick(handle: Long, column: Int, row: Int, cellWidthPx: Int, cellHeightPx: Int): ByteArray?
 
     /** What the program reads for an Android key, in its current modes; null if the key is not one it encodes. */
-    @JvmStatic external fun nativeKey(handle: Long, keyCode: Int, repeat: Boolean, metaState: Int, text: String?): ByteArray?
+    @JvmStatic external fun nativeKey(
+        handle: Long,
+        keyCode: Int,
+        repeat: Boolean,
+        metaState: Int,
+        text: String?,
+        unshiftedCodepoint: Int,
+    ): ByteArray?
 
     /**
      * A stored Kitty image as `[width, height, ARGB...]`, or null when there is no such image or its

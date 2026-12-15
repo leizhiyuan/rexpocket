@@ -104,5 +104,6 @@ int rp_image_pixels(RpTerminal *t, uint32_t image_id, uint32_t *width, uint32_t 
 int rp_hyperlink(RpTerminal *t, int col, int row, uint8_t *out, size_t capacity, size_t *len);
 // Encodes an Android key event the way the terminal's current modes ask for.
 int rp_key(RpTerminal *t, int android_keycode, int repeat, int android_meta,
-           const char *utf8, size_t utf8_len, uint8_t *out, size_t capacity, size_t *len);
+           const char *utf8, size_t utf8_len, uint32_t unshifted_codepoint,
+           uint8_t *out, size_t capacity, size_t *len);
 #endif

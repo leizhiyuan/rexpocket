@@ -807,10 +807,11 @@ internal class TerminalView(context: Context) : View(context) {
         }
         // The text the key types without Ctrl or Alt: the terminal turns it into the chord's bytes.
         val chord = KeyEvent.META_CTRL_MASK or KeyEvent.META_ALT_MASK or KeyEvent.META_META_MASK
-        val point = event.getUnicodeChar(event.metaState and chord.inv())
+        val point = printableCodepoint(event.getUnicodeChar(event.metaState and chord.inv()))
         // Only printable text: Enter, Tab and Escape are named by their keys, not by their control characters.
-        val text = if (point >= ' '.code && point != DELETE && point and COMBINING_ACCENT == 0) String(Character.toChars(point)) else null
-        val encoded = active.encodeKey(keyCode, event.repeatCount > 0, event.metaState, text)
+        val text = if (point != 0) String(Character.toChars(point)) else null
+        val unshifted = printableCodepoint(event.getUnicodeChar(0))
+        val encoded = active.encodeKey(keyCode, event.repeatCount > 0, event.metaState, text, unshifted)
         if (encoded != null) {
             active.send(encoded)
             handled.add(keyCode)
@@ -826,6 +827,9 @@ internal class TerminalView(context: Context) : View(context) {
     }
 
     override fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean = handled.remove(keyCode)
+
+    private fun printableCodepoint(point: Int): Int =
+        if (point >= ' '.code && point != DELETE && point and COMBINING_ACCENT == 0) point else 0
 
     private companion object {
         const val MIN_FONT_SP = 6f

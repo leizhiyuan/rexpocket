@@ -275,8 +275,14 @@ internal class TerminalSession private constructor(
     }
 
     /** What the program reads for a key, in the modes it has set; null if the terminal does not encode it. */
-    fun encodeKey(keyCode: Int, repeat: Boolean, metaState: Int, text: String?): ByteArray? =
-        withHandle { GhosttyVt.nativeKey(it, keyCode, repeat, metaState, text) }
+    fun encodeKey(
+        keyCode: Int,
+        repeat: Boolean,
+        metaState: Int,
+        text: String?,
+        unshiftedCodepoint: Int = 0,
+    ): ByteArray? =
+        withHandle { GhosttyVt.nativeKey(it, keyCode, repeat, metaState, text, unshiftedCodepoint) }
 
     /** One wheel step over a cell, for a program that asked for the mouse; empty when it did not. */
     fun encodeWheel(down: Boolean, column: Int, row: Int, cellWidthPx: Int, cellHeightPx: Int): ByteArray =

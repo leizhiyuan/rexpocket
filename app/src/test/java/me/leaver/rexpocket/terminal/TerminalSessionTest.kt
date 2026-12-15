@@ -270,12 +270,45 @@ class TerminalSessionTest {
         assertArrayEquals("\r".toByteArray(), plain.encodeKey(KeyEvent.KEYCODE_ENTER, false, 0, null))
         assertArrayEquals("\u007f".toByteArray(), plain.encodeKey(KeyEvent.KEYCODE_DEL, false, 0, null))
         assertArrayEquals("\u001b[A".toByteArray(), plain.encodeKey(KeyEvent.KEYCODE_DPAD_UP, false, 0, null))
-        assertArrayEquals("a".toByteArray(), plain.encodeKey(KeyEvent.KEYCODE_A, false, 0, "a"))
-        assertArrayEquals("\u0003".toByteArray(), plain.encodeKey(KeyEvent.KEYCODE_C, false, KeyEvent.META_CTRL_ON, "c"))
-        assertArrayEquals("\u001bb".toByteArray(), plain.encodeKey(KeyEvent.KEYCODE_B, false, KeyEvent.META_ALT_ON, "b"))
+        assertArrayEquals("a".toByteArray(), plain.encodeKey(KeyEvent.KEYCODE_A, false, 0, "a", 'a'.code))
+        assertArrayEquals("\u0003".toByteArray(), plain.encodeKey(KeyEvent.KEYCODE_C, false, KeyEvent.META_CTRL_ON, "c", 'c'.code))
+        assertArrayEquals("\u001bb".toByteArray(), plain.encodeKey(KeyEvent.KEYCODE_B, false, KeyEvent.META_ALT_ON, "b", 'b'.code))
+        assertEquals(
+            "\u001b[112;6u",
+            String(plain.encodeKey(KeyEvent.KEYCODE_P, false, KeyEvent.META_CTRL_ON or KeyEvent.META_SHIFT_ON, "P", 'p'.code)!!),
+        )
+        assertEquals(
+            "\u001b[64;5u",
+            String(plain.encodeKey(KeyEvent.KEYCODE_2, false, KeyEvent.META_CTRL_ON or KeyEvent.META_SHIFT_ON, "@", '2'.code)!!),
+        )
 
         val application = terminal(10, 3, "\u001b[?1h")
         assertArrayEquals("\u001bOA".toByteArray(), application.encodeKey(KeyEvent.KEYCODE_DPAD_UP, false, 0, null))
+    }
+
+    @Test
+    fun kittyKeyboardProtocolEncodesModifiedPrintableKeys() {
+        val kitty = terminal(10, 3, "\u001b[>1u")
+        val ctrlShift = KeyEvent.META_CTRL_ON or KeyEvent.META_SHIFT_ON
+        assertEquals("p", String(kitty.encodeKey(KeyEvent.KEYCODE_P, false, 0, "p", 'p'.code)!!))
+        assertEquals("P", String(kitty.encodeKey(KeyEvent.KEYCODE_P, false, KeyEvent.META_SHIFT_ON, "P", 'p'.code)!!))
+        assertEquals("\u001b[112;5u", String(kitty.encodeKey(KeyEvent.KEYCODE_P, false, KeyEvent.META_CTRL_ON, "p", 'p'.code)!!))
+        assertEquals("\u001b[114;5u", String(kitty.encodeKey(KeyEvent.KEYCODE_R, false, KeyEvent.META_CTRL_ON, "r", 'r'.code)!!))
+        assertEquals("\u001b[98;5u", String(kitty.encodeKey(KeyEvent.KEYCODE_B, false, KeyEvent.META_CTRL_ON, "b", 'b'.code)!!))
+        assertEquals("\u001b[112;6u", String(kitty.encodeKey(KeyEvent.KEYCODE_P, false, ctrlShift, "P", 'p'.code)!!))
+        assertEquals("\u001b[102;6u", String(kitty.encodeKey(KeyEvent.KEYCODE_F, false, ctrlShift, "F", 'f'.code)!!))
+        assertEquals("\u001b[98;3u", String(kitty.encodeKey(KeyEvent.KEYCODE_B, false, KeyEvent.META_ALT_ON, "b", 'b'.code)!!))
+        assertEquals("\u001b[32;5u", String(kitty.encodeKey(KeyEvent.KEYCODE_SPACE, false, KeyEvent.META_CTRL_ON, " ", ' '.code)!!))
+
+        val alternates = terminal(10, 3, "\u001b[>5u")
+        assertEquals("\u001b[112:80;6u", String(alternates.encodeKey(KeyEvent.KEYCODE_P, false, ctrlShift, "P", 'p'.code)!!))
+        assertEquals("\u001b[50:64;6u", String(alternates.encodeKey(KeyEvent.KEYCODE_2, false, ctrlShift, "@", '2'.code)!!))
+        assertEquals("\u001b[1095::120;5u", String(alternates.encodeKey(KeyEvent.KEYCODE_X, false, KeyEvent.META_CTRL_ON, "ч", 'ч'.code)!!))
+
+        // Invalid or non-printable unshifted codepoints are ignored rather than emitted in CSI u.
+        for (invalid in intArrayOf(-1, 0x0a, 0x7f, 0xd800, 0x110000)) {
+            assertEquals("p", String(kitty.encodeKey(KeyEvent.KEYCODE_P, false, KeyEvent.META_CTRL_ON, "p", invalid)!!))
+        }
     }
 
     @Test

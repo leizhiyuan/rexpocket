@@ -218,9 +218,26 @@ class TerminalViewTest {
         assertEquals("\u001b[A\u001bOA", sent.toString())
     }
 
+    @Test
+    fun physicalCtrlShortcutsKeepModifiersUnderKittyKeyboardProtocol() {
+        feed("\u001b[>1u")
+        val ctrlP = key(android.view.KeyEvent.KEYCODE_P, android.view.KeyEvent.META_CTRL_ON)
+        val ctrlShiftP = key(
+            android.view.KeyEvent.KEYCODE_P,
+            android.view.KeyEvent.META_CTRL_ON or android.view.KeyEvent.META_SHIFT_ON,
+        )
+        onMain {
+            assertTrue(view.onKeyDown(android.view.KeyEvent.KEYCODE_P, ctrlP))
+            assertTrue(view.onKeyDown(android.view.KeyEvent.KEYCODE_P, ctrlShiftP))
+        }
+
+        assertEquals("\u001b[112;5u\u001b[112;6u", sent.toString())
+    }
+
     // ---- Gestures -----------------------------------------------------------------------
 
-    private fun key(code: Int) = android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, code)
+    private fun key(code: Int, meta: Int = 0) =
+        android.view.KeyEvent(0L, 0L, android.view.KeyEvent.ACTION_DOWN, code, 0, meta)
 
     private fun touch(action: Int, downTime: Long, x: Float, y: Float) {
         val event = MotionEvent.obtain(downTime, SystemClock.uptimeMillis(), action, x, y, 0)

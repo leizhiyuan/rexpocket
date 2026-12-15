@@ -663,7 +663,8 @@ static int android_key(int code, GhosttyKey *key) {
 }
 
 int rp_key(RpTerminal *t, int android_keycode, int repeat, int android_meta,
-           const char *utf8, size_t utf8_len, uint8_t *out, size_t capacity, size_t *len) {
+           const char *utf8, size_t utf8_len, uint32_t unshifted_codepoint,
+           uint8_t *out, size_t capacity, size_t *len) {
   *len = 0;
   GhosttyKey key;
   if (!android_key(android_keycode, &key)) return GHOSTTY_NO_VALUE;
@@ -690,6 +691,11 @@ int rp_key(RpTerminal *t, int android_keycode, int repeat, int android_meta,
     // The shift that made an uppercase letter or a symbol is part of the text, not of the chord.
     if (r == 0 && utf8_len && (mods & GHOSTTY_MODS_SHIFT)) r = ghostty_key_event_set_consumed_mods(event, GHOSTTY_MODS_SHIFT);
     if (r == 0) r = ghostty_key_event_set_utf8(event, utf8_len ? text : (GhosttyString){0});
+    if (r == 0 && unshifted_codepoint >= 0x20 && unshifted_codepoint != 0x7f &&
+        unshifted_codepoint <= 0x10ffff &&
+        (unshifted_codepoint < 0xd800 || unshifted_codepoint > 0xdfff)) {
+      r = ghostty_key_event_set_unshifted_codepoint(event, unshifted_codepoint);
+    }
     if (r == 0) r = ghostty_key_encoder_encode(encoder, event, out, capacity, len);
   }
   ghostty_key_event_free(event);

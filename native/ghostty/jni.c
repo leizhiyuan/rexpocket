@@ -433,7 +433,7 @@ JNIEXPORT jbyteArray JNICALL FN(nativeClick)(JNIEnv *env, jclass cls, jlong hand
 
 // Null when the key is not one the terminal encodes; empty when it encodes to nothing.
 JNIEXPORT jbyteArray JNICALL FN(nativeKey)(JNIEnv *env, jclass cls, jlong handle, jint keycode,
-                                           jboolean repeat, jint meta, jstring text) {
+                                           jboolean repeat, jint meta, jstring text, jint unshifted) {
   (void)cls;
   char utf8[16];
   size_t utf8_len = 0;
@@ -444,9 +444,10 @@ JNIEXPORT jbyteArray JNICALL FN(nativeKey)(JNIEnv *env, jclass cls, jlong handle
       utf8_len = (size_t)n;
     }
   }
+  uint32_t unshifted_codepoint = unshifted > 0 ? (uint32_t)unshifted : 0;
   uint8_t out[128];
   size_t len = 0;
-  if (rp_key(TERM(handle), keycode, repeat, meta, utf8, utf8_len, out, sizeof(out), &len) != 0) return NULL;
+  if (rp_key(TERM(handle), keycode, repeat, meta, utf8, utf8_len, unshifted_codepoint, out, sizeof(out), &len) != 0) return NULL;
   return to_bytes(env, out, len);
 }
 
