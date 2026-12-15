@@ -37,4 +37,14 @@ class QrDecoderTest {
     fun returnsNothingWhenThereIsNoCode() {
         assertNull(QrDecoder.decode(ByteArray(200 * 200) { 128.toByte() }, 200, 200))
     }
+
+    @Test
+    fun reusesOneDecoderAcrossFrames() {
+        val decoder = QrDecoder()
+        val (dark, w1, h1) = frame(url, 300, invert = false)
+        val (light, w2, h2) = frame("http://10.0.0.5:7297", 300, invert = true)
+        assertEquals(url, decoder.decode(dark, w1, h1))
+        assertNull(decoder.decode(ByteArray(200 * 200) { 128.toByte() }, 200, 200))
+        assertEquals("http://10.0.0.5:7297", decoder.decode(light, w2, h2))
+    }
 }

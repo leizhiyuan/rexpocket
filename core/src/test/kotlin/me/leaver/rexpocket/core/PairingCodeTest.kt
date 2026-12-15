@@ -18,11 +18,12 @@ class PairingCodeTest {
     }
 
     @Test
-    fun trimsTheCodeAndAllowsATrailingSlashAndAPort() {
+    fun trimsTheCodeAndStripsATrailingSlashAndKeepsAPort() {
         assertEquals(rexCode, PairingCode.address("  $rexCode\n"))
-        assertEquals("$rexCode/", PairingCode.address("$rexCode/"))
+        assertEquals(rexCode, PairingCode.address("$rexCode/"))
         assertEquals("http://10.0.0.5:7297", PairingCode.address("http://10.0.0.5:7297"))
         assertEquals("HTTPS://mac.tail1.ts.net", PairingCode.address("HTTPS://mac.tail1.ts.net"))
+        assertEquals("https://[fd7a:115c:a1e0::1]:7297", PairingCode.address("https://[fd7a:115c:a1e0::1]:7297/"))
     }
 
     @Test
@@ -38,5 +39,10 @@ class PairingCodeTest {
         assertNull(PairingCode.address("https://mac.tail1.ts.net two"))
         assertNull(PairingCode.address("https://mac.tail1.ts.net:99999"))
         assertNull(PairingCode.address("https://" + "a".repeat(300)))
+        assertNull(PairingCode.address("https://foo!bar\$baz"))
+        assertNull(PairingCode.address("https://."))
+        assertNull(PairingCode.address("https://-bad.ts.net"))
+        assertNull(PairingCode.address("https://a..b.ts.net"))
+        assertNull(PairingCode.address("https://[not-ipv6]"))
     }
 }
