@@ -29,6 +29,20 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 
+internal fun viewportHiddenTopPx(
+    frameRows: Int,
+    contentBottomRow: Int,
+    cellHeightPx: Float,
+    viewportHeightPx: Int,
+): Float {
+    if (frameRows <= 0 || contentBottomRow < 0 || cellHeightPx <= 0f || viewportHeightPx <= 0) return 0f
+    val gridHeight = frameRows * cellHeightPx
+    val maxOffset = (gridHeight - viewportHeightPx).coerceAtLeast(0f)
+    if (maxOffset <= 0f) return 0f
+    val contentBottomPx = (contentBottomRow + 1) * cellHeightPx
+    return (contentBottomPx - viewportHeightPx + cellHeightPx).coerceIn(0f, maxOffset)
+}
+
 /**
  * Draws a [TerminalSession]'s screen and turns touches and keys into what its program reads.
  *
@@ -66,6 +80,7 @@ internal class TerminalView(context: Context) : View(context) {
     fun setKeyboardVisible(visible: Boolean) {
         if (keyboardVisible == visible) return
         keyboardVisible = visible
+        if (!visible) fitGrid(immediate = false)
         invalidate()
     }
     var beforeTerminalGesture: (() -> Unit)? = null
@@ -257,17 +272,17 @@ internal class TerminalView(context: Context) : View(context) {
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         clearSelection()
-        fitGrid()
+        fitGrid(immediate = oldw <= 0 || oldh <= 0)
         postInvalidateOnAnimation()
     }
 
-    private fun fitGrid() {
+    private fun fitGrid(immediate: Boolean = true) {
         if (keyboardVisible) return
         val active = session ?: return
         if (width <= 0 || height <= 0) return
         val columns = max(1, floor(width / cellWidth).toInt())
         val rows = max(1, floor(height / cellHeight).toInt())
-        active.resize(columns, rows, cellWidth.roundToInt(), cellHeight.roundToInt())
+        active.resize(columns, rows, cellWidth.roundToInt(), cellHeight.roundToInt(), immediate = immediate)
     }
 
     private fun reportContentBounds(frame: TerminalFrame) {
@@ -282,13 +297,12 @@ internal class TerminalView(context: Context) : View(context) {
     }
 
     private fun hiddenTopPx(frame: TerminalFrame): Float {
-        if (!keyboardVisible) return 0f
-        val contentBottom = frame.contentBottomRow()
-        if (contentBottom < 0) return 0f
-        val gridHeight = frame.rows * cellHeight
-        val maxOffset = (gridHeight - height).coerceAtLeast(0f)
-        val contentBottomPx = (contentBottom + 1) * cellHeight
-        return (contentBottomPx - height + cellHeight).coerceIn(0f, maxOffset)
+        return viewportHiddenTopPx(
+            frameRows = frame.rows,
+            contentBottomRow = frame.contentBottomRow(),
+            cellHeightPx = cellHeight,
+            viewportHeightPx = height,
+        )
     }
 
     private fun currentFrame(): TerminalFrame? {

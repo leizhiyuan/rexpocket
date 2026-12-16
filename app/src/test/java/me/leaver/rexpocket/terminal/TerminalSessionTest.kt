@@ -264,6 +264,156 @@ class TerminalSessionTest {
         assertEquals("abcde", session.frameOf().rowText(0))
     }
 
+    private class ManualScheduler : TerminalSession.ResizeScheduler {
+        private var task: Runnable? = null
+
+        override fun schedule(task: Runnable, delayMs: Long) {
+            this.task = task
+        }
+
+        override fun cancel(task: Runnable) {
+            if (this.task === task) this.task = null
+        }
+
+        fun runPending() {
+            val current = task ?: return
+            task = null
+            current.run()
+        }
+
+        val hasPending: Boolean get() = task != null
+    }
+
+    @Test
+    fun transientShrinkAndRestoreDoesNotMutateLocalGridOrDesyncCursor() {
+        val scheduler = ManualScheduler()
+        val session = requireNotNull(TerminalSession.create(50, 40, scheduler)) { "no terminal" }
+        sessions += session
+        val resizes = mutableListOf<Pair<Int, Int>>()
+        session.transport = object : TerminalSession.Transport {
+            override fun sendInput(data: ByteArray) = Unit
+            override fun sendResize(columns: Int, rows: Int, widthPixels: Int, heightPixels: Int) {
+                resizes += columns to rows
+            }
+        }
+        // Establish initial settled 50x40 grid (as initial layout does).
+        session.resize(50, 40, 28, 60, immediate = true)
+        scheduler.runPending()
+        assertEquals(listOf(50 to 40), resizes)
+        resizes.clear()
+
+        // Fill 40 rows of primary-screen TUI output (like pi: editor + footer on bottom rows).
+        val lines = (0 until 34).map { "line-$it" } + listOf(
+            "-- Working --",
+            "INPUT_LINE",
+            "-------------",
+            "/repo (master)",
+            "stats-line",
+            "",
+        )
+        session.feedOutput((lines.joinToString("\r\n") + "\u001b[35;1H").toByteArray())
+        val before = session.frameOf()
+        assertEquals(34, before.cursorY)
+        assertEquals("-- Working --", before.rowText(34).trimEnd())
+        assertEquals("INPUT_LINE", before.rowText(35).trimEnd())
+        assertEquals("/repo (master)", before.rowText(37).trimEnd())
+
+        // Simulate a transient shrink-and-restore animation (e.g. 40 -> 37 -> 38 -> 39 -> 40)
+        // completing before the debounce settles: neither local Ghostty nor Rex may be resized.
+        session.resize(50, 37, 28, 60, immediate = false)
+        assertTrue(scheduler.hasPending)
+        assertEquals("local grid must not shrink mid-animation", 40, session.frameOf().rows)
+
+        session.resize(50, 38, 28, 60, immediate = false)
+        session.resize(50, 39, 28, 60, immediate = false)
+        session.resize(50, 40, 28, 60, immediate = false)
+        assertFalse("returning to current size cancels pending resize", scheduler.hasPending)
+        scheduler.runPending()
+
+        val after = session.frameOf()
+        assertEquals(40, after.rows)
+        assertEquals(34, after.cursorY)
+        assertEquals("-- Working --", after.rowText(34).trimEnd())
+        assertEquals("INPUT_LINE", after.rowText(35).trimEnd())
+        assertEquals("/repo (master)", after.rowText(37).trimEnd())
+        assertTrue("no redundant remote resize", resizes.isEmpty())
+    }
+
+    @Test
+    fun debouncedResizeAppliesLocalAndRemoteTogetherOnceSettled() {
+        val scheduler = ManualScheduler()
+        val session = requireNotNull(TerminalSession.create(50, 40, scheduler)) { "no terminal" }
+        sessions += session
+        val resizes = mutableListOf<Pair<Int, Int>>()
+        session.transport = object : TerminalSession.Transport {
+            override fun sendInput(data: ByteArray) = Unit
+            override fun sendResize(columns: Int, rows: Int, widthPixels: Int, heightPixels: Int) {
+                resizes += columns to rows
+            }
+        }
+        session.resize(50, 40, 28, 60, immediate = true)
+        scheduler.runPending()
+        resizes.clear()
+
+        // Genuine resize (e.g. rotation or split window) settles at 60x30.
+        session.resize(55, 35, 28, 60, immediate = false)
+        session.resize(60, 30, 28, 60, immediate = false)
+        assertEquals("still 50x40 before settle", 40, session.frameOf().rows)
+        assertTrue(resizes.isEmpty())
+
+        scheduler.runPending()
+
+        assertEquals(60, session.frameOf().columns)
+        assertEquals(30, session.frameOf().rows)
+        assertEquals(listOf(60 to 30), resizes)
+    }
+
+    @Test
+    fun sameSizeCallDoesNotCancelUnsentInitialRemoteResize() {
+        val scheduler = ManualScheduler()
+        val session = requireNotNull(TerminalSession.create(50, 40, scheduler)) { "no terminal" }
+        sessions += session
+        val resizes = mutableListOf<Pair<Int, Int>>()
+        session.transport = object : TerminalSession.Transport {
+            override fun sendInput(data: ByteArray) = Unit
+            override fun sendResize(columns: Int, rows: Int, widthPixels: Int, heightPixels: Int) {
+                resizes += columns to rows
+            }
+        }
+        // Initial immediate resize schedules a debounced remote send.
+        session.resize(50, 40, 28, 60, immediate = true)
+        assertTrue(scheduler.hasPending)
+
+        // A follow-up same-size fitGrid (immediate or debounced) before the send fires must keep it queued.
+        session.resize(50, 40, 28, 60, immediate = false)
+        session.resize(50, 40, 28, 60, immediate = true)
+        assertTrue(scheduler.hasPending)
+
+        scheduler.runPending()
+        assertEquals(listOf(50 to 40), resizes)
+    }
+
+    @Test
+    fun viewportHiddenTopPxScrollsOnlyWhenGridExceedsViewport() {
+        // Viewport matches full grid (40 rows * 60px = 2400px): no shift.
+        assertEquals(0f, viewportHiddenTopPx(frameRows = 40, contentBottomRow = 39, cellHeightPx = 60f, viewportHeightPx = 2400), 0.01f)
+
+        // Viewport shrunk while grid stayed at 40 rows (e.g. keyboard or key bar animation):
+        // shifts up so lowest content stays visible.
+        assertEquals(
+            1000f,
+            viewportHiddenTopPx(frameRows = 40, contentBottomRow = 39, cellHeightPx = 60f, viewportHeightPx = 1400),
+            0.01f,
+        )
+
+        // Prompt near the top stays visible with zero shift even when viewport is smaller.
+        assertEquals(
+            0f,
+            viewportHiddenTopPx(frameRows = 40, contentBottomRow = 2, cellHeightPx = 60f, viewportHeightPx = 1400),
+            0.01f,
+        )
+    }
+
     @Test
     fun keysAreEncodedInTheModesTheProgramSet() {
         val plain = terminal(10, 3)

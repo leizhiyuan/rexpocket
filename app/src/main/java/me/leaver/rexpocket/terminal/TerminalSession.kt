@@ -16,7 +16,24 @@ internal class TerminalSession private constructor(
     private val lock: Any = Any(),
     /** The snapshot whose scrollback is still being restored into this terminal, if any. */
     private var historyDecoder: SnapshotStream? = null,
+    private val scheduler: ResizeScheduler = MainResizeScheduler,
 ) {
+    /** Schedules debounced resize work; injectable for deterministic JVM unit tests. */
+    internal interface ResizeScheduler {
+        fun schedule(task: Runnable, delayMs: Long)
+        fun cancel(task: Runnable)
+    }
+
+    private object MainResizeScheduler : ResizeScheduler {
+        private val main by lazy { Handler(Looper.getMainLooper()) }
+        override fun schedule(task: Runnable, delayMs: Long) {
+            main.postDelayed(task, delayMs)
+        }
+
+        override fun cancel(task: Runnable) {
+            main.removeCallbacks(task)
+        }
+    }
     /** Where what the user types, and the size the pane was given, go: to Rex, not to a local process. */
     interface Transport {
         fun sendInput(data: ByteArray)
@@ -87,8 +104,8 @@ internal class TerminalSession private constructor(
     private var cached: TerminalFrame? = null
     private var cachedVersion = -1
 
-    private val main = Handler(Looper.getMainLooper())
     private var pendingResize: Runnable? = null
+    private var pendingResizeIsLocal = false
 
     private inline fun <T> withHandle(block: (Long) -> T): T? = synchronized(lock) { if (handle == 0L) null else block(handle) }
 
@@ -143,23 +160,38 @@ internal class TerminalSession private constructor(
     }
 
     /**
-     * Gives the terminal a grid. The emulator takes it at once, so what is drawn next fits; Rex is
-     * told after the size has held still for a moment, since a keyboard sliding in changes it on
-     * every frame.
+     * Gives the terminal a grid. The emulator takes it at once when [immediate] is true (e.g.
+     * initial layout or explicit font change), or after the size has held still for a moment when
+     * [immediate] is false — keeping transient layout animations (such as the key bar shrinking
+     * after the software keyboard closes) from mutating the local emulator and desyncing its rows
+     * and cursor from a remote program that never received a matching resize.
      *
      * A terminal restored through a snapshot's screen cannot be resized until its scrollback is in,
      * since the decoder is still writing pages into it: such a size waits, and is applied when the
      * history is done.
      */
-    fun resize(columns: Int, rows: Int, cellWidthPx: Int, cellHeightPx: Int) {
+    fun resize(columns: Int, rows: Int, cellWidthPx: Int, cellHeightPx: Int, immediate: Boolean = true) {
         if (columns <= 0 || rows <= 0) return
+        val next = PendingResize(columns, rows, cellWidthPx, cellHeightPx)
         val applied = synchronized(lock) {
             if (handle == 0L) return
-            val next = PendingResize(columns, rows, cellWidthPx, cellHeightPx)
             if (deferResize) {
                 deferredResize = next
                 return
             }
+            if (!immediate && this.columns > 0 && this.rows > 0) {
+                scheduleSettledResizeLocked(next)
+                return
+            }
+            // Only replace a debounced emulator resize; leave a pending remote send for the same
+            // grid intact so a no-op immediate fitGrid cannot cancel an unsent initial resize.
+            if (next.columns == this.columns && next.rows == this.rows &&
+                next.cellWidthPx == this.cellWidthPx && next.cellHeightPx == this.cellHeightPx
+            ) {
+                if (pendingResizeIsLocal) cancelPendingResizeLocked()
+                return
+            }
+            cancelPendingResizeLocked()
             applyResizeLocked(next)
         }
         if (applied != null) afterResize(applied)
@@ -189,6 +221,53 @@ internal class TerminalSession private constructor(
         scheduleResizeSend(applied)
     }
 
+    private fun cancelPendingResizeLocked() {
+        pendingResize?.let(scheduler::cancel)
+        pendingResize = null
+        pendingResizeIsLocal = false
+    }
+
+    /**
+     * Waits for [RESIZE_DEBOUNCE_MS] before resizing the local emulator and telling Rex together.
+     * If a transient animation shrinks and restores the view back to the current grid size within
+     * that window, neither the local emulator nor Rex is touched.
+     */
+    private fun scheduleSettledResizeLocked(next: PendingResize) {
+        if (next.columns == columns && next.rows == rows &&
+            next.cellWidthPx == cellWidthPx && next.cellHeightPx == cellHeightPx
+        ) {
+            if (pendingResizeIsLocal) cancelPendingResizeLocked()
+            return
+        }
+        cancelPendingResizeLocked()
+        lateinit var task: Runnable
+        task = Runnable {
+            val (applied, target) = synchronized(lock) {
+                if (pendingResize !== task || handle == 0L) return@synchronized (null to null)
+                pendingResize = null
+                pendingResizeIsLocal = false
+                if (deferResize) {
+                    deferredResize = next
+                    return@synchronized (null to null)
+                }
+                val applied = applyResizeLocked(next)
+                applied to if (applied != null) transport else null
+            }
+            if (applied != null) {
+                notifyChanged()
+                target?.sendResize(
+                    applied.columns,
+                    applied.rows,
+                    applied.cellWidthPx * applied.columns,
+                    applied.cellHeightPx * applied.rows,
+                )
+            }
+        }
+        pendingResize = task
+        pendingResizeIsLocal = true
+        scheduler.schedule(task, RESIZE_DEBOUNCE_MS)
+    }
+
     /** Tells Rex the new size, once it has held still for a moment: a keyboard changes it per frame. */
     private fun scheduleResizeSend(applied: PendingResize) {
         // Named, so a send already on the main thread's queue can tell whether [pendingResize] still
@@ -213,9 +292,9 @@ internal class TerminalSession private constructor(
             // [close] clears the queued send under [lock]: posting under it too keeps a send from
             // being queued after that clear, where it would outlive the session.
             if (handle == 0L) return
-            pendingResize?.let(main::removeCallbacks)
+            cancelPendingResizeLocked()
             pendingResize = send
-            main.postDelayed(send, RESIZE_DEBOUNCE_MS)
+            scheduler.schedule(send, RESIZE_DEBOUNCE_MS)
         }
     }
 
@@ -315,8 +394,7 @@ internal class TerminalSession private constructor(
         onChanged = null
         selection = null
         synchronized(lock) {
-            pendingResize?.let(main::removeCallbacks)
-            pendingResize = null
+            cancelPendingResizeLocked()
             // libghostty's snapshot.h lends the terminal to its decoder until the decoder is freed:
             // the pages still to be restored are written into it, so the decoder goes first.
             historyDecoder?.closeDecoderLocked()
@@ -334,8 +412,12 @@ internal class TerminalSession private constructor(
         private val EMPTY = ByteArray(0)
 
         /** An empty terminal, for a pane that has no snapshot to start from. */
-        fun create(columns: Int, rows: Int): TerminalSession? =
-            GhosttyVt.nativeCreate(columns, rows).takeIf { it != 0L }?.let { TerminalSession(it) }
+        fun create(
+            columns: Int,
+            rows: Int,
+            scheduler: ResizeScheduler = MainResizeScheduler,
+        ): TerminalSession? =
+            GhosttyVt.nativeCreate(columns, rows).takeIf { it != 0L }?.let { TerminalSession(it, scheduler = scheduler) }
 
         /**
          * The terminal a snapshot's decoder restored through the screen: its scrollback follows, and
