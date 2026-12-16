@@ -124,4 +124,51 @@ class KeyboardTest {
         assertTrue(keyBarShown(hardwareKeyboard = false, always = false))
         assertTrue(keyBarShown(hardwareKeyboard = false, always = true))
     }
+
+    @Test
+    fun `terminal grid stays frozen across keyboard and key bar transitions`() {
+        // Resting state with keyboard down and key bar idle: grid may fit.
+        assertFalse(
+            shouldFreezeTerminalGrid(
+                imeVisible = false,
+                imeBottomPx = 0,
+                composeOpen = false,
+                keyBarAnimating = false,
+                keyBarTemporary = false,
+            ),
+        )
+
+        // IME hiding: isImeVisible flipped false while imeBottomPx is still animating down.
+        assertTrue(
+            shouldFreezeTerminalGrid(
+                imeVisible = false,
+                imeBottomPx = 120,
+                composeOpen = false,
+                keyBarAnimating = false,
+                keyBarTemporary = false,
+            ),
+        )
+
+        // Key bar exit animation still shrinking after IME insets reached 0.
+        assertTrue(
+            shouldFreezeTerminalGrid(
+                imeVisible = false,
+                imeBottomPx = 0,
+                composeOpen = false,
+                keyBarAnimating = true,
+                keyBarTemporary = false,
+            ),
+        )
+
+        // Compose Input bar open without IME visible.
+        assertTrue(
+            shouldFreezeTerminalGrid(
+                imeVisible = false,
+                imeBottomPx = 0,
+                composeOpen = true,
+                keyBarAnimating = false,
+                keyBarTemporary = true,
+            ),
+        )
+    }
 }

@@ -60,7 +60,6 @@ internal class TerminalImeView(context: Context, private val flushInput: ((Strin
 
     fun showIme() {
         requestedUntil = SystemClock.uptimeMillis() + IME_REQUEST_TIMEOUT_MS
-        pane?.setKeyboardVisible(true)
         requestFocus()
         raise()
     }

@@ -28,6 +28,18 @@ internal fun rememberHardwareKeyboard(): Boolean {
 internal fun keyBarShown(hardwareKeyboard: Boolean, always: Boolean): Boolean = always || !hardwareKeyboard
 
 /**
+ * Whether transient bottom chrome (the software keyboard, its animation insets, Compose Input, or
+ * the key bar expanding/collapsing) is active and must hold the PTY grid steady.
+ */
+internal fun shouldFreezeTerminalGrid(
+    imeVisible: Boolean,
+    imeBottomPx: Int,
+    composeOpen: Boolean,
+    keyBarAnimating: Boolean,
+    keyBarTemporary: Boolean,
+): Boolean = imeVisible || imeBottomPx > 0 || composeOpen || keyBarAnimating || keyBarTemporary
+
+/**
  * How far the pane slides up while the keyboard covers it. The terminal is not resized for the
  * keyboard - the program would take that as a window change and redraw everything - so the pane is
  * moved instead: only as far as needed to keep the lowest row with content above the keyboard,

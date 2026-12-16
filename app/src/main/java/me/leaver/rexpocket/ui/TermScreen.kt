@@ -6,6 +6,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -330,6 +331,17 @@ internal fun TermScreen(
     var bottomPx by remember { mutableIntStateOf(0) }
     val shown = focused?.id
     val density = LocalDensity.current
+    val showKeyBar = dock && (imeUp || composeOpen || keyBarWithKeyboard)
+    val keyBarTransition = remember { MutableTransitionState(showKeyBar) }
+    keyBarTransition.targetState = showKeyBar
+    val imeBottomPx = WindowInsets.ime.getBottom(density)
+    val freezeGrid = shouldFreezeTerminalGrid(
+        imeVisible = imeUp,
+        imeBottomPx = imeBottomPx,
+        composeOpen = composeOpen,
+        keyBarAnimating = !keyBarTransition.isIdle,
+        keyBarTemporary = showKeyBar && !keyBarWithKeyboard,
+    )
 
     Box(Modifier.fillMaxSize().background(Colors.terminal).statusBarsPadding().navigationBarsPadding()) {
         Column(
@@ -367,7 +379,7 @@ internal fun TermScreen(
                         onSession = { termSession = it },
                         onKeyboard = { keyboard = it },
                         hardwareKeyboard = hardwareKeys,
-                        keyboardVisible = imeUp,
+                        keyboardVisible = freezeGrid,
                         // A horizontal swipe on the pane moves to the pane beside it, as the dots
                         // under it say there is one.
                         onSwipe = { forward ->
@@ -401,7 +413,6 @@ internal fun TermScreen(
         // keyboard can lift this stack without the terminal ever changing shape.
         // Aligned with Rex iOS: the key bar hides when the soft keyboard is closed to maximize
         // reading space, unless Compose Input is open or "Always shown" is enabled in Settings.
-        val showKeyBar = dock && (imeUp || composeOpen || keyBarWithKeyboard)
         val composeTarget = if (view != null && tab != null) tabTitle(view, tab, state).text else stringResource(R.string.app_name)
         Box(Modifier.align(Alignment.BottomCenter).imePadding()) {
             Column(Modifier.onSizeChanged { bottomPx = it.height }) {
@@ -474,7 +485,7 @@ internal fun TermScreen(
                     }
                 }
                 AnimatedVisibility(
-                    visible = showKeyBar,
+                    visibleState = keyBarTransition,
                     enter = fadeIn(tween(140)) + expandVertically(tween(160)),
                     exit = fadeOut(tween(120)) + shrinkVertically(tween(140)),
                 ) {
