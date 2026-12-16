@@ -214,8 +214,8 @@ Ghostty revision pinned in [native/ghostty/source.json](native/ghostty/source.js
 [tools/build-ghostty.py](tools/build-ghostty.py), which Gradle runs; the first build downloads Zig
 and the Ghostty source, checked against their pinned checksums. To move to a newer Ghostty, change
 the revision and checksum there. `app/libs/tailnet.aar` - the Go module in `tailnet/`, around
-`tailscale.com` at the version its `go.mod` pins - is checked in; to build it again, run
-[tools/build-tailnet.sh](tools/build-tailnet.sh). The integration
+`tailscale.com` at the version its `go.mod` pins - is not checked in: Gradle builds it with
+[tools/build-tailnet.sh](tools/build-tailnet.sh), so a build needs Go. The integration
 tests in `core` run against a Rex on `127.0.0.1:7297` (set `REX_TEST_HOST` / `REX_TEST_PORT`) and
 are skipped without one. The SSH test runs only when `REX_SSH_HOST` and `REX_SSH_USER` name a
 machine and `REX_SSH_KEY` or `REX_SSH_PASSWORD` gives a credential; `REX_SSH_PORT`,

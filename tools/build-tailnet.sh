@@ -1,5 +1,6 @@
 #!/bin/sh
-# Builds app/libs/tailnet.aar: the official tailscale.com tsnet library, wrapped by tailnet/ for the
+# Builds app/libs/tailnet.aar, which is not tracked: Gradle runs this script before every build
+# (see buildTailnet in app/build.gradle.kts). The official tailscale.com tsnet library, wrapped by tailnet/ for the
 # app, arm64-v8a only.
 #
 # The app runs its own Tailscale node through it, so it can reach tailnet names such as
@@ -8,16 +9,20 @@
 # same library.
 #
 # Requires: Go (go.mod's toolchain is fetched when GOTOOLCHAIN allows it), JDK 17, an Android NDK
-# and the Android SDK. gomobile is installed into GOBIN by this script.
+# and the Android SDK. gomobile is installed into GOBIN by this script. ANDROID_NDK_HOME defaults
+# to the newest NDK in the SDK.
 #
-#   ANDROID_HOME=/path/to/sdk ANDROID_NDK_HOME=/path/to/ndk JAVA_HOME=/path/to/jdk17 \
-#       tools/build-tailnet.sh
+#   ANDROID_HOME=/path/to/sdk JAVA_HOME=/path/to/jdk17 tools/build-tailnet.sh
 set -eu
 
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 
 : "${ANDROID_HOME:?set ANDROID_HOME}"
-: "${ANDROID_NDK_HOME:?set ANDROID_NDK_HOME}"
+if [ -z "${ANDROID_NDK_HOME:-}" ]; then
+    ANDROID_NDK_HOME=$(ls -d "$ANDROID_HOME"/ndk/*/ 2>/dev/null | sort -V | tail -n 1)
+    : "${ANDROID_NDK_HOME:?no NDK in \$ANDROID_HOME/ndk; install one or set ANDROID_NDK_HOME}"
+    export ANDROID_NDK_HOME
+fi
 : "${JAVA_HOME:?set JAVA_HOME to a JDK 17}"
 
 cd "$ROOT/tailnet"

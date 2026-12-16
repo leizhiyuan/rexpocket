@@ -104,6 +104,23 @@ val buildGhostty by tasks.registering(Exec::class) {
 }
 tasks.named("preBuild") { dependsOn(buildGhostty) }
 
+// The tsnet library behind the tailnet/ Go module, built from the versions its go.mod pins by
+// tools/build-tailnet.sh. The AAR lands in libs, which is not tracked.
+val buildTailnet by tasks.registering(Exec::class) {
+    group = "build"
+    description = "Builds libs/tailnet.aar from the tailnet/ Go module."
+    commandLine("sh", rootProject.file("tools/build-tailnet.sh").absolutePath)
+    // ANDROID_HOME may be set only in local.properties, which the script cannot read.
+    if (System.getenv("ANDROID_HOME") == null) {
+        localProperties.getProperty("sdk.dir")?.let { environment("ANDROID_HOME", it) }
+    }
+    environment("JAVA_HOME", System.getProperty("java.home"))
+    inputs.files(fileTree(rootProject.file("tailnet")) { exclude("**/*_test.go") })
+    inputs.files(rootProject.file("tools/build-tailnet.sh"), rootProject.file("tools/check-16kb.sh"))
+    outputs.file(layout.projectDirectory.file("libs/tailnet.aar"))
+}
+tasks.named("preBuild") { dependsOn(buildTailnet) }
+
 // The same sources built for this computer: the JVM unit tests load it to run the real libghostty-vt.
 val hostLibraryDir = rootProject.file("native/.build/host")
 val buildGhosttyHost by tasks.registering(Exec::class) {

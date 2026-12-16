@@ -13,6 +13,9 @@ captures/
 native/.build/
 app/src/main/jniLibs/
 
+# Built by tools/build-tailnet.sh
+app/libs/
+
 # Release signing key: never committed, see app/build.gradle.kts
 *.keystore
 *.jks
