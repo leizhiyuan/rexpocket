@@ -58,7 +58,6 @@ private enum class SettingsPage {
     Root,
     General,
     RemoteHosts,
-    Appearance,
     Themes,
     Terminal,
     Keyboard,
@@ -122,12 +121,14 @@ internal fun SettingsSheet(
     }
     val switchedToStable = stringResource(R.string.update_channel_switched_stable)
     val switchedToPreview = stringResource(R.string.update_channel_switched_preview)
+    val themeDetail =
+        if (terminalThemePreset == TerminalThemePreset.Auto) stringResource(designMode.label)
+        else stringResource(terminalThemePreset.label)
 
     val pageTitle = when (page) {
         SettingsPage.Root -> stringResource(R.string.settings)
         SettingsPage.General -> stringResource(R.string.settings_group_general)
         SettingsPage.RemoteHosts -> stringResource(R.string.settings_remote_hosts)
-        SettingsPage.Appearance -> stringResource(R.string.settings_design)
         SettingsPage.Themes -> stringResource(R.string.settings_themes)
         SettingsPage.Terminal -> stringResource(R.string.settings_group_terminal)
         SettingsPage.Keyboard -> stringResource(R.string.settings_keyboard)
@@ -209,24 +210,13 @@ internal fun SettingsSheet(
                         )
                     }
                 }
-                val designLabel = stringResource(R.string.settings_design)
-                if (designLabel.lowercase().contains(query)) {
-                    add {
-                        CategoryNavRow(
-                            label = designLabel,
-                            icon = R.drawable.ic_contrast,
-                            detail = stringResource(designMode.label),
-                            onClick = { page = SettingsPage.Appearance; search = "" },
-                        )
-                    }
-                }
                 val themesLabel = stringResource(R.string.settings_themes)
                 if (themesLabel.lowercase().contains(query)) {
                     add {
                         CategoryNavRow(
                             label = themesLabel,
                             icon = R.drawable.ic_palette,
-                            detail = stringResource(terminalThemePreset.label),
+                            detail = themeDetail,
                             onClick = { page = SettingsPage.Themes; search = "" },
                         )
                     }
@@ -320,15 +310,9 @@ internal fun SettingsSheet(
                     }
                     Group {
                         CategoryNavRow(
-                            label = stringResource(R.string.settings_design),
-                            icon = R.drawable.ic_contrast,
-                            detail = stringResource(designMode.label),
-                            onClick = { page = SettingsPage.Appearance },
-                        )
-                        CategoryNavRow(
                             label = stringResource(R.string.settings_themes),
                             icon = R.drawable.ic_palette,
-                            detail = stringResource(terminalThemePreset.label),
+                            detail = themeDetail,
                             onClick = { page = SettingsPage.Themes },
                         )
                     }
@@ -416,23 +400,24 @@ internal fun SettingsSheet(
                     }
                 }
 
-                SettingsPage.Appearance -> {
-                    Group(icons = false) {
-                        for (option in DesignMode.entries) {
-                            SheetItem(
-                                label = stringResource(option.label),
-                                marked = option == designMode,
-                                keepOpen = true,
-                                onClick = { onDesignMode(option) },
-                            )
-                        }
-                    }
-                }
 
                 SettingsPage.Themes -> {
                     Group {
+                        for (option in DesignMode.entries) {
+                            SheetItem(
+                                label = stringResource(option.label),
+                                marked = terminalThemePreset == TerminalThemePreset.Auto &&
+                                    option == designMode,
+                                keepOpen = true,
+                                icon = option.mark,
+                                onClick = {
+                                    onDesignMode(option)
+                                    onTerminalThemePreset(TerminalThemePreset.Auto)
+                                },
+                            )
+                        }
                         for (preset in TerminalThemePreset.entries) {
-                            val swatch = preset.colors(Colors.isDark)
+                            if (preset == TerminalThemePreset.Auto) continue
                             SheetItem(
                                 label = stringResource(preset.label),
                                 marked = preset == terminalThemePreset,
@@ -687,6 +672,13 @@ private val DesignMode.label: Int
         DesignMode.System -> R.string.design_system
         DesignMode.Light -> R.string.design_light
         DesignMode.Dark -> R.string.design_dark
+    }
+
+private val DesignMode.mark: Int
+    get() = when (this) {
+        DesignMode.System -> R.drawable.ic_brightness_auto
+        DesignMode.Light -> R.drawable.ic_light_mode
+        DesignMode.Dark -> R.drawable.ic_dark_mode
     }
 
 private val TerminalThemePreset.label: Int
