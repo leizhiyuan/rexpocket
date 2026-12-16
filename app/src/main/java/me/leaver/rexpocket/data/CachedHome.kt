@@ -19,7 +19,7 @@ internal data class CachedHome(
         val next = buildMap {
             for (session in state.sessions) {
                 val id = session.id
-                val view = if (state.canOpenSession(id)) state.views[id] else views[id]
+                val view = if (state.hasFreshView(id)) state.views[id]?.toCached(session.label) else views[id]
                 if (view != null) put(id, view)
             }
         }
@@ -43,6 +43,22 @@ internal data class CachedHome(
     }.toString()
 
     companion object {
+        private fun SessionView.toCached(label: String): SessionView = SessionView(
+            revision = 0,
+            sessionId = sessionId,
+            label = label,
+            activeWindowId = null,
+            windows = windows.map { tab ->
+                WindowInfo(
+                    id = tab.id,
+                    label = tab.label,
+                    focusedBlockId = null,
+                    zoomedBlockId = null,
+                    blocks = tab.blocks.map { BlockInfo(it.id, "", null, null, null) },
+                )
+            },
+        )
+
         fun decode(raw: String): CachedHome {
             val array = runCatching { JSONArray(raw) }.getOrNull() ?: return CachedHome()
             val sessions = mutableListOf<ListedSession>()
@@ -56,9 +72,15 @@ internal data class CachedHome(
                 val windows = buildList {
                     for (j in 0 until tabs.length()) {
                         val tab = tabs.optJSONObject(j) ?: continue
+                        val tabId = tab.optString("id").takeIf { it.isNotBlank() } ?: continue
                         val panes = tab.optJSONArray("panes") ?: continue
-                        val blocks = List(panes.length()) { BlockInfo(panes.optString(it), "", null, null, null) }
-                        add(WindowInfo(tab.optString("id"), tab.optString("label"), null, null, blocks))
+                        val blocks = buildList {
+                            for (k in 0 until panes.length()) {
+                                val paneId = panes.optString(k).takeIf { it.isNotBlank() } ?: continue
+                                add(BlockInfo(paneId, "", null, null, null))
+                            }
+                        }
+                        add(WindowInfo(tabId, tab.optString("label"), null, null, blocks))
                     }
                 }
                 views[id] = SessionView(0, id, label, null, windows)

@@ -80,6 +80,8 @@ internal fun TerminalPane(
     keyboardVisible: Boolean = false,
     /** True while a keyboard other than the screen's is attached: the pane keeps the focus then. */
     hardwareKeyboard: Boolean = false,
+    /** Opt-in: clears IME_FLAG_NO_PERSONALIZED_LEARNING so Gboard offers dictation. */
+    voiceTyping: Boolean = false,
     /** A horizontal swipe across the pane: forward means towards the next pane. */
     onSwipe: ((forward: Boolean) -> Unit)? = null,
     /** Reported when the lowest visible row with content or the cell height changes. */
@@ -152,7 +154,7 @@ internal fun TerminalPane(
         TerminalImeView(context) { pending ->
             if (pending.isNotEmpty()) input.post(pending.toByteArray(Charsets.UTF_8))
             input.flush()
-        }
+        }.apply { setVoiceTyping(voiceTyping) }
     }
     val pane = remember(context) {
         TerminalView(context).also { view ->
@@ -184,7 +186,11 @@ internal fun TerminalPane(
     // Published before the terminal view exists, so the key row can raise the keyboard at once.
     LaunchedEffect(keyboard) { currentKeyboard.value(keyboard) }
     Box(modifier) {
-        AndroidView(factory = { keyboard }, modifier = Modifier.fillMaxSize())
+        AndroidView(
+            factory = { keyboard },
+            modifier = Modifier.fillMaxSize(),
+            update = { it.setVoiceTyping(voiceTyping) },
+        )
         AndroidView(
             factory = { pane },
             // The view fills its whole canvas; Compose hosts Android views without clipping.

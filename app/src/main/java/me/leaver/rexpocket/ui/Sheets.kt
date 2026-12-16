@@ -36,6 +36,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
+import me.leaver.rexpocket.core.Phase
 import me.leaver.rexpocket.core.PocketState
 import me.leaver.rexpocket.terminal.TerminalLink
 import me.leaver.rexpocket.R
@@ -62,7 +63,7 @@ internal fun SessionSheet(
                 SheetItem(
                     label = session.label,
                     detail = tabs?.let { pluralStringResource(R.plurals.session_window_count, it, it) },
-                    enabled = state.canOpenSession(session.id),
+                    enabled = state.phase == Phase.Live,
                     marked = active,
                 ) { onOpen(session.id) }
             }

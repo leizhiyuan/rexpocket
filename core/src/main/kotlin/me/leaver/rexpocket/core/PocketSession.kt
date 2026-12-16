@@ -88,7 +88,8 @@ data class PocketState(
     /** Open `rex.ui` prompts waiting for an answer from this or another connected Rex app. */
     val pendingPrompts: List<ServerPrompt> = emptyList(),
 ) {
-    fun canOpenSession(id: String): Boolean = phase == Phase.Live && id in viewsRefreshed
+    /** True once the current live connection has confirmed this session's tab/pane view. */
+    fun hasFreshView(id: String): Boolean = phase == Phase.Live && id in viewsRefreshed
 
     val workingDirectory: WorkingDirectory? get() = view?.focusedBlock()?.id?.let { directories[it] }
     val pwd: String? get() = workingDirectory?.path

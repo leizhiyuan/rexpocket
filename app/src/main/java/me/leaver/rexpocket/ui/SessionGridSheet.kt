@@ -17,8 +17,9 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -62,6 +63,7 @@ import me.leaver.rexpocket.core.WindowInfo
  * a 2-column grid of terminal-themed tab preview cards, with a bottom host/session pill and
  * session page dots for jumping directly between sessions.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun SessionGridSheet(
     state: PocketState,
@@ -177,7 +179,7 @@ internal fun SessionGridSheet(
                                     val idx = list.indexOfFirst { it.id == currentSessionId }
                                     if (idx >= 0) {
                                         val next = if (dragTotal < 0f) idx + 1 else idx - 1
-                                        if (next in list.indices && currentState.canOpenSession(list[next].id)) {
+                                        if (next in list.indices && currentState.phase == Phase.Live) {
                                             haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                             currentOpenSession(list[next].id)
                                         }
@@ -229,21 +231,12 @@ internal fun SessionGridSheet(
                     .padding(horizontal = 16.dp, vertical = 14.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                BoxWithConstraints(contentAlignment = Alignment.Center) {
-                    if (maxWidth < 120.dp + 160.dp * LocalDensity.current.fontScale) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            HostSelector(hostLabel, onOpenSessionsList)
-                            NewSessionButton(state.phase == Phase.Live, onNewSession)
-                        }
-                    } else {
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            HostSelector(hostLabel, onOpenSessionsList, Modifier.weight(1f, fill = false))
-                            NewSessionButton(state.phase == Phase.Live, onNewSession)
-                        }
-                    }
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    HostSelector(hostLabel, onOpenSessionsList, Modifier.align(Alignment.CenterVertically))
+                    NewSessionButton(state.phase == Phase.Live, onNewSession, Modifier.align(Alignment.CenterVertically))
                 }
                 Spacer(Modifier.height(8.dp))
                 Text(
@@ -267,7 +260,7 @@ internal fun SessionGridSheet(
                                     .size(if (current) 8.dp else 6.dp)
                                     .clip(CircleShape)
                                     .background(if (current) Colors.ink else Colors.muted.copy(alpha = 0.45f))
-                                    .clickable(enabled = !current && state.canOpenSession(session.id)) { onOpenSession(session.id) },
+                                    .clickable(enabled = !current && state.phase == Phase.Live) { onOpenSession(session.id) },
                             )
                         }
                     }
