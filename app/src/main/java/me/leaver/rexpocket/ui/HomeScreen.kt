@@ -6,6 +6,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -48,6 +49,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -60,6 +62,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.flow.filterIsInstance
 import me.leaver.rexpocket.R
@@ -213,7 +216,9 @@ internal fun HomeScreen(
             if (searchOpen) {
                 SearchBar(query = query, focus = focus, onQuery = { query = it }, onClose = closeSearch)
             }
-            Box(Modifier.weight(1f)) {
+            BoxWithConstraints(Modifier.weight(1f)) {
+                // Leave room for the host name, status and trailing menu at large font sizes.
+                val stackAction = maxWidth - PAGE * 2 < KEY_TEXT + 48.dp + 230.dp * LocalDensity.current.fontScale
                 LazyColumn(
                     Modifier.fillMaxSize(),
                     state = listState,
@@ -248,6 +253,9 @@ internal fun HomeScreen(
                                         onConnect(host)
                                     }
                                 },
+                                stackAction = stackAction,
+                                canCreate = opening?.isCreate != true,
+                                onNewSession = { onNewSession(host) },
                                 onMenu = { onBrowse(); menuHost = host },
                             )
                             if (connected) HostStatus(state, tailnetPaths[host.id],
@@ -388,9 +396,9 @@ internal fun HomeScreen(
 
 /** The fold's chevron: down while open, turned to point right while folded. */
 @Composable
-private fun FoldChevron(expanded: Boolean) {
+private fun FoldChevron(expanded: Boolean, size: Dp = 48.dp) {
     val turn by animateFloatAsState(if (expanded) 0f else -90f, label = "fold")
-    Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
+    Box(Modifier.size(size), contentAlignment = Alignment.Center) {
         Glyph(R.drawable.ic_expand, Colors.muted, Modifier.rotate(turn))
     }
 }
@@ -408,6 +416,9 @@ private fun HostHeader(
     sessionCount: Int,
     expanded: Boolean,
     onToggle: () -> Unit,
+    stackAction: Boolean,
+    canCreate: Boolean,
+    onNewSession: () -> Unit,
     onMenu: () -> Unit,
 ) {
     val folded = stringResource(R.string.state_folded)
@@ -418,7 +429,12 @@ private fun HostHeader(
             .padding(start = KEY_MARK),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Glyph(R.drawable.ic_host, if (live) Colors.ink else Colors.muted, size = 24.dp)
+        // Use the leading slot for the fold affordance so the host name stays readable.
+        if (live) {
+            FoldChevron(expanded, size = 24.dp)
+        } else {
+            Glyph(R.drawable.ic_host, Colors.muted, size = 24.dp)
+        }
         Spacer(Modifier.width(KEY_TEXT - KEY_MARK - 24.dp))
         Column(Modifier.weight(1f).padding(vertical = 10.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -444,10 +460,10 @@ private fun HostHeader(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
+            if (stackAction) NewSessionButton(canCreate, onNewSession)
         }
+        if (!stackAction) NewSessionButton(canCreate, onNewSession)
         RoundButton(R.drawable.ic_more, stringResource(R.string.action_more), onMenu, tint = Colors.muted, size = 48.dp)
-        // Without this a folded host looks like a host with nothing in it: same header, no rows.
-        if (live) FoldChevron(expanded) else Spacer(Modifier.width(KEY_MARK))
     }
 }
 
