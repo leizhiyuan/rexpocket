@@ -185,6 +185,30 @@ internal fun rememberSettledProblem(phase: Phase, problem: Problem?): Problem? {
     return settled
 }
 
+/** Whether transitioning from [displayed] to [actual] should wait briefly before showing in chrome. */
+internal fun shouldDelayPhaseDisplay(displayed: Phase, actual: Phase): Boolean =
+    displayed == Phase.Live && actual == Phase.Reconnecting
+
+/**
+ * Keeps a brief reconnect quiet in chrome: a drop that recovers within [RECONNECT_QUIET_MS]
+ * should not flash "Reconnecting…" or amber status chrome on screen.
+ */
+@Composable
+internal fun rememberSettledPhase(phase: Phase): Phase {
+    var settled by remember { mutableStateOf(phase) }
+    LaunchedEffect(phase) {
+        if (shouldDelayPhaseDisplay(settled, phase)) {
+            delay(RECONNECT_QUIET_MS)
+            settled = phase
+        } else {
+            settled = phase
+        }
+    }
+    return settled
+}
+
+private const val RECONNECT_QUIET_MS = 1_500L
+
 /** What went wrong, in the app's words; Rex's own message only where it says something specific. */
 @Composable
 internal fun problemText(problem: Problem, endpoint: String): String = when (problem.trouble) {

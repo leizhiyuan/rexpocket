@@ -249,6 +249,9 @@
     <string name="alerts_title">Background alerts</string>
     <string name="alerts_on">On</string>
     <string name="alerts_off">Off</string>
+    <string name="alerts_battery_title">Background battery</string>
+    <string name="alerts_battery_unrestricted">Unrestricted</string>
+    <string name="alerts_battery_restricted">Restricted</string>
     <string name="alerts_blocked">Notifications are off for RexPocket</string>
     <string name="alerts_channel_watch">Watching in the background</string>
     <string name="alerts_channel_watch_body">The quiet notification that keeps RexPocket connected while it is in the background.</string>

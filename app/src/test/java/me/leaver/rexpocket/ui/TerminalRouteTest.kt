@@ -157,4 +157,24 @@ class TerminalRouteTest {
         val state = PocketState(phase = Phase.Reconnecting, activeSessionId = null, view = null)
         assertFalse(shouldLeaveTerminal(state))
     }
+
+    @Test
+    fun `home keeps existing views visible during reconnect but not when disconnected`() {
+        val v = view("session:1", listOf("block:1"))
+        assertTrue(shouldShowHostViews(PocketState(phase = Phase.Live)))
+        assertTrue(shouldShowHostViews(PocketState(phase = Phase.Reconnecting, views = mapOf("session:1" to v))))
+        assertFalse(shouldShowHostViews(PocketState(phase = Phase.Reconnecting, views = emptyMap())))
+        assertFalse(shouldShowHostViews(PocketState(phase = Phase.Connecting, views = mapOf("session:1" to v))))
+        assertFalse(shouldShowHostViews(PocketState(phase = Phase.Idle, views = mapOf("session:1" to v))))
+        assertFalse(shouldShowHostViews(PocketState(phase = Phase.Failed, views = mapOf("session:1" to v))))
+    }
+
+    @Test
+    fun `only live to reconnecting transitions delay chrome display`() {
+        assertTrue(shouldDelayPhaseDisplay(Phase.Live, Phase.Reconnecting))
+        assertFalse(shouldDelayPhaseDisplay(Phase.Connecting, Phase.Reconnecting))
+        assertFalse(shouldDelayPhaseDisplay(Phase.Live, Phase.Failed))
+        assertFalse(shouldDelayPhaseDisplay(Phase.Reconnecting, Phase.Live))
+        assertFalse(shouldDelayPhaseDisplay(Phase.Idle, Phase.Connecting))
+    }
 }

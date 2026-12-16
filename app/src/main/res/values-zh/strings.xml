@@ -246,6 +246,9 @@
     <string name="alerts_title">后台提醒</string>
     <string name="alerts_on">已开启</string>
     <string name="alerts_off">已关闭</string>
+    <string name="alerts_battery_title">后台省电策略</string>
+    <string name="alerts_battery_unrestricted">无限制</string>
+    <string name="alerts_battery_restricted">受限制</string>
     <string name="alerts_blocked">RexPocket 的通知已被关闭</string>
     <string name="alerts_channel_watch">后台监听</string>
     <string name="alerts_channel_watch_body">RexPocket 在后台保持连接时显示的静默通知。</string>

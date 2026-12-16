@@ -114,7 +114,12 @@ import me.leaver.rexpocket.core.toProblem
  * that failed shows for a few seconds and goes, or goes when tapped, so it never outlives its cause.
  */
 @Composable
-internal fun TermBanner(state: PocketState, onRetry: () -> Unit, onDismiss: (Long) -> Unit) {
+internal fun TermBanner(
+    state: PocketState,
+    onRetry: () -> Unit,
+    onDismiss: (Long) -> Unit,
+    modifier: Modifier = Modifier,
+) {
     val problem = rememberSettledProblem(state.phase, state.problem.takeIf { state.phase != Phase.Live })
     val notice = state.notice
     LaunchedEffect(notice?.id) {
@@ -129,10 +134,17 @@ internal fun TermBanner(state: PocketState, onRetry: () -> Unit, onDismiss: (Lon
         else -> return
     }
     Row(
-        Modifier.fillMaxWidth().clickable(onClick = action).padding(horizontal = 16.dp, vertical = 4.dp),
+        modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp)
+            .padding(top = 8.dp)
+            .floating(RoundedCornerShape(Radius.card))
+            .clickable(onClick = action)
+            .padding(horizontal = 12.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(text, color = Colors.danger, fontSize = TextStyles.label, modifier = Modifier.weight(1f))
+        Spacer(Modifier.width(8.dp))
         Text(
             stringResource(if (problem != null) R.string.action_retry_now else R.string.action_dismiss),
             color = if (problem != null) Colors.accent else Colors.muted,
@@ -183,6 +195,9 @@ internal fun TermScreen(
     embedded: Boolean = false,
     /** Display label of the host this terminal belongs to, shown in the session grid switcher. */
     hostLabel: String? = null,
+    /** Fallback session/pane IDs so a brief reconnect with a null view never disposes TerminalPane. */
+    targetSessionId: String? = null,
+    targetBlockId: String? = null,
     /** True just after the shown pane changed: draw where the pane sits in its tab for a moment. */
     paneHint: Boolean = false,
     /** Opens the app settings sheet directly from the terminal overflow menu or command palette. */
@@ -328,7 +343,8 @@ internal fun TermScreen(
     val hardwareKeys = rememberHardwareKeyboard()
     val dock = keyBarShown(hardwareKeys, keyBarWithKeyboard)
     var bottomPx by remember { mutableIntStateOf(0) }
-    val shown = focused?.id
+    val activeSessionId = view?.sessionId ?: targetSessionId
+    val shown = focused?.id ?: targetBlockId
     val density = LocalDensity.current
 
     Box(Modifier.fillMaxSize().background(Colors.terminal).statusBarsPadding().navigationBarsPadding()) {
@@ -347,11 +363,10 @@ internal fun TermScreen(
                 onNavigate = { if (view != null) sheet = Sheet.Navigator },
                 onMore = { sheet = Sheet.Actions },
             )
-            TermBanner(state, onRetry = onRetry, onDismiss = onDismissNotice)
             // The pane sits on its own paper: white in the day, the page at night, edge to edge, the
-            // way a terminal fills the screen.
+            // way a terminal fills the screen. Banners float over it so they never resize the PTY.
             Box(Modifier.weight(1f).fillMaxWidth().background(Colors.terminal).clipToBounds()) {
-                key(view?.sessionId, shown) {
+                key(activeSessionId, shown) {
                     TerminalPane(
                         blockId = shown.orEmpty(),
                         feeds = watchPane,
@@ -359,7 +374,7 @@ internal fun TermScreen(
                         terminalTypeface = terminalTypeface,
                         onFont = onFont,
                         onInput = { bytes ->
-                            if (view != null && shown != null) onAct { writeBytesTo(view.sessionId, shown, bytes) }
+                            if (activeSessionId != null && shown != null) onAct { writeBytesTo(activeSessionId, shown, bytes) }
                         },
                         onTyped = ::typed,
                         onLink = { link = it },
@@ -383,11 +398,16 @@ internal fun TermScreen(
                             .padding(horizontal = 3.dp, vertical = 2.dp),
                     )
                 }
-                OtherHolderNotice(
-                    visible = state.phase == Phase.Live && !state.owning,
-                    onClick = { onAct { takeOver() } },
-                    modifier = Modifier.align(Alignment.TopCenter),
-                )
+                Column(
+                    Modifier.align(Alignment.TopCenter).fillMaxWidth(),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    TermBanner(state, onRetry = onRetry, onDismiss = onDismissNotice)
+                    OtherHolderNotice(
+                        visible = state.phase == Phase.Live && !state.owning,
+                        onClick = { onAct { takeOver() } },
+                    )
+                }
                 PaneLayoutHint(
                     placements = tab?.placements.orEmpty(),
                     shown = shown,
@@ -944,10 +964,11 @@ private fun SessionTopBar(
                     }
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Dot(status?.let { statusTint(it) } ?: phaseTint(state.phase), 6.dp)
+                    val displayPhase = rememberSettledPhase(state.phase)
+                    Dot(status?.let { statusTint(it) } ?: phaseTint(displayPhase), 6.dp)
                     Spacer(Modifier.width(6.dp))
                     Text(
-                        view?.label ?: phaseText(state),
+                        view?.label ?: phaseText(state.copy(phase = displayPhase)),
                         color = Colors.muted,
                         fontSize = TextStyles.label,
                         maxLines = 1,
