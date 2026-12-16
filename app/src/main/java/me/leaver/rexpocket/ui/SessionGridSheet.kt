@@ -17,6 +17,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -51,6 +52,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import me.leaver.rexpocket.R
+import me.leaver.rexpocket.core.Phase
 import me.leaver.rexpocket.core.PocketState
 import me.leaver.rexpocket.core.SessionView
 import me.leaver.rexpocket.core.WindowInfo
@@ -69,6 +71,7 @@ internal fun SessionGridSheet(
     onSelectTab: (String) -> Unit,
     onTabActions: (String) -> Unit,
     onNewTab: () -> Unit,
+    onNewSession: () -> Unit,
     onOpenSession: (String) -> Unit,
     onOpenSessionsList: () -> Unit,
     onOpenActions: () -> Unit,
@@ -85,6 +88,7 @@ internal fun SessionGridSheet(
             decorFitsSystemWindows = false,
         ),
     ) {
+        DialogEdgeToEdge()
         SystemBarAppearance(Colors.isDark)
         Column(
             Modifier
@@ -225,25 +229,21 @@ internal fun SessionGridSheet(
                     .padding(horizontal = 16.dp, vertical = 14.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                Row(
-                    Modifier
-                        .floating(RoundedCornerShape(50))
-                        .clickable(role = Role.Button, onClick = onOpenSessionsList)
-                        .padding(horizontal = 16.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Glyph(R.drawable.ic_host, Colors.ink, size = 18.dp)
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        hostLabel.ifBlank { stringResource(R.string.sessions) },
-                        color = Colors.ink,
-                        fontSize = TextStyles.subhead,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Spacer(Modifier.width(6.dp))
-                    Glyph(R.drawable.ic_swap, Colors.muted, size = 16.dp)
+                BoxWithConstraints(contentAlignment = Alignment.Center) {
+                    if (maxWidth < 120.dp + 160.dp * LocalDensity.current.fontScale) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            HostSelector(hostLabel, onOpenSessionsList)
+                            NewSessionButton(state.phase == Phase.Live, onNewSession)
+                        }
+                    } else {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            HostSelector(hostLabel, onOpenSessionsList, Modifier.weight(1f, fill = false))
+                            NewSessionButton(state.phase == Phase.Live, onNewSession)
+                        }
+                    }
                 }
                 Spacer(Modifier.height(8.dp))
                 Text(
@@ -274,6 +274,31 @@ internal fun SessionGridSheet(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun HostSelector(hostLabel: String, onOpenSessionsList: () -> Unit, modifier: Modifier = Modifier) {
+    Row(
+        modifier
+            .floating(RoundedCornerShape(50))
+            .clickable(role = Role.Button, onClick = onOpenSessionsList)
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Glyph(R.drawable.ic_host, Colors.ink, size = 18.dp)
+        Spacer(Modifier.width(8.dp))
+        Text(
+            hostLabel.ifBlank { stringResource(R.string.sessions) },
+            modifier = Modifier.weight(1f, fill = false),
+            color = Colors.ink,
+            fontSize = TextStyles.subhead,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Spacer(Modifier.width(6.dp))
+        Glyph(R.drawable.ic_swap, Colors.muted, size = 16.dp)
     }
 }
 

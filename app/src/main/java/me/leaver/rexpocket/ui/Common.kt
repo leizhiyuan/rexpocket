@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.Column
 
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 
 import androidx.compose.foundation.layout.width
@@ -65,6 +66,22 @@ import me.leaver.rexpocket.R
 import kotlinx.coroutines.delay
 
 // Pieces several screens use: colour aliases, list rows, fields, header buttons, error text.
+
+@Composable
+internal fun NewSessionButton(enabled: Boolean, onClick: () -> Unit) {
+    val tint = if (enabled) Colors.accent else Colors.muted
+    Row(
+        Modifier.clip(RoundedCornerShape(50))
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            .heightIn(min = 48.dp)
+            .padding(horizontal = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Glyph(R.drawable.ic_add, tint, size = 18.dp)
+        Spacer(Modifier.width(4.dp))
+        Text(stringResource(R.string.session_new), color = tint, fontSize = TextStyles.subhead, fontWeight = FontWeight.SemiBold)
+    }
+}
 
 /** The one action at the foot of a screen: full width, in the action colour, on the paper. */
 @Composable

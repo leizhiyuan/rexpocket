@@ -708,6 +708,10 @@ internal fun TermScreen(
                     sheet = null
                     onAct { newWindow() }
                 },
+                onNewSession = {
+                    sheet = null
+                    onAct { createShell(null) }
+                },
                 onOpenSession = { id ->
                     if (id != state.activeSessionId) onOpenSession(id)
                 },
