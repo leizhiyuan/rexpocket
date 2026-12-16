@@ -144,7 +144,9 @@ fun RexPocketApp(model: RexViewModel) {
     }
     // A node that still needs a login can only say so through the link it prints, so take the
     // user straight to it instead of leaving a URL to copy.
-    val authUrl = tailscaleStatus.authUrl
+    val authUrl = tailscaleStatus.authUrl.takeIf {
+        tailscale.enabled && tailscaleStatus.controlUrl == tailscale.controlUrl
+    }.orEmpty()
     LaunchedEffect(authUrl) {
         if (authUrl.isBlank()) return@LaunchedEffect
         openLink(context, authUrl)
@@ -383,11 +385,11 @@ fun RexPocketApp(model: RexViewModel) {
         if (tailscaleOpen) {
             TailscaleDialog(
                 initial = tailscale,
-                status = tailscaleStatus,
+                nodeStatus = tailscaleStatus,
                 error = tailnetError,
                 onDismiss = { tailscaleOpen = false },
-                onJoin = { name ->
-                    model.joinTailnet(name)
+                onJoin = { name, controlUrl ->
+                    model.joinTailnet(name, controlUrl)
                     tailscaleOpen = false
                 },
                 onUseExternal = {

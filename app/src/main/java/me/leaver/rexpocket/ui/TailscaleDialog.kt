@@ -26,6 +26,7 @@ import me.leaver.rexpocket.R
 import me.leaver.rexpocket.core.TailscaleMode
 import me.leaver.rexpocket.data.TailscaleSettings
 import me.leaver.rexpocket.net.TailscaleStatus
+import me.leaver.rexpocket.net.normalizeControlUrl
 
 /** Tailscale's backend state in the app's own words; empty while nothing is running. */
 @Composable
@@ -43,18 +44,22 @@ internal fun tailnetState(status: TailscaleStatus): String = when (status.backen
 @Composable
 internal fun TailscaleDialog(
     initial: TailscaleSettings,
-    status: TailscaleStatus,
+    nodeStatus: TailscaleStatus,
     error: String?,
     onDismiss: () -> Unit,
-    onJoin: (String) -> Unit,
+    onJoin: (String, String) -> Unit,
     onUseExternal: () -> Unit,
     onLeave: () -> Unit,
 ) {
     val context = LocalContext.current
     var mode by remember { mutableStateOf(initial.mode) }
     var hostname by remember { mutableStateOf(initial.hostname) }
-    val state = tailnetState(status)
+    var controlUrl by remember { mutableStateOf(initial.controlUrl) }
+    var submitted by remember { mutableStateOf(false) }
+    val normalizedUrl = remember(controlUrl) { normalizeControlUrl(controlUrl) }
     val builtInJoined = initial.mode == TailscaleMode.BuiltIn && initial.enabled
+    val status = nodeStatus.takeIf { builtInJoined && it.controlUrl == initial.controlUrl } ?: TailscaleStatus()
+    val state = tailnetState(status)
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = Colors.surface,
@@ -87,6 +92,14 @@ internal fun TailscaleDialog(
                         Text(stringResource(R.string.tailscale_sign_in_body), color = Colors.muted, fontSize = TextStyles.label)
                     }
                     Field(stringResource(R.string.tailscale_hostname), hostname) { hostname = it }
+                    Field(
+                        stringResource(R.string.tailscale_control_url),
+                        controlUrl,
+                        placeholder = "https://headscale.example.com",
+                    ) { controlUrl = it }
+                    if (submitted && normalizedUrl == null) {
+                        Text(stringResource(R.string.tailscale_control_url_invalid), color = Colors.danger, fontSize = TextStyles.label)
+                    }
                     if (builtInJoined) {
                         Text(
                             listOfNotNull(
@@ -114,14 +127,22 @@ internal fun TailscaleDialog(
                         )
                         Text(stringResource(R.string.tailscale_login_hint), color = Colors.muted, fontSize = TextStyles.label, lineHeight = labelLeading)
                     }
-                    Text(stringResource(R.string.tailscale_hint), color = Colors.muted, fontSize = TextStyles.label, lineHeight = labelLeading)
+                    val hint = if (controlUrl.isBlank()) R.string.tailscale_hint else R.string.tailscale_headscale_hint
+                    Text(stringResource(hint), color = Colors.muted, fontSize = TextStyles.label, lineHeight = labelLeading)
                 } else {
                     Text(stringResource(R.string.tailscale_external_hint), color = Colors.muted, fontSize = TextStyles.label, lineHeight = labelLeading)
                 }
             }
         },
         confirmButton = {
-            TextButton(onClick = { if (mode == TailscaleMode.BuiltIn) onJoin(hostname) else onUseExternal() }) {
+            TextButton(onClick = {
+                if (mode == TailscaleMode.BuiltIn) {
+                    submitted = true
+                    normalizedUrl?.let { onJoin(hostname, it) }
+                } else {
+                    onUseExternal()
+                }
+            }) {
                 Text(
                     stringResource(
                         if (mode == TailscaleMode.BuiltIn && !builtInJoined) R.string.tailscale_join else R.string.action_save,

@@ -124,6 +124,7 @@ reaches the server through the machine's own SSH daemon. How the transport works
 2. **For a tailnet host, sign in to Tailscale.** Settings › General › Tailscale, give the phone a node name and
    tap **Sign in**. The app opens the sign-in page once; after that the node starts with the app. If
    Rex limits access to one Tailscale account, sign in with the account the computer uses.
+   You can also enter a custom control server URL, such as for a self-hosted Headscale server.
 3. **Open a tab.** Tap a tab on the home screen. The plus beside a session makes a new tab; the
    host's menu starts a new session.
 4. **In the terminal:**
