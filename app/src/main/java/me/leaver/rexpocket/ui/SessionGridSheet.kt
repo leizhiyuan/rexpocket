@@ -41,6 +41,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -185,7 +187,7 @@ internal fun SessionGridSheet(
                         )
                     },
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 items(rows) { pair ->
                     Row(
@@ -275,6 +277,8 @@ internal fun SessionGridSheet(
     }
 }
 
+private val TabCardHeight = 200.dp
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun TabPreviewCard(
@@ -292,28 +296,62 @@ private fun TabPreviewCard(
     val program = tabProgram(window, state)
     val activity = window.blocks.firstNotNullOfOrNull { state.blockStatus[it.id] }
     val busy = activity != null && (activity.state == "working" || activity.state == "blocked")
+    val selected = stringResource(R.string.state_selected)
+    val cardShape = RoundedCornerShape(Radius.card)
+    val headerBg = if (active) Colors.keyOn else Colors.surface
     val borderColor = if (active) Colors.accent else Colors.line
     val borderWidth = if (active) 2.dp else 1.dp
 
     Column(
         Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(Radius.card))
+            .height(TabCardHeight)
+            .clip(cardShape)
+            .background(themeColors.background)
+            .border(borderWidth, borderColor, cardShape)
             .combinedClickable(
                 role = Role.Button,
                 onClick = onClick,
                 onLongClick = onLongClick,
-            ),
+            )
+            .semantics { if (active) stateDescription = selected },
     ) {
+        // Integrated tab title bar inside the card so title and preview never visually detach
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .background(headerBg)
+                .padding(horizontal = 10.dp, vertical = 9.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            TabPaneIcons(window, state, size = 22.dp, outline = headerBg)
+            Spacer(Modifier.width(8.dp))
+            SingleLineLabel(
+                title.text,
+                color = Colors.ink,
+                fontSize = TextStyles.label,
+                fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
+                keepPathEnd = title.fromDirectory,
+                modifier = Modifier.weight(1f),
+            )
+            if (busy) {
+                Spacer(Modifier.width(6.dp))
+                Dot(statusTint(activity), 6.dp)
+            }
+        }
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .height(1.dp)
+                .background(Colors.line),
+        )
+
         // Terminal-themed preview surface
         Column(
             Modifier
                 .fillMaxWidth()
-                .height(176.dp)
-                .clip(RoundedCornerShape(Radius.card))
-                .background(themeColors.background)
-                .border(borderWidth, borderColor, RoundedCornerShape(Radius.card))
-                .padding(12.dp),
+                .weight(1f)
+                .padding(horizontal = 12.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.SpaceBetween,
         ) {
             // Miniature terminal header row
@@ -345,8 +383,8 @@ private fun TabPreviewCard(
 
             // Middle structured preview of panes & status inside this tab
             Column(
-                Modifier.weight(1f).padding(vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
+                Modifier.weight(1f).padding(vertical = 6.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 if (directory != null) {
                     Text(
@@ -403,52 +441,29 @@ private fun TabPreviewCard(
                 }
             }
         }
-
-        // Card footer below thumbnail: icon + title + inline path
-        Row(
-            Modifier.fillMaxWidth().padding(top = 8.dp, start = 2.dp, end = 2.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            TabPaneIcons(window, state, size = 22.dp, outline = Colors.bg)
-            Spacer(Modifier.width(8.dp))
-            SingleLineLabel(
-                title.text,
-                color = Colors.ink,
-                fontSize = TextStyles.label,
-                fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
-                keepPathEnd = title.fromDirectory,
-                modifier = Modifier.weight(1f),
-            )
-            if (busy) {
-                Spacer(Modifier.width(4.dp))
-                Dot(statusTint(activity), 6.dp)
-            }
-        }
     }
 }
 
 @Composable
 private fun NewTabGridCard(onClick: () -> Unit) {
-    Column(Modifier.fillMaxWidth()) {
-        Column(
-            Modifier
-                .fillMaxWidth()
-                .height(176.dp)
-                .clip(RoundedCornerShape(Radius.card))
-                .background(Colors.surface)
-                .border(1.dp, Colors.line, RoundedCornerShape(Radius.card))
-                .clickable(role = Role.Button, onClick = onClick),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center,
-        ) {
-            Glyph(R.drawable.ic_add, Colors.accent, size = 28.dp)
-            Spacer(Modifier.height(6.dp))
-            Text(
-                stringResource(R.string.menu_new_tab),
-                color = Colors.accent,
-                fontSize = TextStyles.label,
-                fontWeight = FontWeight.Medium,
-            )
-        }
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .height(TabCardHeight)
+            .clip(RoundedCornerShape(Radius.card))
+            .background(Colors.surface)
+            .border(1.dp, Colors.line, RoundedCornerShape(Radius.card))
+            .clickable(role = Role.Button, onClick = onClick),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+    ) {
+        Glyph(R.drawable.ic_add, Colors.accent, size = 28.dp)
+        Spacer(Modifier.height(6.dp))
+        Text(
+            stringResource(R.string.menu_new_tab),
+            color = Colors.accent,
+            fontSize = TextStyles.label,
+            fontWeight = FontWeight.Medium,
+        )
     }
 }
