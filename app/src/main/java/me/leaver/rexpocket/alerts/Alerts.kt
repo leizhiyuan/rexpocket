@@ -1,6 +1,7 @@
 package me.leaver.rexpocket.alerts
 
 import android.Manifest
+import android.annotation.SuppressLint
 import android.app.Notification
 import android.app.NotificationChannel
 import android.content.pm.PackageManager
@@ -13,6 +14,8 @@ import android.content.pm.ServiceInfo
 import android.net.Uri
 import android.os.Build
 import android.os.IBinder
+import android.os.PowerManager
+import android.provider.Settings
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.ServiceCompat
@@ -47,6 +50,30 @@ object Alerts {
         val granted = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
             ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
         return granted && NotificationManagerCompat.from(context).areNotificationsEnabled()
+    }
+
+    /** True when Android is not throttling background CPU and network for battery saving. */
+    fun batteryUnrestricted(context: Context): Boolean {
+        val power = context.getSystemService(PowerManager::class.java) ?: return true
+        return power.isIgnoringBatteryOptimizations(context.packageName)
+    }
+
+    /**
+     * Prompts the system to exempt RexPocket from battery optimization so OEM freezers do not
+     * sever background alert connections, falling back to system battery/app settings.
+     */
+    @SuppressLint("BatteryLife")
+    fun requestBatteryUnrestricted(context: Context): Boolean {
+        val packageUri = Uri.fromParts("package", context.packageName, null)
+        val candidates = listOf(
+            Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).setData(packageUri),
+            Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS),
+            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).setData(packageUri),
+        )
+        return candidates.any { intent ->
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            runCatching { context.startActivity(intent) }.isSuccess
+        }
     }
 
     /** Starts watching [host]; called while the app is on screen, which is when Android allows it. */

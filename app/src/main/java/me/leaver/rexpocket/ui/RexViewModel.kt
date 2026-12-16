@@ -128,6 +128,7 @@ data class TerminalUi(
     val hostId: String? = null,
     val epoch: Long = 0,
     val pocket: PocketState = PocketState(),
+    val pane: Pair<String, String>? = null,
 )
 
 class RexViewModel(app: Application) : AndroidViewModel(app) {
@@ -159,6 +160,8 @@ class RexViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope, CoroutineScope(teardown.coroutineContext + Dispatchers.Main.immediate),
     )
     private val foregroundState = MutableStateFlow(true)
+    private val terminalStreamActive = MutableStateFlow(true)
+    private var backgroundReleaseJob: Job? = null
     private var openingJob: Job? = null
     private var displayedPane: Pair<String, String>? = null
     private var restored = false
@@ -223,7 +226,7 @@ class RexViewModel(app: Application) : AndroidViewModel(app) {
     val terminalUi: StateFlow<TerminalUi> = _terminalUi
 
     private fun syncTerminalUi() {
-        _terminalUi.value = TerminalUi(route.value, _selectedHostId.value, _terminalEpoch.value, _pocket.value)
+        _terminalUi.value = TerminalUi(route.value, _selectedHostId.value, _terminalEpoch.value, _pocket.value, displayedPane)
     }
     val fontScale = MutableStateFlow(store.fontScale())
     private val fontController = TerminalFontController(app, store, viewModelScope)
@@ -759,6 +762,8 @@ class RexViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun invalidateTerminal(): Deferred<Unit> {
+        backgroundReleaseJob?.cancel()
+        backgroundReleaseJob = null
         val opening = openingJob
         openingJob = null
         _opening.value = null
@@ -933,12 +938,12 @@ class RexViewModel(app: Application) : AndroidViewModel(app) {
             target.blockId != blockId) return emptyFlow()
         val pane = target.sessionId to target.blockId
         return channelFlow {
-            combine(foregroundState, s.state) { visible, st ->
-                visible && st.phase == Phase.Live && shownPane(st) == pane
+            combine(terminalStreamActive, s.state) { keepStream, st ->
+                keepStream && st.phase == Phase.Live && shownPane(st) == pane
             }.distinctUntilChanged().collectLatest { ready ->
                 if (!ready || !isCurrentTarget(epoch, target) || selectedConnection !== c) return@collectLatest
                 val job = terminalCoordinator.startStream(release = { s.deactivateTerminal() }) stream@{
-                    if (!isCurrentTarget(epoch, target) || selectedConnection !== c || !foreground ||
+                    if (!isCurrentTarget(epoch, target) || selectedConnection !== c || !terminalStreamActive.value ||
                         s.state.value.phase != Phase.Live) return@stream
                     s.watchPane(blockId).collect { send(it) }
                 }
@@ -991,7 +996,15 @@ class RexViewModel(app: Application) : AndroidViewModel(app) {
         val builtInTailnet = connections.values.any { usesBuiltInTailscale(it.target) }
         if (leaving && builtInTailnet) tailscaleBox.leave()
         if (returning) {
-            returnedAt = SystemClock.elapsedRealtime()
+            backgroundReleaseJob?.cancel()
+            backgroundReleaseJob = null
+            terminalStreamActive.value = true
+            if (pocket.value.phase == Phase.Live) {
+                returnedAt = 0L
+                lastReturn = "already live on return"
+            } else {
+                returnedAt = SystemClock.elapsedRealtime()
+            }
             val pathKind = when {
                 builtInTailnet -> "tailnet"
                 host?.viaTailscale == true -> "tailnet(external)"
@@ -1004,7 +1017,21 @@ class RexViewModel(app: Application) : AndroidViewModel(app) {
             val opening = openingJob
             openingJob = null
             _opening.value = null
-            queueTerminalCleanup(opening)
+            if (route.value == Route.Term) {
+                opening?.cancel()
+                // Keep the terminal stream and pane ownership warm across brief app switches so
+                // returning within the grace window needs no full snapshot reload or PTY resize.
+                backgroundReleaseJob?.cancel()
+                backgroundReleaseJob = viewModelScope.launch {
+                    delay(BACKGROUND_TERMINAL_GRACE_MS)
+                    if (!foreground) {
+                        terminalStreamActive.value = false
+                        queueTerminalCleanup()
+                    }
+                }
+            } else {
+                queueTerminalCleanup(opening)
+            }
         }
         foregroundState.value = visible
         connections.values.forEach { it.session?.setActive(visible) }
@@ -1166,6 +1193,9 @@ private val teardown = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 // Written and read by Activity ViewModels on Main. A new Activity may be opened while
 // the old Activity's non-cancellable socket and embedded tailnet cleanup is still running.
 private var activityTeardown: Job? = null
+
+/** How long an open terminal stream and pane claim stay warm after switching away from the app. */
+private const val BACKGROUND_TERMINAL_GRACE_MS = 60_000L
 
 /** How long after a connection goes live the path is measured: Tailscale needs a moment to go direct. */
 private const val PATH_SETTLE_MS = 3_000L

@@ -321,14 +321,23 @@ class TailscaleBox(private val context: Context) {
         if (networkCallback != null) return
         val cb = object : ConnectivityManager.NetworkCallback() {
             private var last: Network? = null
+            private var lastAddresses: List<String>? = null
 
             override fun onAvailable(network: Network) {
-                if (last != null && last != network) resetNetwork("default network changed")
+                val changed = last != null && last != network
                 last = network
+                lastAddresses = null
+                if (changed) resetNetwork("default network changed")
             }
 
             override fun onLinkPropertiesChanged(network: Network, linkProperties: LinkProperties) {
-                if (network == last) resetNetwork("link properties changed")
+                if (network != last) return
+                val addresses = linkProperties.linkAddresses.map { it.toString() }.sorted()
+                val previous = lastAddresses
+                lastAddresses = addresses
+                if (shouldResetForLinkAddresses(previous, addresses)) {
+                    resetNetwork("link properties changed")
+                }
             }
         }
         runCatching { manager.registerDefaultNetworkCallback(cb) }.onSuccess { networkCallback = cb }
@@ -443,6 +452,14 @@ class TailscaleBox(private val context: Context) {
         private const val PROBE_WAIT_MS = 4_000
     }
 }
+
+/**
+ * Only reset Tailscale sockets when a network's actual address set changes after its initial
+ * link-properties report; Android also fires `onLinkPropertiesChanged` on callback registration
+ * and for DNS/route refreshes that leave existing UDP paths intact.
+ */
+internal fun shouldResetForLinkAddresses(previous: List<String>?, current: List<String>): Boolean =
+    previous != null && current != previous
 
 /** Tailscale only accepts lowercase letters, digits and dashes in a node name. */
 fun sanitizeHostname(raw: String): String = raw.lowercase()

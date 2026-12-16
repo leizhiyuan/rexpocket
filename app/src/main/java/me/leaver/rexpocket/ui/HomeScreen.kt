@@ -103,6 +103,10 @@ private data class HomeSession(
 private fun PocketState.activityOf(block: BlockInfo): ProgramRecord? =
     blockStatus[block.id]?.takeIf { it.state == "working" || it.state == "blocked" }
 
+/** Keeps a host's live tab cards visible across a brief reconnect instead of collapsing to Cached. */
+internal fun shouldShowHostViews(state: PocketState): Boolean =
+    state.phase == Phase.Live || (state.phase == Phase.Reconnecting && state.views.isNotEmpty())
+
 /** The folds of the list, as one saveable value: which hosts and sessions are open. */
 private val StringSetSaver = Saver<Set<String>, List<String>>(
     save = { it.toList() },
@@ -186,11 +190,11 @@ internal fun HomeScreen(
         val visibleHosts = hosts.filter { hostFilter.includes(it.id, hostStates[it.id]?.phase) }
         val rows = visibleHosts.mapNotNull { host ->
             val state = hostStates[host.id] ?: PocketState()
-            val live = state.phase == Phase.Live
-            val allSessions = if (live) state.sessions else cachedSessions(host.id)
+            val showViews = shouldShowHostViews(state)
+            val allSessions = if (showViews) state.sessions else cachedSessions(host.id)
             val hostMatch = q.isEmpty() || host.label.lowercase().contains(q) || host.host.contains(q)
             val sessions = allSessions.mapNotNull { session ->
-                val view = if (live) state.views[session.id] else null
+                val view = if (showViews) state.views[session.id] else null
                 val tabs = view?.windows.orEmpty()
                 val sessionActivity = tabs.any { window -> window.blocks.any { state.activityOf(it) != null } }
                 if (activeOnly && !sessionActivity) return@mapNotNull null
@@ -224,15 +228,16 @@ internal fun HomeScreen(
                     rows.forEachIndexed { index, (host, sessions) ->
                         val state = hostStates[host.id] ?: PocketState()
                         val connected = host.id in hostStates
-                        val live = state.phase == Phase.Live
+                        val showViews = shouldShowHostViews(state)
                         val hostExpanded = host.id !in collapsedHosts || searchOpen
                         item(key = "host-${host.id}") {
+                            val displayPhase = rememberSettledPhase(state.phase)
                             if (index > 0) Spacer(Modifier.height(12.dp))
                             HostHeader(
                                 host = host,
                                 live = connected,
-                                status = if (connected) phaseText(state) else null,
-                                phase = if (connected) state.phase else null,
+                                status = if (connected) phaseText(state.copy(phase = displayPhase)) else null,
+                                phase = if (connected) displayPhase else null,
                                 sessionCount = sessions.size,
                                 expanded = hostExpanded,
                                 onToggle = {
@@ -257,7 +262,7 @@ internal fun HomeScreen(
                                 item(key = sessionRowKey(host.id, row.session.id)) {
                                     SessionHeader(
                                         row = row,
-                                        live = live,
+                                        live = showViews,
                                         opening = openingThis,
                                         expanded = sessionExpanded,
                                         onToggle = {
@@ -277,7 +282,7 @@ internal fun HomeScreen(
                                             EmptyTabs(
                                                 text = when {
                                                     openingThis -> stringResource(R.string.session_opening)
-                                                    !live -> stringResource(R.string.session_cached)
+                                                    !showViews -> stringResource(R.string.session_cached)
                                                     row.view == null -> stringResource(R.string.session_open_to_load)
                                                     else -> stringResource(R.string.no_tabs)
                                                 },
@@ -290,7 +295,7 @@ internal fun HomeScreen(
                                                 row = row,
                                                 state = state,
                                                 opening = sessionOpening,
-                                                open = detail && live && selectedHostId == host.id && state.activeSessionId == row.session.id,
+                                                open = detail && showViews && selectedHostId == host.id && state.activeSessionId == row.session.id,
                                                 onOpen = { windowId -> onOpenTab(host, row.session.id, windowId) },
                                             )
                                         }

@@ -38,6 +38,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.LifecycleStartEffect
 import me.leaver.rexpocket.R
 import me.leaver.rexpocket.core.Trouble
@@ -97,6 +98,7 @@ fun RexPocketApp(model: RexViewModel) {
     var diagnosticsOpen by remember { mutableStateOf(false) }
     var recording by remember { mutableStateOf(Diagnostics.capture(context) != null) }
     var reportPreview by remember { mutableStateOf<String?>(null) }
+    var batteryUnrestricted by remember { mutableStateOf(Alerts.batteryUnrestricted(context)) }
     val askNotifications = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) model.setAlerts(true) else toast(context, context.getString(R.string.alerts_blocked))
     }
@@ -134,6 +136,10 @@ fun RexPocketApp(model: RexViewModel) {
     LifecycleStartEffect(model) {
         model.setForeground(true)
         onStopOrDispose { model.setForeground(false) }
+    }
+    LifecycleResumeEffect(context) {
+        batteryUnrestricted = Alerts.batteryUnrestricted(context)
+        onPauseOrDispose { }
     }
     // A node that still needs a login can only say so through the link it prints, so take the
     // user straight to it instead of leaving a URL to copy.
@@ -180,10 +186,11 @@ fun RexPocketApp(model: RexViewModel) {
                 // Bind callbacks and Compose state to this terminal, not a mutable selected host.
                 val epoch = terminalEpoch
                 val terminalHostId = selectedHostId
+                val livePane = pocket.view?.let { view ->
+                    view.focusedBlock()?.let { view.sessionId to it.id }
+                }
                 val target = terminalHostId?.let { id ->
-                    pocket.view?.let { view ->
-                        view.focusedBlock()?.let { TerminalTarget(id, view.sessionId, it.id) }
-                    }
+                    (livePane ?: terminal.pane)?.let { (sid, bid) -> TerminalTarget(id, sid, bid) }
                 }
                 val hostLabel = hosts.firstOrNull { it.id == terminalHostId }?.label
                 // A pane switch inside a split shows where the pane sits for a moment. The terminal
@@ -204,6 +211,8 @@ fun RexPocketApp(model: RexViewModel) {
                 key(epoch, target?.hostId, target?.sessionId, target?.blockId) { TermScreen(
                     embedded = embedded,
                     hostLabel = hostLabel,
+                    targetSessionId = target?.sessionId,
+                    targetBlockId = target?.blockId,
                     paneHint = paneHint,
                     keyBarWithKeyboard = keyBar,
                     keyBarShift = keyBarShift,
@@ -325,6 +334,11 @@ fun RexPocketApp(model: RexViewModel) {
                 },
                 alerts = alerts,
                 onAlerts = toggleAlerts,
+                batteryUnrestricted = batteryUnrestricted,
+                onBatteryOptimization = {
+                    Alerts.requestBatteryUnrestricted(context)
+                    batteryUnrestricted = Alerts.batteryUnrestricted(context)
+                },
                 designMode = designMode,
                 onDesignMode = model::setDesignMode,
                 terminalThemePreset = terminalThemePreset,

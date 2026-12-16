@@ -78,6 +78,8 @@ internal fun SettingsSheet(
     onTailscale: () -> Unit,
     alerts: Boolean,
     onAlerts: () -> Unit,
+    batteryUnrestricted: Boolean,
+    onBatteryOptimization: () -> Unit,
     designMode: DesignMode,
     onDesignMode: (DesignMode) -> Unit,
     terminalThemePreset: TerminalThemePreset,
@@ -188,6 +190,20 @@ internal fun SettingsSheet(
                             detail = stringResource(if (alerts) R.string.alerts_on else R.string.alerts_off),
                             keepOpen = true,
                             onClick = onAlerts,
+                        )
+                    }
+                }
+                val batteryLabel = stringResource(R.string.alerts_battery_title)
+                if (alerts && batteryLabel.lowercase().contains(query)) {
+                    add {
+                        SheetItem(
+                            batteryLabel,
+                            icon = R.drawable.ic_bolt,
+                            detail = stringResource(
+                                if (batteryUnrestricted) R.string.alerts_battery_unrestricted else R.string.alerts_battery_restricted,
+                            ),
+                            keepOpen = true,
+                            onClick = onBatteryOptimization,
                         )
                     }
                 }
@@ -348,6 +364,18 @@ internal fun SettingsSheet(
                             keepOpen = true,
                             onClick = onAlerts,
                         )
+                        if (alerts) {
+                            SheetItem(
+                                label = stringResource(R.string.alerts_battery_title),
+                                icon = R.drawable.ic_bolt,
+                                detail = stringResource(
+                                    if (batteryUnrestricted) R.string.alerts_battery_unrestricted else R.string.alerts_battery_restricted,
+                                ),
+                                color = if (batteryUnrestricted) Colors.ink else Colors.accent,
+                                keepOpen = true,
+                                onClick = onBatteryOptimization,
+                            )
+                        }
                     }
                 }
 
