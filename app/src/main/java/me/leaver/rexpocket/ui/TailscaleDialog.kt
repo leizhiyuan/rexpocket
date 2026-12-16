@@ -44,7 +44,7 @@ internal fun tailnetState(status: TailscaleStatus): String = when (status.backen
 @Composable
 internal fun TailscaleDialog(
     initial: TailscaleSettings,
-    nodeStatus: TailscaleStatus,
+    status: TailscaleStatus,
     error: String?,
     onDismiss: () -> Unit,
     onJoin: (String, String) -> Unit,
@@ -58,7 +58,6 @@ internal fun TailscaleDialog(
     var submitted by remember { mutableStateOf(false) }
     val normalizedUrl = remember(controlUrl) { normalizeControlUrl(controlUrl) }
     val builtInJoined = initial.mode == TailscaleMode.BuiltIn && initial.enabled
-    val status = nodeStatus.takeIf { builtInJoined && it.controlUrl == initial.controlUrl } ?: TailscaleStatus()
     val state = tailnetState(status)
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -111,6 +110,9 @@ internal fun TailscaleDialog(
                         )
                     }
                     error?.let { Text(it, color = Colors.danger, fontSize = TextStyles.label) }
+                    if (status.loginLinkRejected) {
+                        Text(stringResource(R.string.tailscale_login_link_rejected), color = Colors.danger, fontSize = TextStyles.label)
+                    }
                     if (status.authUrl.isNotBlank()) {
                         Text(
                             status.authUrl,

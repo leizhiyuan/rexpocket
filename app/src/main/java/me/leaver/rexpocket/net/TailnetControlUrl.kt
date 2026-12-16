@@ -27,3 +27,17 @@ internal fun tailnetStateDirectory(filesDir: File, controlUrl: String): File {
     val directory = hash.joinToString("") { "%02x".format(it) }
     return File(root, "control/$directory")
 }
+
+/** Only an HTTPS link may be opened as a login page. */
+internal fun isHttpsLink(link: String): Boolean {
+    val uri = runCatching { URI(link) }.getOrNull() ?: return false
+    return uri.scheme.equals("https", ignoreCase = true) && uri.host != null
+}
+
+/**
+ * The app keeps the login of the control server it uses. Deletes the state of every other one
+ * and returns the directories it could not delete.
+ */
+internal fun pruneTailnetStates(filesDir: File, keep: File): List<File> =
+    File(filesDir, "tailscale/control").listFiles().orEmpty()
+        .filter { it != keep && !it.deleteRecursively() }

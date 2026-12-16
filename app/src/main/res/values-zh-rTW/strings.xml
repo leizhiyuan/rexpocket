@@ -66,6 +66,7 @@
     <string name="tailscale_leave">離開 tailnet</string>
     <string name="tailscale_hostname">這支手機的節點名稱</string>
     <string name="tailscale_control_url">控制伺服器位址（留空使用官方 Tailscale）</string>
+    <string name="tailscale_login_link_rejected">控制伺服器給出的登入連結不是 HTTPS，App 不會開啟它。請檢查控制伺服器的 server_url。</string>
     <string name="tailscale_control_url_invalid">請輸入有效的 HTTPS 伺服器位址，例如 https://headscale.example.com。</string>
     <string name="tailscale_headscale_hint">在瀏覽器中核准此節點，然後使用 Rex 主機的 tailnet IP 位址新增主機。</string>
     <string name="tailscale_hint">App 會自己執行一個 Tailscale 節點，所以手機不用安裝 Tailscale、也不會佔用 VPN 位置，就能連上 host.tailnet-xxxx.ts.net 這類 tailnet 名稱和位址。加入時會開啟瀏覽器授權此節點，登入狀態會保留在 App 裡。位址為 tailnet 名稱或 100.x 的主機會自動透過此節點連線。若 Rex 僅允許同一個 Tailscale 帳號存取，請使用電腦所用的帳號登入。</string>

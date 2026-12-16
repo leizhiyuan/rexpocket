@@ -25,7 +25,6 @@ import org.json.JSONObject
 import java.io.File
 import java.net.Authenticator
 import java.net.PasswordAuthentication
-import java.net.URI
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
@@ -61,7 +60,8 @@ data class TailscaleStatus(
     val text: String = "",
     val authUrl: String = "",
     val networkName: String = "",
-    val controlUrl: String? = null,
+    /** The node printed a login link that is not HTTPS; the app does not open it. */
+    val loginLinkRejected: Boolean = false,
 )
 
 class TailscaleException(message: String, cause: Throwable? = null) : Exception(message, cause)
@@ -119,9 +119,13 @@ class TailscaleBox(private val context: Context) {
         Diagnostics.event(LOG_TAG, "starting the node (hostname=${config.hostname.ifBlank { "default" }})")
         stopLocked()
         dropSingBoxLeftovers()
+        val stateDirectory = tailnetStateDirectory(context.filesDir, config.controlUrl)
+        if (pruneTailnetStates(context.filesDir, keep = stateDirectory).isNotEmpty()) {
+            Diagnostics.event(LOG_TAG, "could not delete the login state of a previous control server")
+        }
         val started = try {
             Tailnet.start(
-                tailnetStateDirectory(context.filesDir, config.controlUrl).apply { mkdirs() }.absolutePath,
+                stateDirectory.apply { mkdirs() }.absolutePath,
                 sanitizeHostname(config.hostname).ifBlank { defaultHostname() },
                 config.authKey,
                 config.controlUrl,
@@ -135,7 +139,7 @@ class TailscaleBox(private val context: Context) {
         val proxyPort = started.proxyPort()
         TailnetProxyAuth.register(proxyPort, started.proxyPassword())
         port = proxyPort
-        _status.value = TailscaleStatus(backendState = "Starting", controlUrl = config.controlUrl)
+        _status.value = TailscaleStatus(backendState = "Starting")
         watchNetwork()
         readState()
         return port
@@ -290,9 +294,7 @@ class TailscaleBox(private val context: Context) {
             readPending.set(false)
             val current = node ?: return@execute
             val json = runCatching { current.state() }.getOrElse {
-                synchronized(this) {
-                    if (node === current) _status.value = _status.value.copy(text = it.message.orEmpty())
-                }
+                _status.value = _status.value.copy(text = it.message.orEmpty())
                 return@execute
             }
             if (node !== current) return@execute
@@ -305,24 +307,20 @@ class TailscaleBox(private val context: Context) {
                 peer.optString("dnsName").lowercase().takeIf { it.isNotEmpty() }?.let { found[it] = first }
                 peer.optString("hostName").lowercase().takeIf { it.isNotEmpty() }?.let { found[it] = first }
             }
-            val authUrl = o.optString("authUrl").takeIf { link ->
-                val uri = runCatching { URI(link) }.getOrNull()
-                uri?.scheme.equals("https", ignoreCase = true) && uri?.host != null
-            }.orEmpty()
-            synchronized(this) {
-                if (node !== current) return@execute
-                peers = found
-                val next = TailscaleStatus(
-                    backendState = o.optString("backendState"),
-                    authUrl = authUrl,
-                    networkName = o.optString("tailnet"),
-                    controlUrl = running?.controlUrl,
-                )
-                if (next.copy(authUrl = "") != _status.value.copy(authUrl = "")) {
-                    Diagnostics.event(LOG_TAG, "node state ${next.backendState} peers=${list.length()}".trim())
-                }
-                _status.value = next
+            peers = found
+            val link = o.optString("authUrl")
+            val authUrl = if (isHttpsLink(link)) link else ""
+            val next = TailscaleStatus(
+                backendState = o.optString("backendState"),
+                authUrl = authUrl,
+                networkName = o.optString("tailnet"),
+                loginLinkRejected = link.isNotBlank() && authUrl.isEmpty(),
+            )
+            if (next.copy(authUrl = "") != _status.value.copy(authUrl = "")) {
+                Diagnostics.event(LOG_TAG, "node state ${next.backendState} peers=${list.length()}".trim())
+                if (next.loginLinkRejected) Diagnostics.event(LOG_TAG, "the login link is not HTTPS: not opened")
             }
+            _status.value = next
         }
     }
 
