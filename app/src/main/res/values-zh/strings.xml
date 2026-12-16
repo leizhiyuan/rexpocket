@@ -65,6 +65,9 @@
     <string name="tailscale_join">登录</string>
     <string name="tailscale_leave">离开 tailnet</string>
     <string name="tailscale_hostname">这台手机的节点名</string>
+    <string name="tailscale_control_url">控制服务器地址（留空使用官方 Tailscale）</string>
+    <string name="tailscale_control_url_invalid">请输入有效的 HTTPS 服务端地址，例如 https://headscale.example.com。</string>
+    <string name="tailscale_headscale_hint">在浏览器中授权此节点，然后使用 Rex 主机的 tailnet IP 地址添加主机。</string>
     <string name="tailscale_hint">应用自己跑一个 Tailscale 节点，所以手机不用装 Tailscale、也不占手机的 VPN，就能连 host.tailnet-xxxx.ts.net 这类 tailnet 名字和地址。加入时会打开浏览器授权这个节点，登录状态留在应用里。地址是 tailnet 名字或 100.x 地址的主机，会自动走这个节点。若 Rex 只允许同一个 Tailscale 账号访问，请用电脑所用的账号登录。</string>
     <string name="tailscale_external_hint">不使用应用内置节点，直接通过手机上安装的 Tailscale 应用访问 tailnet 名字和 100.x 地址。请确保手机上的 Tailscale 已开启，且未将 RexPocket 排除在代理之外。</string>
     <string name="tailscale_need_join_host">这个地址在 tailnet 上：先在 Tailscale 中加入或切换为外部应用（点这里设置）。</string>

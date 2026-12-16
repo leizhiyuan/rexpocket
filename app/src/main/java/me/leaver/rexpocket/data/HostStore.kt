@@ -32,6 +32,7 @@ data class TailscaleSettings(
     val mode: TailscaleMode = TailscaleMode.BuiltIn,
     val enabled: Boolean = false,
     val hostname: String = "",
+    val controlUrl: String = "",
 )
 
 enum class DesignMode { System, Light, Dark }
@@ -159,6 +160,7 @@ class HostStore(context: Context) {
             mode = mode,
             enabled = prefs.getBoolean(KEY_TAILSCALE_ENABLED, false),
             hostname = prefs.getString(KEY_TAILSCALE_HOSTNAME, "").orEmpty(),
+            controlUrl = prefs.getString(KEY_TAILSCALE_CONTROL_URL, "").orEmpty(),
         )
     }
 
@@ -167,6 +169,7 @@ class HostStore(context: Context) {
             .putString(KEY_TAILSCALE_MODE, settings.mode.name)
             .putBoolean(KEY_TAILSCALE_ENABLED, settings.enabled)
             .putString(KEY_TAILSCALE_HOSTNAME, settings.hostname.trim())
+            .putString(KEY_TAILSCALE_CONTROL_URL, settings.controlUrl)
             .apply()
     }
 
@@ -281,6 +284,7 @@ class HostStore(context: Context) {
         private const val KEY_TAILSCALE_MODE = "tailscale_mode"
         private const val KEY_TAILSCALE_ENABLED = "tailscale_enabled"
         private const val KEY_TAILSCALE_HOSTNAME = "tailscale_hostname"
+        private const val KEY_TAILSCALE_CONTROL_URL = "tailscale_control_url"
         private const val KEY_CLIPBOARD_READ = "clipboard_read_policy"
         fun newId(): String = UUID.randomUUID().toString()
         private fun lastKey(id: String) = "last:$id"

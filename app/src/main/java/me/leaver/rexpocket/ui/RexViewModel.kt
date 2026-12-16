@@ -426,10 +426,12 @@ class RexViewModel(app: Application) : AndroidViewModel(app) {
      * not on the first connect, so the app can hand out the login link while the user is looking
      * at the Tailscale row; a node that is already logged in just comes back up.
      */
-    fun joinTailnet(hostname: String) {
+    fun joinTailnet(hostname: String, controlUrl: String) {
         Diagnostics.event(CONN_TAG, "joining the tailnet as ${hostname.trim().ifBlank { "default" }}")
         val previous = tailscale.value
-        store.setTailscale(TailscaleSettings(mode = TailscaleMode.BuiltIn, enabled = true, hostname = hostname.trim()))
+        store.setTailscale(TailscaleSettings(
+            mode = TailscaleMode.BuiltIn, enabled = true, hostname = hostname.trim(), controlUrl = controlUrl,
+        ))
         val next = store.tailscale()
         val changed = next != previous
         tailscale.value = next
@@ -446,7 +448,7 @@ class RexViewModel(app: Application) : AndroidViewModel(app) {
     fun useExternalTailscale() {
         Diagnostics.event(CONN_TAG, "switching to external Tailscale")
         val previous = tailscale.value
-        store.setTailscale(TailscaleSettings(mode = TailscaleMode.External, enabled = false, hostname = previous.hostname))
+        store.setTailscale(previous.copy(mode = TailscaleMode.External, enabled = false))
         tailscale.value = store.tailscale()
         tailnetJob?.cancel()
         _tailnetError.value = null
@@ -475,7 +477,7 @@ class RexViewModel(app: Application) : AndroidViewModel(app) {
             throw CancellationException("Tailnet settings changed")
         }
         val port = withContext(Dispatchers.IO) {
-            tailscaleBox.start(TailscaleConfig(authKey = "", hostname = settings.hostname))
+            tailscaleBox.start(TailscaleConfig(authKey = "", hostname = settings.hostname, controlUrl = settings.controlUrl))
         }
         if (tailscale.value != settings) throw CancellationException("Tailnet settings changed")
         port
@@ -495,8 +497,7 @@ class RexViewModel(app: Application) : AndroidViewModel(app) {
     /** Leaves the tailnet: the node stops and its login stays in the app for the next join. */
     fun leaveTailnet() {
         Diagnostics.event(CONN_TAG, "leaving the tailnet")
-        // The name is kept: rejoining later should not ask for it again.
-        store.setTailscale(TailscaleSettings(mode = TailscaleMode.BuiltIn, enabled = false, hostname = tailscale.value.hostname))
+        store.setTailscale(tailscale.value.copy(mode = TailscaleMode.BuiltIn, enabled = false))
         tailscale.value = store.tailscale()
         tailnetJob?.cancel()
         _tailnetError.value = null

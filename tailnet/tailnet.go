@@ -74,8 +74,8 @@ type Node struct {
 
 // Start brings the node up with its state in dir - the login lives there, so it survives a
 // restart - and opens the proxy. authKey may be empty: the node then asks for an interactive
-// login, whose URL [Node.State] reports.
-func Start(dir, hostname, authKey string, platform Platform) (*Node, error) {
+// login, whose URL [Node.State] reports. controlURL may be empty to use Tailscale's control plane.
+func Start(dir, hostname, authKey, controlURL string, platform Platform) (*Node, error) {
 	if platform == nil {
 		return nil, errors.New("tailnet: no platform")
 	}
@@ -85,11 +85,12 @@ func Start(dir, hostname, authKey string, platform Platform) (*Node, error) {
 	}
 	n := &Node{platform: platform, proxyPassword: rand.Text()}
 	n.server = &tsnet.Server{
-		Dir:      dir,
-		Hostname: hostname,
-		AuthKey:  authKey,
-		Logf:     func(format string, args ...any) { platform.Log(fmt.Sprintf(format, args...)) },
-		UserLogf: func(format string, args ...any) { platform.Log(fmt.Sprintf(format, args...)) },
+		Dir:        dir,
+		Hostname:   hostname,
+		AuthKey:    authKey,
+		ControlURL: controlURL,
+		Logf:       func(format string, args ...any) { platform.Log(fmt.Sprintf(format, args...)) },
+		UserLogf:   func(format string, args ...any) { platform.Log(fmt.Sprintf(format, args...)) },
 	}
 	current.Store(n)
 	if err := n.server.Start(); err != nil {

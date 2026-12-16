@@ -25,6 +25,7 @@ import org.json.JSONObject
 import java.io.File
 import java.net.Authenticator
 import java.net.PasswordAuthentication
+import java.net.URI
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
@@ -52,7 +53,7 @@ internal object TailnetProxyAuth : Authenticator() {
 }
 
 /** What the user filled in for the built-in Tailscale node. */
-data class TailscaleConfig(val authKey: String, val hostname: String)
+data class TailscaleConfig(val authKey: String, val hostname: String, val controlUrl: String = "")
 
 /** What the node reports about itself: Tailscale's own state machine. */
 data class TailscaleStatus(
@@ -60,6 +61,7 @@ data class TailscaleStatus(
     val text: String = "",
     val authUrl: String = "",
     val networkName: String = "",
+    val controlUrl: String? = null,
 )
 
 class TailscaleException(message: String, cause: Throwable? = null) : Exception(message, cause)
@@ -119,9 +121,10 @@ class TailscaleBox(private val context: Context) {
         dropSingBoxLeftovers()
         val started = try {
             Tailnet.start(
-                stateDirectory().apply { mkdirs() }.absolutePath,
+                tailnetStateDirectory(context.filesDir, config.controlUrl).apply { mkdirs() }.absolutePath,
                 sanitizeHostname(config.hostname).ifBlank { defaultHostname() },
                 config.authKey,
+                config.controlUrl,
                 platform,
             )
         } catch (e: Exception) {
@@ -132,7 +135,7 @@ class TailscaleBox(private val context: Context) {
         val proxyPort = started.proxyPort()
         TailnetProxyAuth.register(proxyPort, started.proxyPassword())
         port = proxyPort
-        _status.value = TailscaleStatus(backendState = "Starting")
+        _status.value = TailscaleStatus(backendState = "Starting", controlUrl = config.controlUrl)
         watchNetwork()
         readState()
         return port
@@ -287,7 +290,9 @@ class TailscaleBox(private val context: Context) {
             readPending.set(false)
             val current = node ?: return@execute
             val json = runCatching { current.state() }.getOrElse {
-                _status.value = _status.value.copy(text = it.message.orEmpty())
+                synchronized(this) {
+                    if (node === current) _status.value = _status.value.copy(text = it.message.orEmpty())
+                }
                 return@execute
             }
             if (node !== current) return@execute
@@ -300,16 +305,24 @@ class TailscaleBox(private val context: Context) {
                 peer.optString("dnsName").lowercase().takeIf { it.isNotEmpty() }?.let { found[it] = first }
                 peer.optString("hostName").lowercase().takeIf { it.isNotEmpty() }?.let { found[it] = first }
             }
-            peers = found
-            val next = TailscaleStatus(
-                backendState = o.optString("backendState"),
-                authUrl = o.optString("authUrl"),
-                networkName = o.optString("tailnet"),
-            )
-            if (next.copy(authUrl = "") != _status.value.copy(authUrl = "")) {
-                Diagnostics.event(LOG_TAG, "node state ${next.backendState} peers=${list.length()}".trim())
+            val authUrl = o.optString("authUrl").takeIf { link ->
+                val uri = runCatching { URI(link) }.getOrNull()
+                uri?.scheme.equals("https", ignoreCase = true) && uri?.host != null
+            }.orEmpty()
+            synchronized(this) {
+                if (node !== current) return@execute
+                peers = found
+                val next = TailscaleStatus(
+                    backendState = o.optString("backendState"),
+                    authUrl = authUrl,
+                    networkName = o.optString("tailnet"),
+                    controlUrl = running?.controlUrl,
+                )
+                if (next.copy(authUrl = "") != _status.value.copy(authUrl = "")) {
+                    Diagnostics.event(LOG_TAG, "node state ${next.backendState} peers=${list.length()}".trim())
+                }
+                _status.value = next
             }
-            _status.value = next
         }
     }
 
@@ -349,12 +362,10 @@ class TailscaleBox(private val context: Context) {
         runCatching { connectivity?.unregisterNetworkCallback(cb) }
     }
 
-    private fun stateDirectory(): File = File(context.filesDir, "tailscale")
-
     /**
      * The node used to run inside sing-box, which kept its cache and crash log in `files/libbox`,
      * and its configuration and command socket beside it. The login itself was always in
-     * [stateDirectory], in the format tsnet reads, so it carries over; the rest is of no use now.
+     * the default [tailnetStateDirectory], in the format tsnet reads, so it carries over.
      */
     private fun dropSingBoxLeftovers() {
         val files = context.filesDir

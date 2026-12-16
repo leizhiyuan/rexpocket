@@ -4,6 +4,8 @@ import (
 	"context"
 	"crypto/rand"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"testing"
@@ -83,6 +85,34 @@ func TestAppDirsFillWhatAndroidLeavesEmpty(t *testing.T) {
 	}
 	if fi, err := os.Stat(filepath.Join(dir, "logs")); err != nil || !fi.IsDir() {
 		t.Errorf("logs directory not made: %v", err)
+	}
+}
+
+func TestStartContactsCustomControlServer(t *testing.T) {
+	requestedKey := make(chan struct{}, 1)
+	control := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet && r.URL.Path == "/key" {
+			select {
+			case requestedKey <- struct{}{}:
+			default:
+			}
+		}
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	defer control.Close()
+	for _, env := range []string{"TS_LOGS_DIR", "TMPDIR", "HOME"} {
+		t.Setenv(env, os.Getenv(env))
+	}
+
+	node, err := Start(t.TempDir(), "rexpocket-test", "", control.URL, fakePlatform{interfaces: "[]"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer node.Close()
+	select {
+	case <-requestedKey:
+	case <-time.After(5 * time.Second):
+		t.Fatal("node did not fetch the custom control server's key")
 	}
 }
 
