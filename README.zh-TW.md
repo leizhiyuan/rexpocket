@@ -167,8 +167,8 @@ App 會把最近幾小時的日誌留在手機上，所以問題發生之後再�
 [.github/workflows/ci.yml](.github/workflows/ci.yml)：單元測試、lint、debug 建置、16 KB 對齊檢查與 `tailnet/` 的 Go 測試。
 
 APK 在 `app/build/outputs/apk/debug/`；`:app:assembleRelease` 會建置一個以發布金鑰簽署的版本（見下文「發布」）。只建置
-arm64-v8a。`app/libs/tailnet.aar` 已經放在儲存庫裡，它由 `tailnet/` 這個 Go 模組建置，`tailscale.com` 的
-版本由其 `go.mod` 鎖定；要重新建置，執行 [tools/build-tailnet.sh](tools/build-tailnet.sh)。`core` 裡的整合測試會連到 `127.0.0.1:7297` 上的 Rex
+arm64-v8a。`app/libs/tailnet.aar` 不在儲存庫裡，它由 `tailnet/` 這個 Go 模組建置，`tailscale.com` 的
+版本由其 `go.mod` 鎖定；Gradle 會執行 [tools/build-tailnet.sh](tools/build-tailnet.sh) 來建置它，所以建置需要 Go。`core` 裡的整合測試會連到 `127.0.0.1:7297` 上的 Rex
 （可用 `REX_TEST_HOST` / `REX_TEST_PORT` 修改），沒有 Rex 時會略過。 SSH 測試需要 `REX_SSH_HOST`、`REX_SSH_USER` 指向一台機器，並用 `REX_SSH_KEY` 或 `REX_SSH_PASSWORD` 提供憑證才會執行；`REX_SSH_PORT`、`REX_SSH_HOST_KEY`、`REX_SSH_KEY_PASSPHRASE`、`REX_SSH_SOCKS` 可選。
 
 ### 發布

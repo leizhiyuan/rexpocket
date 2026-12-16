@@ -163,8 +163,8 @@ App 会把最近几小时的日志留在手机上，所以问题发生之后再�
 [.github/workflows/ci.yml](.github/workflows/ci.yml)：单元测试、lint、debug 构建、16 KB 对齐检查和 `tailnet/` 的 Go 测试。
 
 APK 在 `app/build/outputs/apk/debug/`；`:app:assembleRelease` 会构建一个用发布密钥签名的版本（见下文「发布」）。只构建
-arm64-v8a。`app/libs/tailnet.aar` 已经放在仓库里，它由 `tailnet/` 这个 Go 模块构建，`tailscale.com` 的版本
-由其 `go.mod` 锁定；要重新构建，运行 [tools/build-tailnet.sh](tools/build-tailnet.sh)。`core` 里的集成测试连接 `127.0.0.1:7297` 上的 Rex
+arm64-v8a。`app/libs/tailnet.aar` 不在仓库里，它由 `tailnet/` 这个 Go 模块构建，`tailscale.com` 的版本
+由其 `go.mod` 锁定；Gradle 会运行 [tools/build-tailnet.sh](tools/build-tailnet.sh) 来构建它，所以构建需要 Go。`core` 里的集成测试连接 `127.0.0.1:7297` 上的 Rex
 （可用 `REX_TEST_HOST` / `REX_TEST_PORT` 修改），没有 Rex 时会跳过。 SSH 测试需要 `REX_SSH_HOST`、`REX_SSH_USER` 指向一台机器，并用 `REX_SSH_KEY` 或 `REX_SSH_PASSWORD` 给出凭据才会运行；`REX_SSH_PORT`、`REX_SSH_HOST_KEY`、`REX_SSH_KEY_PASSPHRASE`、`REX_SSH_SOCKS` 可选。
 
 ### 发布
