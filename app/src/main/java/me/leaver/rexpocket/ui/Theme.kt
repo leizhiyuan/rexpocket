@@ -31,14 +31,13 @@ import me.leaver.rexpocket.data.TerminalThemePreset
 import me.leaver.rexpocket.terminal.TerminalTheme
 
 /**
- * The app's one design system, in the two appearances the phone has: light grouped paper and the
- * near-black the reference terminal uses at night. Blue marks actions, and green marks the
- * terminal prompt in both appearances.
+ * The app's one design system, in the appearances a theme has: the light grouped paper and the
+ * near-black the reference terminal uses at night, plus one of each for the presets that carry a
+ * palette of their own. Blue marks actions, and green marks the terminal prompt in every theme.
  *
- * Contrast, measured against [Colors.surface] and [Colors.bg], light then dark: ink 17.0/15.3 and
- * 15.9/18.9, muted 6.1/5.5 and 6.6/6.9, accent 5.4/4.8 and 5.6/6.4, ok 5.4/4.9 and 8.4/9.9, amber
- * 5.1/4.5 and 13.4/15.9, danger 5.9/5.3 and 5.1/5.6. Text on [Colors.accent] is [Colors.onAccent];
- * the terminal glyph on [Colors.badge] is [Colors.badgeInk] at 4.5/6.9.
+ * Contrast, measured against [Colors.surface] and [Colors.bg], the weakest of the eight palettes:
+ * ink 9.9, muted 5.3, accent 4.8, ok 4.9, amber 4.5, danger 5.2. Text on [Colors.accent] is
+ * [Colors.onAccent]; the terminal glyph on [Colors.badge] is [Colors.badgeInk] at 4.5.
  */
 private data class Palette(
     val dark: Boolean,
@@ -114,6 +113,104 @@ private val Dark = Palette(
     tileInk = Color(0xFF1C1C1E),
     scrim = Color(0x99000000),
 )
+
+/** Merino, a warm paper: the preset's own white, used as the page the whole app draws on. */
+private val MerinoLightPalette = Light.copy(
+    bg = Color(0xFFFAF9F6),
+    terminal = Color(0xFFFAF9F6),
+    key = Color(0xFFEDEBE6),
+    keyOn = Color(0xFFDCE7FB),
+    line = Color(0xFFE2DFD9),
+    badge = Color(0xFFEDEBE6),
+)
+
+/** Solarized Light: the preset's cream page, with its own inks darkened until they read as text. */
+private val SolarizedLightPalette = Light.copy(
+    bg = Color(0xFFEEE8D5),
+    surface = Color(0xFFFDF6E3),
+    raised = Color(0xFFFDF6E3),
+    terminal = Color(0xFFFDF6E3),
+    key = Color(0xFFE4DDC8),
+    keyOn = Color(0xFFD7CFB8),
+    line = Color(0xFFD6CFB8),
+    ink = Color(0xFF073642),
+    muted = Color(0xFF4C6068),
+    accent = Color(0xFF175F91),
+    onAccent = Color(0xFFFDF6E3),
+    ok = Color(0xFF506000),
+    amber = Color(0xFF7A5600),
+    danger = Color(0xFFA82A26),
+    badge = Color(0xFFE4DDC8),
+    badgeInk = Color(0xFF506000),
+)
+
+/** GitHub's dark, which the Slate preset borrows: a blue-black page and one accent blue. */
+private val SlateDarkPalette = Dark.copy(
+    bg = Color(0xFF0D1117),
+    surface = Color(0xFF161B22),
+    raised = Color(0xFF21262D),
+    terminal = Color(0xFF0D1117),
+    key = Color(0xFF21262D),
+    keyOn = Color(0xFF1F3A5F),
+    line = Color(0xFF30363D),
+    edge = Color(0xFF3D444D),
+    ink = Color(0xFFE6EDF3),
+    muted = Color(0xFF9198A1),
+    accent = Color(0xFF58A6FF),
+    onAccent = Color(0xFF0D1117),
+    ok = Color(0xFF3FB950),
+    amber = Color(0xFFD29922),
+    danger = Color(0xFFF85149),
+    badge = Color(0xFF21262D),
+    badgeInk = Color(0xFF3FB950),
+)
+
+/** Pure black, so nothing the app draws floats above an AMOLED panel's off pixels. */
+private val PureBlackPalette = Dark.copy(
+    bg = Color(0xFF000000),
+    surface = Color(0xFF0A0A0A),
+    raised = Color(0xFF171717),
+    terminal = Color(0xFF000000),
+    key = Color(0xFF171717),
+    line = Color(0xFF222222),
+    edge = Color(0xFF2A2A2A),
+    badge = Color(0xFF1A1A1A),
+)
+
+/** Tokyo Night: the preset's indigo page, and its own soft blue for the one action colour. */
+private val TokyoNightPalette = Dark.copy(
+    bg = Color(0xFF1A1B26),
+    surface = Color(0xFF1F2030),
+    raised = Color(0xFF292E42),
+    terminal = Color(0xFF1A1B26),
+    key = Color(0xFF292E42),
+    keyOn = Color(0xFF33467C),
+    line = Color(0xFF2F3549),
+    edge = Color(0xFF3B4261),
+    ink = Color(0xFFC0CAF5),
+    muted = Color(0xFF9AA5CE),
+    accent = Color(0xFF7AA2F7),
+    onAccent = Color(0xFF1A1B26),
+    ok = Color(0xFF9ECE6A),
+    amber = Color(0xFFE0AF68),
+    danger = Color(0xFFF7768E),
+    badge = Color(0xFF292E42),
+    badgeInk = Color(0xFF9ECE6A),
+)
+
+/**
+ * The palette a preset brings with it, or null when the preset only bends the terminal's ink and
+ * leaves the app in the system's own appearance.
+ */
+private val TerminalThemePreset.palette: Palette?
+    get() = when (this) {
+        TerminalThemePreset.Auto -> null
+        TerminalThemePreset.MerinoLight -> MerinoLightPalette
+        TerminalThemePreset.SolarizedLight -> SolarizedLightPalette
+        TerminalThemePreset.SlateDark -> SlateDarkPalette
+        TerminalThemePreset.PureBlack -> PureBlackPalette
+        TerminalThemePreset.TokyoNight -> TokyoNightPalette
+    }
 
 /**
  * The palette is the current appearance, read through state so every screen that reads a colour is
@@ -202,7 +299,7 @@ object Colors {
         private set
 
     internal fun use(dark: Boolean, preset: TerminalThemePreset = TerminalThemePreset.Auto) {
-        val next = if (dark) Dark else Light
+        val next = preset.palette ?: if (dark) Dark else Light
         if (palette != next) palette = next
         if (terminalPreset != preset) terminalPreset = preset
     }
@@ -219,12 +316,13 @@ fun RexTheme(
     themePreset: TerminalThemePreset = TerminalThemePreset.Auto,
     content: @Composable () -> Unit,
 ) {
-    val dark = when (designMode) {
+    val designDark = when (designMode) {
         DesignMode.System -> isSystemInDarkTheme()
         DesignMode.Light -> false
         DesignMode.Dark -> true
     }
-    val p = if (dark) Dark else Light
+    val p = themePreset.palette ?: if (designDark) Dark else Light
+    val dark = p.dark
     val scheme = if (dark) {
         darkColorScheme(
             primary = p.accent, onPrimary = p.onAccent, background = p.bg, onBackground = p.ink,
