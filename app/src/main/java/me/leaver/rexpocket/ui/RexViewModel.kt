@@ -83,7 +83,9 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
@@ -144,7 +146,15 @@ class RexViewModel(app: Application) : AndroidViewModel(app) {
     private var updateJob: Job? = null
     val hosts = MutableStateFlow(store.list())
     val tailscale = MutableStateFlow(store.tailscale())
-    val tailscaleStatus: StateFlow<TailscaleStatus> = tailscaleBox.status
+    /** The settings the running node was started for; null while it is stopped or being replaced. */
+    private val tailnetStarted = MutableStateFlow<TailscaleSettings?>(null)
+
+    /** The node's status while it runs for the current settings, so a replaced node's login link never shows. */
+    val tailscaleStatus: StateFlow<TailscaleStatus> =
+        combine(tailscaleBox.status, tailscale, tailnetStarted) { status, settings, started ->
+            if (settings.mode == TailscaleMode.BuiltIn && settings.enabled && started == settings) status
+            else TailscaleStatus()
+        }.stateIn(viewModelScope, SharingStarted.Eagerly, TailscaleStatus())
 
     private val connections = HostConnectionManager(viewModelScope, teardown)
     val hostStates: StateFlow<Map<String, PocketState>> = connections.states
@@ -459,6 +469,7 @@ class RexViewModel(app: Application) : AndroidViewModel(app) {
     /** Brings the node up for [settings]; the login it already has makes this a plain restart. */
     private fun startTailnet(settings: TailscaleSettings) {
         tailnetJob?.cancel()
+        if (tailnetStarted.value != settings) tailnetStarted.value = null
         _tailnetError.value = null
         tailnetJob = viewModelScope.launch {
             try {
@@ -476,15 +487,18 @@ class RexViewModel(app: Application) : AndroidViewModel(app) {
         if (tailscale.value != settings || settings.mode != TailscaleMode.BuiltIn || !settings.enabled) {
             throw CancellationException("Tailnet settings changed")
         }
+        if (tailnetStarted.value != settings) tailnetStarted.value = null
         val port = withContext(Dispatchers.IO) {
             tailscaleBox.start(TailscaleConfig(authKey = "", hostname = settings.hostname, controlUrl = settings.controlUrl))
         }
         if (tailscale.value != settings) throw CancellationException("Tailnet settings changed")
+        tailnetStarted.value = settings
         port
     }
 
     private fun stopTailnet(settings: TailscaleSettings) {
         tailnetJob?.cancel()
+        tailnetStarted.value = null
         val closing = connections.pendingTeardowns()
         tailnetJob = viewModelScope.launch {
             closing.forEach { it.join() }

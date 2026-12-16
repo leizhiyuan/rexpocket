@@ -66,6 +66,7 @@
     <string name="tailscale_leave">Leave tailnet</string>
     <string name="tailscale_hostname">Node name for this phone</string>
     <string name="tailscale_control_url">Control server URL (blank for Tailscale)</string>
+    <string name="tailscale_login_link_rejected">The control server sent a login link that is not HTTPS. The app does not open it. Check the server_url of the control server.</string>
     <string name="tailscale_control_url_invalid">Enter a valid HTTPS server address, such as https://headscale.example.com.</string>
     <string name="tailscale_headscale_hint">Approve this node in the browser, then add a Rex host using its tailnet IP address.</string>
     <string name="tailscale_hint">The app runs its own Tailscale node, so this phone can reach tailnet names such as host.tailnet-xxxx.ts.net without the Tailscale app and without taking over the phone\'s VPN. Joining opens the Tailscale page in a browser to authorize the node once; the login stays in the app. A host whose address is a tailnet name or a 100.x address is dialed through the node automatically. If Rex limits access to one Tailscale account, sign in with the account the computer uses.</string>
