@@ -52,6 +52,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 
 
 import androidx.compose.ui.unit.dp
@@ -68,10 +69,10 @@ import kotlinx.coroutines.delay
 // Pieces several screens use: colour aliases, list rows, fields, header buttons, error text.
 
 @Composable
-internal fun NewSessionButton(enabled: Boolean, onClick: () -> Unit) {
+internal fun NewSessionButton(enabled: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
     val tint = if (enabled) Colors.accent else Colors.muted
     Row(
-        Modifier.clip(RoundedCornerShape(50))
+        modifier.clip(RoundedCornerShape(50))
             .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
             .heightIn(min = 48.dp)
             .padding(horizontal = 10.dp),
@@ -79,7 +80,15 @@ internal fun NewSessionButton(enabled: Boolean, onClick: () -> Unit) {
     ) {
         Glyph(R.drawable.ic_add, tint, size = 18.dp)
         Spacer(Modifier.width(4.dp))
-        Text(stringResource(R.string.session_new), color = tint, fontSize = TextStyles.subhead, fontWeight = FontWeight.SemiBold)
+        Text(
+            stringResource(R.string.session_new),
+            color = tint,
+            fontSize = TextStyles.subhead,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 

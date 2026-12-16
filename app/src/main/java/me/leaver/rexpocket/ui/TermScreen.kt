@@ -223,10 +223,7 @@ internal fun TermScreen(
     var composeDraft by remember { mutableStateOf("") }
     // The pane's editor: what the keyboard key raises, and what Back and the session list drop.
     var keyboard by remember { mutableStateOf<TerminalImeView?>(null) }
-    SideEffect {
-        keyboard?.setVoiceTyping(voiceTyping)
-        keyboard?.setKeyModifiers(mods.any)
-    }
+    SideEffect { keyboard?.setKeyModifiers(mods.any) }
     val view = state.view
     val tab = view?.activeWindow()
     val focused = view?.focusedBlock()
@@ -398,6 +395,7 @@ internal fun TermScreen(
                         onSession = { termSession = it },
                         onKeyboard = { keyboard = it },
                         hardwareKeyboard = hardwareKeys,
+                        voiceTyping = voiceTyping,
                         keyboardVisible = freezeGrid,
                         // A horizontal swipe on the pane moves to the pane beside it, as the dots
                         // under it say there is one.
@@ -621,7 +619,7 @@ internal fun TermScreen(
                 }
                 add(PaletteCommand(navGroup, stringResource(R.string.command_switch_session), icon = R.drawable.ic_swap, keywords = "sessions go to") { sheet = Sheet.Sessions })
                 add(PaletteCommand(navGroup, stringResource(R.string.session_new), icon = R.drawable.ic_add, keywords = "new session shell") { onAct { createShell(null) } })
-                state.sessions.filter { it.id != state.activeSessionId && state.canOpenSession(it.id) }.forEach { s ->
+                state.sessions.filter { it.id != state.activeSessionId && state.phase == Phase.Live }.forEach { s ->
                     add(PaletteCommand(navGroup, s.label, detail = stringResource(R.string.level_session), icon = R.drawable.ic_sessions, keywords = "session ${s.label}") { onOpenSession(s.id) })
                 }
                 if (view != null) {

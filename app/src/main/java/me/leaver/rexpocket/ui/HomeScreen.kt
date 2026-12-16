@@ -6,7 +6,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -35,6 +34,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.Saver
@@ -50,7 +50,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -102,8 +102,17 @@ private data class HomeSession(
     val view: SessionView?,
     val tabs: List<WindowInfo>,
     val activity: Boolean,
-    val ready: Boolean,
+    val fresh: Boolean,
+    val settled: Boolean,
 )
+
+/**
+ * Keeps live session rows visually settled during a brief reconnect while [displayPhase] stays
+ * [Phase.Live], matching [rememberSettledPhase].
+ */
+internal fun isSessionSettled(state: PocketState, displayPhase: Phase, sessionId: String): Boolean =
+    state.hasFreshView(sessionId) ||
+        (displayPhase == Phase.Live && state.phase == Phase.Reconnecting && sessionId in state.views)
 
 /** A pane that is working or waiting is what the eye filters on. */
 private fun PocketState.activityOf(block: BlockInfo): ProgramRecord? =
@@ -137,6 +146,7 @@ internal fun HomeScreen(
     cachedHome: (String) -> CachedHome,
     onBrowse: () -> Unit,
     onConnect: (SavedHost) -> Unit,
+    onOpenSession: (SavedHost, String) -> Unit,
     onOpenTab: (SavedHost, String, String) -> Unit,
     onNewSession: (SavedHost) -> Unit,
     onNewTab: (SavedHost, String) -> Unit,
@@ -187,10 +197,14 @@ internal fun HomeScreen(
             }
         }
         val q = query.trim().lowercase()
+        val settledPhases = hosts.associate { host ->
+            host.id to key(host.id) { rememberSettledPhase((hostStates[host.id] ?: PocketState()).phase) }
+        }
         // Visibility is independent from the connections and alerts owned by the model.
         val visibleHosts = hosts.filter { hostFilter.includes(it.id, hostStates[it.id]?.phase) }
         val rows = visibleHosts.mapNotNull { host ->
             val state = hostStates[host.id] ?: PocketState()
+            val displayPhase = settledPhases[host.id] ?: state.phase
             val cached = cachedHome(host.id)
             val allSessions = if (state.phase == Phase.Live || state.sessions.isNotEmpty()) state.sessions else cached.sessions
             val hostMatch = q.isEmpty() || host.label.lowercase().contains(q) || host.host.contains(q)
@@ -204,7 +218,9 @@ internal fun HomeScreen(
                 val activeTabs = if (activeOnly) tabs.filter { window -> window.blocks.any { state.activityOf(it) != null } } else tabs
                 val shownTabs = if (labelMatch || view == null) activeTabs else activeTabs.filter { tabTitle(view, it, state).text.lowercase().contains(q) }
                 if (!labelMatch && shownTabs.isEmpty()) return@mapNotNull null
-                HomeSession(session, view, shownTabs, sessionActivity, state.canOpenSession(session.id))
+                val fresh = state.hasFreshView(session.id)
+                val settled = isSessionSettled(state, displayPhase, session.id)
+                HomeSession(session, view, shownTabs, sessionActivity, fresh = fresh, settled = settled)
             }
             if (sessions.isEmpty() && (activeOnly || !hostMatch)) return@mapNotNull null
             host to sessions
@@ -214,9 +230,7 @@ internal fun HomeScreen(
             if (searchOpen) {
                 SearchBar(query = query, focus = focus, onQuery = { query = it }, onClose = closeSearch)
             }
-            BoxWithConstraints(Modifier.weight(1f)) {
-                // Leave room for the host name, status and trailing menu at large font sizes.
-                val stackAction = maxWidth - PAGE * 2 < KEY_TEXT + 48.dp + 230.dp * LocalDensity.current.fontScale
+            Box(Modifier.weight(1f)) {
                 LazyColumn(
                     Modifier.fillMaxSize(),
                     state = listState,
@@ -230,10 +244,10 @@ internal fun HomeScreen(
                 ) {
                     rows.forEachIndexed { index, (host, sessions) ->
                         val state = hostStates[host.id] ?: PocketState()
+                        val displayPhase = settledPhases[host.id] ?: state.phase
                         val connected = host.id in hostStates
                         val hostExpanded = host.id !in collapsedHosts || searchOpen
                         item(key = "host-${host.id}") {
-                            val displayPhase = rememberSettledPhase(state.phase)
                             if (index > 0) Spacer(Modifier.height(12.dp))
                             HostHeader(
                                 host = host,
@@ -250,8 +264,7 @@ internal fun HomeScreen(
                                         onConnect(host)
                                     }
                                 },
-                                stackAction = stackAction,
-                                canCreate = opening?.isCreate != true,
+                                canCreate = opening?.isCreate != true && state.phase != Phase.Failed,
                                 onNewSession = { onNewSession(host) },
                                 onMenu = { onBrowse(); menuHost = host },
                             )
@@ -282,9 +295,11 @@ internal fun HomeScreen(
                                             EmptyTabs(
                                                 text = when {
                                                     openingThis -> stringResource(R.string.session_opening)
-                                                    !row.ready && row.view != null -> stringResource(R.string.session_cached)
+                                                    !row.settled -> stringResource(R.string.session_cached)
                                                     else -> stringResource(R.string.no_tabs)
                                                 },
+                                                canOpen = !row.fresh && !openingThis && state.phase != Phase.Failed,
+                                                onOpen = { onOpenSession(host, row.session.id) },
                                             )
                                         } else {
                                             TabCard(
@@ -292,7 +307,7 @@ internal fun HomeScreen(
                                                 row = row,
                                                 state = state,
                                                 opening = sessionOpening,
-                                                open = detail && row.ready && selectedHostId == host.id && state.activeSessionId == row.session.id,
+                                                open = detail && row.settled && selectedHostId == host.id && state.activeSessionId == row.session.id,
                                                 onOpen = { windowId -> onOpenTab(host, row.session.id, windowId) },
                                             )
                                         }
@@ -405,54 +420,82 @@ private fun HostHeader(
     sessionCount: Int,
     expanded: Boolean,
     onToggle: () -> Unit,
-    stackAction: Boolean,
     canCreate: Boolean,
     onNewSession: () -> Unit,
     onMenu: () -> Unit,
 ) {
     val folded = stringResource(R.string.state_folded)
-    Row(
-        Modifier.fillMaxWidth().heightIn(min = 64.dp).clip(RoundedCornerShape(Radius.card))
+    Layout(
+        modifier = Modifier.fillMaxWidth().heightIn(min = 64.dp).clip(RoundedCornerShape(Radius.card))
             .clickable(onClick = onToggle)
             .semantics { if (live && !expanded) stateDescription = folded }
             .padding(start = KEY_MARK),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        // Use the leading slot for the fold affordance so the host name stays readable.
-        if (live) {
-            FoldChevron(expanded, size = 24.dp)
-        } else {
-            Glyph(R.drawable.ic_host, Colors.muted, size = 24.dp)
-        }
-        Spacer(Modifier.width(KEY_TEXT - KEY_MARK - 24.dp))
-        Column(Modifier.weight(1f).padding(vertical = 10.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+        content = {
+            // Use the leading slot for the fold affordance so the host name stays readable.
+            if (live) {
+                FoldChevron(expanded, size = 24.dp)
+            } else {
+                Glyph(R.drawable.ic_host, Colors.muted, size = 24.dp)
+            }
+            Column(Modifier.padding(vertical = 10.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        host.label,
+                        color = Colors.ink,
+                        fontSize = TextStyles.title,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    if (live) {
+                        Spacer(Modifier.width(8.dp))
+                        Dot(phaseTint(phase ?: Phase.Idle), 8.dp)
+                    }
+                }
                 Text(
-                    host.label,
-                    color = Colors.ink,
-                    fontSize = TextStyles.title,
-                    fontWeight = FontWeight.SemiBold,
+                    (if (live) status.orEmpty() else stringResource(R.string.host_not_connected)) +
+                        if (sessionCount > 0) " · " + pluralStringResource(R.plurals.session_count, sessionCount, sessionCount) else "",
+                    color = Colors.muted,
+                    fontSize = TextStyles.label,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f, fill = false),
                 )
-                if (live) {
-                    Spacer(Modifier.width(8.dp))
-                    Dot(phaseTint(phase ?: Phase.Idle), 8.dp)
-                }
             }
-            Text(
-                (if (live) status.orEmpty() else stringResource(R.string.host_not_connected)) +
-                    if (sessionCount > 0) " · " + pluralStringResource(R.plurals.session_count, sessionCount, sessionCount) else "",
-                color = Colors.muted,
-                fontSize = TextStyles.label,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            if (stackAction) NewSessionButton(canCreate, onNewSession)
+            NewSessionButton(canCreate, onNewSession)
+            RoundButton(R.drawable.ic_more, stringResource(R.string.action_more), onMenu, tint = Colors.muted, size = 48.dp)
+        },
+    ) { measurables, constraints ->
+        val loose = constraints.copy(minWidth = 0, minHeight = 0)
+        val leading = measurables[0].measure(loose)
+        val action = measurables[2].measure(loose)
+        val more = measurables[3].measure(loose)
+        val textStart = (KEY_TEXT - KEY_MARK).roundToPx()
+        val maxWidth = constraints.maxWidth
+        val inlineTitleWidth = (maxWidth - textStart - action.width - more.width).coerceAtLeast(0)
+        val stack = inlineTitleWidth < 120.dp.roundToPx()
+        val titleMaxWidth = if (stack) (maxWidth - textStart - more.width).coerceAtLeast(0) else inlineTitleWidth
+        val title = measurables[1].measure(loose.copy(maxWidth = titleMaxWidth))
+        if (!stack) {
+            val height = maxOf(constraints.minHeight, leading.height, title.height, action.height, more.height)
+            layout(maxWidth, height) {
+                leading.placeRelative(0, (height - leading.height) / 2)
+                title.placeRelative(textStart, (height - title.height) / 2)
+                val actionX = (maxWidth - more.width - action.width).coerceAtLeast(textStart + title.width)
+                action.placeRelative(actionX, (height - action.height) / 2)
+                more.placeRelative(maxWidth - more.width, (height - more.height) / 2)
+            }
+        } else {
+            val topHeight = maxOf(leading.height, title.height, more.height)
+            val height = maxOf(constraints.minHeight, topHeight + action.height)
+            val actionX = (textStart - 10.dp.roundToPx()).coerceAtLeast(0)
+            layout(maxWidth, height) {
+                leading.placeRelative(0, (topHeight - leading.height) / 2)
+                title.placeRelative(textStart, (topHeight - title.height) / 2)
+                more.placeRelative(maxWidth - more.width, (topHeight - more.height) / 2)
+                action.placeRelative(actionX, topHeight)
+            }
         }
-        if (!stackAction) NewSessionButton(canCreate, onNewSession)
-        RoundButton(R.drawable.ic_more, stringResource(R.string.action_more), onMenu, tint = Colors.muted, size = 48.dp)
     }
 }
 
@@ -517,13 +560,13 @@ private fun SessionHeader(
     val tabs = row.view?.windows?.size ?: 0
     val detail = when {
         opening -> stringResource(R.string.session_opening)
-        !row.ready && row.view != null -> stringResource(R.string.session_cached)
+        !row.settled -> stringResource(R.string.session_cached)
         row.view != null -> pluralStringResource(R.plurals.session_window_count, tabs, tabs)
         else -> null
     }
     Row(
         Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(RoundedCornerShape(Radius.chip))
-            .alpha(if (row.ready) 1f else 0.6f).clickable(enabled = row.ready, onClick = onToggle)
+            .alpha(if (row.settled) 1f else 0.6f).clickable(onClick = onToggle)
             .padding(start = KEY_MARK),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -552,7 +595,7 @@ private fun SessionHeader(
             onNewTab,
             tint = Colors.muted,
             size = 48.dp,
-            enabled = row.ready && !opening,
+            enabled = row.fresh && !opening,
         )
         FoldChevron(expanded || row.view == null)
     }
@@ -583,7 +626,8 @@ private fun TabCard(
                 window = window,
                 state = state,
                 activity = activity,
-                enabled = row.ready,
+                enabled = row.fresh,
+                settled = row.settled,
                 opening = opening?.blocks(Opening.Existing(hostId, row.session.id, window.id)) == true,
                 open = open && window.id == state.view?.activeWindowId,
                 onOpen = { onOpen(window.id) },
@@ -605,6 +649,7 @@ private fun TabRow(
     state: PocketState,
     activity: ProgramRecord?,
     enabled: Boolean,
+    settled: Boolean,
     opening: Boolean,
     /** True for the tab the pane beside the list is showing. */
     open: Boolean,
@@ -623,7 +668,7 @@ private fun TabRow(
     Row(
         Modifier.fillMaxWidth().heightIn(min = 60.dp)
             .background(if (open) Colors.keyOn else Color.Transparent)
-            .alpha(if (enabled) 1f else 0.6f)
+            .alpha(if (settled) 1f else 0.6f)
             .clickable(enabled = enabled && !opening, role = Role.Button, onClick = onOpen)
             .semantics { if (open) stateDescription = selected }
             .padding(start = KEY_MARK, end = 12.dp),
@@ -699,9 +744,10 @@ private fun AddHostRow(onClick: () -> Unit) {
 }
 
 @Composable
-private fun EmptyTabs(text: String) {
+private fun EmptyTabs(text: String, canOpen: Boolean, onOpen: () -> Unit) {
     Row(
         Modifier.fillMaxWidth().heightIn(min = 56.dp).clip(RoundedCornerShape(Radius.card)).background(Colors.surface)
+            .clickable(enabled = canOpen, role = Role.Button, onClick = onOpen)
             .padding(start = KEY_MARK, end = 16.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {

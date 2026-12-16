@@ -247,7 +247,7 @@ internal fun SettingsSheet(
                     }
                 }
                 val voiceLabel = stringResource(R.string.voice_typing)
-                if (voiceLabel.lowercase().contains(query) || "gboard".contains(query)) {
+                if (matchesVoiceTypingSearch(query, voiceLabel)) {
                     add {
                         CategoryNavRow(
                             label = voiceLabel,
@@ -705,3 +705,15 @@ private val ClipboardReadPolicy.label: Int
         ClipboardReadPolicy.Ask -> R.string.clipboard_read_ask
         ClipboardReadPolicy.Always -> R.string.clipboard_read_always
     }
+
+private val VOICE_TYPING_KEYWORDS = listOf("gboard", "voice", "mic", "microphone", "dictation")
+private val SEARCH_WHITESPACE = Regex("\\s+")
+
+internal fun matchesVoiceTypingSearch(query: String, label: String): Boolean {
+    val loweredLabel = label.lowercase()
+    if (loweredLabel.contains(query)) return true
+    if (query.length < 2) return false
+    return query.split(SEARCH_WHITESPACE).all { token ->
+        token.isEmpty() || loweredLabel.contains(token) || VOICE_TYPING_KEYWORDS.any { it.startsWith(token) }
+    }
+}

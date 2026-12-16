@@ -159,15 +159,41 @@ class TerminalRouteTest {
     }
 
     @Test
-    fun `a cached view is only actionable after this connection refreshes it`() {
+    fun `a cached view is only fresh after this connection refreshes it`() {
         val v = view("session:1", listOf("block:1"))
         val state = PocketState(phase = Phase.Live, views = mapOf(v.sessionId to v))
-        assertFalse(state.canOpenSession(v.sessionId))
+        assertFalse(state.hasFreshView(v.sessionId))
         val fresh = state.copy(viewsRefreshed = setOf(v.sessionId))
-        assertTrue(fresh.canOpenSession(v.sessionId))
+        assertTrue(fresh.hasFreshView(v.sessionId))
         for (phase in Phase.entries.filter { it != Phase.Live }) {
-            assertFalse(fresh.copy(phase = phase).canOpenSession(v.sessionId))
+            assertFalse(fresh.copy(phase = phase).hasFreshView(v.sessionId))
         }
+    }
+
+    @Test
+    fun `brief reconnect keeps existing views visually settled until phase display settles`() {
+        val v = view("session:1", listOf("block:1"))
+        val reconnecting = PocketState(phase = Phase.Reconnecting, views = mapOf(v.sessionId to v))
+        assertTrue(isSessionSettled(reconnecting, displayPhase = Phase.Live, sessionId = v.sessionId))
+        assertFalse(isSessionSettled(reconnecting, displayPhase = Phase.Reconnecting, sessionId = v.sessionId))
+        assertFalse(isSessionSettled(reconnecting, displayPhase = Phase.Live, sessionId = "session:2"))
+        val connecting = PocketState(phase = Phase.Connecting, views = mapOf(v.sessionId to v))
+        assertFalse(isSessionSettled(connecting, displayPhase = Phase.Live, sessionId = v.sessionId))
+    }
+
+    @Test
+    fun `voice typing search matches explicit keywords without single-letter false positives`() {
+        assertTrue(matchesVoiceTypingSearch("voice", "Voice typing"))
+        assertTrue(matchesVoiceTypingSearch("gboard", "语音输入"))
+        assertTrue(matchesVoiceTypingSearch("gb", "语音输入"))
+        assertTrue(matchesVoiceTypingSearch("gboard voice", "语音输入"))
+        assertTrue(matchesVoiceTypingSearch("mic", "Voice typing"))
+        assertTrue(matchesVoiceTypingSearch("语音", "语音输入"))
+        assertFalse(matchesVoiceTypingSearch("a", "语音输入"))
+        assertFalse(matchesVoiceTypingSearch("d", "语音输入"))
+        assertFalse(matchesVoiceTypingSearch("board", "语音输入"))
+        assertFalse(matchesVoiceTypingSearch("ar", "语音输入"))
+        assertFalse(matchesVoiceTypingSearch("gboard foo", "语音输入"))
     }
 
     @Test

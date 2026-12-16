@@ -169,6 +169,7 @@ fun RexPocketApp(model: RexViewModel) {
                         cachedHome = model::cachedHome,
                         onBrowse = model::browseHome,
                         onConnect = { model.connect(it) },
+                        onOpenSession = model::openSessionOn,
                         onOpenTab = model::openTabOn,
                         onNewSession = model::createSessionOn,
                         onNewTab = model::newTabOn,
