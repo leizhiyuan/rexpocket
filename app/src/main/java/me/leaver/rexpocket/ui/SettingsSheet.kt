@@ -86,6 +86,8 @@ internal fun SettingsSheet(
     onTerminalThemePreset: (TerminalThemePreset) -> Unit,
     fontScale: Float,
     onFontScale: (Float) -> Unit,
+    voiceTyping: Boolean,
+    onVoiceTyping: (Boolean) -> Unit,
     keyBarShift: Boolean,
     keyBarAlt: Boolean,
     onKeyBarShift: (Boolean) -> Unit,
@@ -241,6 +243,17 @@ internal fun SettingsSheet(
                             icon = R.drawable.ic_paste,
                             detail = stringResource(clipboardReadPolicy.label),
                             onClick = { page = SettingsPage.Terminal; search = "" },
+                        )
+                    }
+                }
+                val voiceLabel = stringResource(R.string.voice_typing)
+                if (voiceLabel.lowercase().contains(query) || "gboard".contains(query)) {
+                    add {
+                        CategoryNavRow(
+                            label = voiceLabel,
+                            icon = R.drawable.ic_keyboard,
+                            detail = stringResource(if (voiceTyping) R.string.filter_on else R.string.filter_off),
+                            onClick = { page = SettingsPage.Keyboard; search = "" },
                         )
                     }
                 }
@@ -474,6 +487,21 @@ internal fun SettingsSheet(
                 }
 
                 SettingsPage.Keyboard -> {
+                    Group {
+                        SheetItem(
+                            label = stringResource(R.string.voice_typing),
+                            icon = R.drawable.ic_keyboard,
+                            detail = stringResource(if (voiceTyping) R.string.filter_on else R.string.filter_off),
+                            keepOpen = true,
+                            onClick = { onVoiceTyping(!voiceTyping) },
+                        )
+                    }
+                    Text(
+                        stringResource(R.string.voice_typing_note),
+                        color = Colors.muted,
+                        fontSize = TextStyles.label,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                    )
                     Group {
                         SheetItem(
                             label = stringResource(R.string.keybar_title),

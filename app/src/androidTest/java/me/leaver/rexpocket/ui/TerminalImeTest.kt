@@ -91,6 +91,18 @@ class TerminalImeTest {
         assertTrue(attrs.imeOptions and EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING != 0)
     }
 
+    @Test
+    fun voiceTypingOnlyRelaxesTheLearningFlagUntilDisabled() = onMain {
+        fun options() = EditorInfo().also { keyboard.onCreateInputConnection(it) }.imeOptions
+        val original = options()
+        keyboard.setVoiceTyping(true)
+        assertEquals(original and EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING.inv(), options())
+        connect().commitText("hello world", 1)
+        assertEquals("hello world", sent.toString())
+        keyboard.setVoiceTyping(false)
+        assertEquals(original, options())
+    }
+
     /** The Zhuyin flow: bopomofo composes, the chosen Han characters are committed and only they are sent. */
     @Test
     fun composingStaysOutOfThePaneAndTheCommittedHanIsSent() {

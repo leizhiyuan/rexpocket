@@ -329,4 +329,6 @@
     <string name="clipboard_read_allow_session">僅這次工作階段允許</string>
     <string name="clipboard_read_allow_always">一律允許</string>
     <string name="clipboard_read_deny">拒絕</string>
+    <string name="voice_typing">語音輸入</string>
+    <string name="voice_typing_note">允許 Gboard 顯示麥克風。鍵盤可能會學習終端機輸入的內容，包括密碼等敏感資訊。</string>
 </resources>

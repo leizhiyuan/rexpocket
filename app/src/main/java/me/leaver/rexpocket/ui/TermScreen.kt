@@ -190,6 +190,7 @@ internal fun TermScreen(
     onRetryUpload: () -> Unit,
     /** True when the key bar is kept even with a keyboard on the desk. */
     keyBarWithKeyboard: Boolean = false,
+    voiceTyping: Boolean = false,
     keyBarShift: Boolean = false,
     keyBarAlt: Boolean = false,
     /** True when this pane shares the window with the list, which is then the way back. */
@@ -222,7 +223,10 @@ internal fun TermScreen(
     var composeDraft by remember { mutableStateOf("") }
     // The pane's editor: what the keyboard key raises, and what Back and the session list drop.
     var keyboard by remember { mutableStateOf<TerminalImeView?>(null) }
-    SideEffect { keyboard?.setKeyModifiers(mods.any) }
+    SideEffect {
+        keyboard?.setVoiceTyping(voiceTyping)
+        keyboard?.setKeyModifiers(mods.any)
+    }
     val view = state.view
     val tab = view?.activeWindow()
     val focused = view?.focusedBlock()

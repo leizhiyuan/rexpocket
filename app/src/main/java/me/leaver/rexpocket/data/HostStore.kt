@@ -205,6 +205,12 @@ class HostStore(context: Context) {
         prefs.edit().putBoolean(KEY_KEY_BAR, on).apply()
     }
 
+    fun voiceTyping(): Boolean = prefs.getBoolean(KEY_VOICE_TYPING, false)
+
+    fun setVoiceTyping(on: Boolean) {
+        prefs.edit().putBoolean(KEY_VOICE_TYPING, on).apply()
+    }
+
     fun keyBarShift(): Boolean = prefs.getBoolean(KEY_KEY_BAR_SHIFT, false)
 
     fun setKeyBarShift(on: Boolean) {
@@ -269,6 +275,7 @@ class HostStore(context: Context) {
         private const val KEY_DESIGN_MODE = "design_mode"
         private const val KEY_THEME_PRESET = "terminal_theme_preset"
         private const val KEY_KEY_BAR = "key_bar_always"
+        private const val KEY_VOICE_TYPING = "voice_typing"
         private const val KEY_KEY_BAR_SHIFT = "keybar_shift"
         private const val KEY_KEY_BAR_ALT = "keybar_alt"
         private const val KEY_TAILSCALE_MODE = "tailscale_mode"

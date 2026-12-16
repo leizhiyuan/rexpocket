@@ -329,4 +329,6 @@
     <string name="clipboard_read_allow_session">仅本次会话允许</string>
     <string name="clipboard_read_allow_always">始终允许</string>
     <string name="clipboard_read_deny">拒绝</string>
+    <string name="voice_typing">语音输入</string>
+    <string name="voice_typing_note">允许 Gboard 显示麦克风。键盘可能会学习终端输入的内容，包括密码等敏感信息。</string>
 </resources>

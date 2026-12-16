@@ -58,6 +58,15 @@ internal class TerminalImeView(context: Context, private val flushInput: ((Strin
         isFocusableInTouchMode = true
     }
 
+    // Gboard can suppress dictation in incognito mode. Only leave it by explicit opt-in.
+    fun setVoiceTyping(enabled: Boolean) {
+        val privateFlag = EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
+        val options = if (enabled) imeOptions and privateFlag.inv() else imeOptions or privateFlag
+        if (imeOptions == options) return
+        imeOptions = options
+        if (isFocused) context.getSystemService(InputMethodManager::class.java)?.restartInput(this)
+    }
+
     fun showIme() {
         requestedUntil = SystemClock.uptimeMillis() + IME_REQUEST_TIMEOUT_MS
         requestFocus()
