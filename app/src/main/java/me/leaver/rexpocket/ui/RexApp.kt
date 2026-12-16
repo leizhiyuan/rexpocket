@@ -84,6 +84,7 @@ fun RexPocketApp(model: RexViewModel) {
     val terminalThemePreset by model.terminalThemePreset.collectAsState()
     val clipboardReadPolicy by model.clipboardReadPolicy.collectAsState()
     val clipboardReadPrompt by model.clipboardReadPrompt.collectAsState()
+    val voiceTyping by model.voiceTyping.collectAsState()
     val keyBarShift by model.keyBarShift.collectAsState()
     val keyBarAlt by model.keyBarAlt.collectAsState()
     val keyBar by model.keyBar.collectAsState()
@@ -214,6 +215,7 @@ fun RexPocketApp(model: RexViewModel) {
                     targetSessionId = target?.sessionId,
                     targetBlockId = target?.blockId,
                     paneHint = paneHint,
+                    voiceTyping = voiceTyping,
                     keyBarWithKeyboard = keyBar,
                     keyBarShift = keyBarShift,
                     keyBarAlt = keyBarAlt,
@@ -347,6 +349,8 @@ fun RexPocketApp(model: RexViewModel) {
                 onFontScale = model::setFont,
                 keyBarShift = keyBarShift,
                 keyBarAlt = keyBarAlt,
+                voiceTyping = voiceTyping,
+                onVoiceTyping = model::setVoiceTyping,
                 onKeyBarShift = model::setKeyBarShift,
                 onKeyBarAlt = model::setKeyBarAlt,
                 keyBar = keyBar,

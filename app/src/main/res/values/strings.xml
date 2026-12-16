@@ -335,4 +335,6 @@
     <string name="clipboard_read_allow_session">Allow for this session</string>
     <string name="clipboard_read_allow_always">Always allow</string>
     <string name="clipboard_read_deny">Deny</string>
+    <string name="voice_typing">Voice typing</string>
+    <string name="voice_typing_note">Allow Gboard to offer its microphone. Your keyboard may learn from terminal input, including secrets.</string>
 </resources>
