@@ -26,6 +26,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.pluralStringResource
@@ -61,6 +62,7 @@ internal fun SessionSheet(
                 SheetItem(
                     label = session.label,
                     detail = tabs?.let { pluralStringResource(R.plurals.session_window_count, it, it) },
+                    enabled = state.canOpenSession(session.id),
                     marked = active,
                 ) { onOpen(session.id) }
             }
@@ -228,6 +230,7 @@ internal fun SheetScope.SheetItem(
     detail: String? = null,
     marked: Boolean = false,
     icon: Int? = null,
+    enabled: Boolean = true,
     keepOpen: Boolean = false,
     keepPathEnd: Boolean = false,
     leading: (@Composable () -> Unit)? = null,
@@ -235,7 +238,8 @@ internal fun SheetScope.SheetItem(
 ) {
     Row(
         Modifier.fillMaxWidth().heightIn(min = 56.dp)
-            .clickable { if (keepOpen) onClick() else close(onClick) }
+            .alpha(if (enabled) 1f else 0.6f)
+            .clickable(enabled = enabled) { if (keepOpen) onClick() else close(onClick) }
             .padding(horizontal = 16.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {

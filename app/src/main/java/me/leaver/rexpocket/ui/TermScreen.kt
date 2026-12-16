@@ -617,7 +617,7 @@ internal fun TermScreen(
                 }
                 add(PaletteCommand(navGroup, stringResource(R.string.command_switch_session), icon = R.drawable.ic_swap, keywords = "sessions go to") { sheet = Sheet.Sessions })
                 add(PaletteCommand(navGroup, stringResource(R.string.session_new), icon = R.drawable.ic_add, keywords = "new session shell") { onAct { createShell(null) } })
-                state.sessions.filter { it.id != state.activeSessionId }.forEach { s ->
+                state.sessions.filter { it.id != state.activeSessionId && state.canOpenSession(it.id) }.forEach { s ->
                     add(PaletteCommand(navGroup, s.label, detail = stringResource(R.string.level_session), icon = R.drawable.ic_sessions, keywords = "session ${s.label}") { onOpenSession(s.id) })
                 }
                 if (view != null) {

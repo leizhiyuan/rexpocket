@@ -17,7 +17,6 @@ import me.leaver.rexpocket.R
 import me.leaver.rexpocket.alerts.Alert
 import me.leaver.rexpocket.alerts.AlertTarget
 import me.leaver.rexpocket.alerts.Alerts
-import me.leaver.rexpocket.core.ListedSession
 import me.leaver.rexpocket.core.Phase
 import me.leaver.rexpocket.core.PocketSession
 import me.leaver.rexpocket.core.PocketState
@@ -38,6 +37,7 @@ import me.leaver.rexpocket.core.TerminalFeed
 import me.leaver.rexpocket.core.UpdateChannel
 import me.leaver.rexpocket.core.toProblem
 import me.leaver.rexpocket.core.RexClient
+import me.leaver.rexpocket.data.CachedHome
 import me.leaver.rexpocket.data.ClipboardReadPolicy
 import me.leaver.rexpocket.data.DesignMode
 import me.leaver.rexpocket.data.TerminalThemePreset
@@ -546,7 +546,7 @@ class RexViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun ensureConnected(target: SavedHost): HostConnection {
         connections[target.id]?.let { return it }
-        val cached = store.cachedSessions(target.id)
+        val cached = store.cachedHome(target.id).sessions
         val c = connections.add(target, cached)
         val previousSession = store.lastSession(target.id)
         val settings = store.tailscale()
@@ -662,8 +662,13 @@ class RexViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
         launch {
-            s.state.filter { it.phase == Phase.Live }.map { it.sessions }.distinctUntilChanged()
-                .collect { store.setCachedSessions(hostId, it) }
+            s.state.filter { it.phase == Phase.Live }
+                .distinctUntilChanged { a, b ->
+                    a.sessions == b.sessions && a.views == b.views && a.viewsRefreshed == b.viewsRefreshed
+                }
+                .map { store.cachedHome(hostId).refreshed(it) }
+                .distinctUntilChanged()
+                .collect { store.setCachedHome(hostId, it) }
         }
         launch {
             combine(s.state, route, _selectedHostId) { st, r, selected ->
@@ -806,7 +811,7 @@ class RexViewModel(app: Application) : AndroidViewModel(app) {
             newWindow()
         }
 
-    fun cachedSessions(hostId: String): List<ListedSession> = store.cachedSessions(hostId)
+    internal fun cachedHome(hostId: String): CachedHome = store.cachedHome(hostId)
 
     private fun enterSession(
         target: SavedHost,

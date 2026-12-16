@@ -159,14 +159,15 @@ class TerminalRouteTest {
     }
 
     @Test
-    fun `home keeps existing views visible during reconnect but not when disconnected`() {
+    fun `a cached view is only actionable after this connection refreshes it`() {
         val v = view("session:1", listOf("block:1"))
-        assertTrue(shouldShowHostViews(PocketState(phase = Phase.Live)))
-        assertTrue(shouldShowHostViews(PocketState(phase = Phase.Reconnecting, views = mapOf("session:1" to v))))
-        assertFalse(shouldShowHostViews(PocketState(phase = Phase.Reconnecting, views = emptyMap())))
-        assertFalse(shouldShowHostViews(PocketState(phase = Phase.Connecting, views = mapOf("session:1" to v))))
-        assertFalse(shouldShowHostViews(PocketState(phase = Phase.Idle, views = mapOf("session:1" to v))))
-        assertFalse(shouldShowHostViews(PocketState(phase = Phase.Failed, views = mapOf("session:1" to v))))
+        val state = PocketState(phase = Phase.Live, views = mapOf(v.sessionId to v))
+        assertFalse(state.canOpenSession(v.sessionId))
+        val fresh = state.copy(viewsRefreshed = setOf(v.sessionId))
+        assertTrue(fresh.canOpenSession(v.sessionId))
+        for (phase in Phase.entries.filter { it != Phase.Live }) {
+            assertFalse(fresh.copy(phase = phase).canOpenSession(v.sessionId))
+        }
     }
 
     @Test
