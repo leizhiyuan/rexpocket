@@ -42,6 +42,7 @@ import androidx.compose.runtime.setValue
 import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.focus.FocusRequester
@@ -71,6 +72,7 @@ import me.leaver.rexpocket.core.ProgramRecord
 import me.leaver.rexpocket.core.SessionView
 import me.leaver.rexpocket.core.TailnetPath
 import me.leaver.rexpocket.core.WindowInfo
+import me.leaver.rexpocket.data.CachedHome
 import me.leaver.rexpocket.data.SavedHost
 
 // The hosts, each with its sessions under it and their tabs under those: one list to search, one
@@ -97,15 +99,12 @@ private data class HomeSession(
     val view: SessionView?,
     val tabs: List<WindowInfo>,
     val activity: Boolean,
+    val ready: Boolean,
 )
 
 /** A pane that is working or waiting is what the eye filters on. */
 private fun PocketState.activityOf(block: BlockInfo): ProgramRecord? =
     blockStatus[block.id]?.takeIf { it.state == "working" || it.state == "blocked" }
-
-/** Keeps a host's live tab cards visible across a brief reconnect instead of collapsing to Cached. */
-internal fun shouldShowHostViews(state: PocketState): Boolean =
-    state.phase == Phase.Live || (state.phase == Phase.Reconnecting && state.views.isNotEmpty())
 
 /** The folds of the list, as one saveable value: which hosts and sessions are open. */
 private val StringSetSaver = Saver<Set<String>, List<String>>(
@@ -132,10 +131,9 @@ internal fun HomeScreen(
     detail: Boolean = false,
     tailnetPaths: Map<String, TailnetPath>,
     opening: Opening?,
-    cachedSessions: (String) -> List<ListedSession>,
+    cachedHome: (String) -> CachedHome,
     onBrowse: () -> Unit,
     onConnect: (SavedHost) -> Unit,
-    onOpenSession: (SavedHost, String) -> Unit,
     onOpenTab: (SavedHost, String, String) -> Unit,
     onNewSession: (SavedHost) -> Unit,
     onNewTab: (SavedHost, String) -> Unit,
@@ -190,11 +188,11 @@ internal fun HomeScreen(
         val visibleHosts = hosts.filter { hostFilter.includes(it.id, hostStates[it.id]?.phase) }
         val rows = visibleHosts.mapNotNull { host ->
             val state = hostStates[host.id] ?: PocketState()
-            val showViews = shouldShowHostViews(state)
-            val allSessions = if (showViews) state.sessions else cachedSessions(host.id)
+            val cached = cachedHome(host.id)
+            val allSessions = if (state.phase == Phase.Live || state.sessions.isNotEmpty()) state.sessions else cached.sessions
             val hostMatch = q.isEmpty() || host.label.lowercase().contains(q) || host.host.contains(q)
             val sessions = allSessions.mapNotNull { session ->
-                val view = if (showViews) state.views[session.id] else null
+                val view = state.views[session.id] ?: cached.views[session.id]
                 val tabs = view?.windows.orEmpty()
                 val sessionActivity = tabs.any { window -> window.blocks.any { state.activityOf(it) != null } }
                 if (activeOnly && !sessionActivity) return@mapNotNull null
@@ -203,7 +201,7 @@ internal fun HomeScreen(
                 val activeTabs = if (activeOnly) tabs.filter { window -> window.blocks.any { state.activityOf(it) != null } } else tabs
                 val shownTabs = if (labelMatch || view == null) activeTabs else activeTabs.filter { tabTitle(view, it, state).text.lowercase().contains(q) }
                 if (!labelMatch && shownTabs.isEmpty()) return@mapNotNull null
-                HomeSession(session, view, shownTabs, sessionActivity)
+                HomeSession(session, view, shownTabs, sessionActivity, state.canOpenSession(session.id))
             }
             if (sessions.isEmpty() && (activeOnly || !hostMatch)) return@mapNotNull null
             host to sessions
@@ -228,7 +226,6 @@ internal fun HomeScreen(
                     rows.forEachIndexed { index, (host, sessions) ->
                         val state = hostStates[host.id] ?: PocketState()
                         val connected = host.id in hostStates
-                        val showViews = shouldShowHostViews(state)
                         val hostExpanded = host.id !in collapsedHosts || searchOpen
                         item(key = "host-${host.id}") {
                             val displayPhase = rememberSettledPhase(state.phase)
@@ -262,16 +259,11 @@ internal fun HomeScreen(
                                 item(key = sessionRowKey(host.id, row.session.id)) {
                                     SessionHeader(
                                         row = row,
-                                        live = showViews,
                                         opening = openingThis,
                                         expanded = sessionExpanded,
                                         onToggle = {
-                                            if (row.view == null) {
-                                                onOpenSession(host, row.session.id)
-                                            } else {
-                                                onBrowse()
-                                                collapsedSessions = if (sessionExpanded) collapsedSessions + sessionKey else collapsedSessions - sessionKey
-                                            }
+                                            onBrowse()
+                                            collapsedSessions = if (sessionExpanded) collapsedSessions + sessionKey else collapsedSessions - sessionKey
                                         },
                                         onNewTab = { onNewTab(host, row.session.id) },
                                     )
@@ -282,12 +274,9 @@ internal fun HomeScreen(
                                             EmptyTabs(
                                                 text = when {
                                                     openingThis -> stringResource(R.string.session_opening)
-                                                    !showViews -> stringResource(R.string.session_cached)
-                                                    row.view == null -> stringResource(R.string.session_open_to_load)
+                                                    !row.ready && row.view != null -> stringResource(R.string.session_cached)
                                                     else -> stringResource(R.string.no_tabs)
                                                 },
-                                                canOpen = row.view == null && !openingThis,
-                                                onOpen = { onOpenSession(host, row.session.id) },
                                             )
                                         } else {
                                             TabCard(
@@ -295,7 +284,7 @@ internal fun HomeScreen(
                                                 row = row,
                                                 state = state,
                                                 opening = sessionOpening,
-                                                open = detail && showViews && selectedHostId == host.id && state.activeSessionId == row.session.id,
+                                                open = detail && row.ready && selectedHostId == host.id && state.activeSessionId == row.session.id,
                                                 onOpen = { windowId -> onOpenTab(host, row.session.id, windowId) },
                                             )
                                         }
@@ -504,7 +493,6 @@ private fun HostStatus(state: PocketState, path: TailnetPath?, onRetry: () -> Un
 @Composable
 private fun SessionHeader(
     row: HomeSession,
-    live: Boolean,
     opening: Boolean,
     expanded: Boolean,
     onToggle: () -> Unit,
@@ -513,12 +501,13 @@ private fun SessionHeader(
     val tabs = row.view?.windows?.size ?: 0
     val detail = when {
         opening -> stringResource(R.string.session_opening)
+        !row.ready && row.view != null -> stringResource(R.string.session_cached)
         row.view != null -> pluralStringResource(R.plurals.session_window_count, tabs, tabs)
-        !live -> stringResource(R.string.session_cached)
         else -> null
     }
     Row(
-        Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(RoundedCornerShape(Radius.chip)).clickable(onClick = onToggle)
+        Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(RoundedCornerShape(Radius.chip))
+            .alpha(if (row.ready) 1f else 0.6f).clickable(enabled = row.ready, onClick = onToggle)
             .padding(start = KEY_MARK),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -547,7 +536,7 @@ private fun SessionHeader(
             onNewTab,
             tint = Colors.muted,
             size = 48.dp,
-            enabled = !opening,
+            enabled = row.ready && !opening,
         )
         FoldChevron(expanded || row.view == null)
     }
@@ -578,6 +567,7 @@ private fun TabCard(
                 window = window,
                 state = state,
                 activity = activity,
+                enabled = row.ready,
                 opening = opening?.blocks(Opening.Existing(hostId, row.session.id, window.id)) == true,
                 open = open && window.id == state.view?.activeWindowId,
                 onOpen = { onOpen(window.id) },
@@ -598,6 +588,7 @@ private fun TabRow(
     window: WindowInfo,
     state: PocketState,
     activity: ProgramRecord?,
+    enabled: Boolean,
     opening: Boolean,
     /** True for the tab the pane beside the list is showing. */
     open: Boolean,
@@ -616,7 +607,8 @@ private fun TabRow(
     Row(
         Modifier.fillMaxWidth().heightIn(min = 60.dp)
             .background(if (open) Colors.keyOn else Color.Transparent)
-            .clickable(enabled = !opening, role = Role.Button, onClick = onOpen)
+            .alpha(if (enabled) 1f else 0.6f)
+            .clickable(enabled = enabled && !opening, role = Role.Button, onClick = onOpen)
             .semantics { if (open) stateDescription = selected }
             .padding(start = KEY_MARK, end = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -691,16 +683,13 @@ private fun AddHostRow(onClick: () -> Unit) {
 }
 
 @Composable
-private fun EmptyTabs(text: String, canOpen: Boolean, onOpen: () -> Unit) {
+private fun EmptyTabs(text: String) {
     Row(
         Modifier.fillMaxWidth().heightIn(min = 56.dp).clip(RoundedCornerShape(Radius.card)).background(Colors.surface)
-            .clickable(enabled = canOpen, onClick = onOpen).padding(start = KEY_MARK, end = 16.dp),
+            .padding(start = KEY_MARK, end = 16.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(text, color = Colors.muted, fontSize = TextStyles.subhead, modifier = Modifier.weight(1f))
-        if (canOpen) {
-            Text(stringResource(R.string.session_tap_open), color = Colors.accent, fontSize = TextStyles.subhead, fontWeight = FontWeight.Medium)
-        }
     }
 }
 

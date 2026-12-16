@@ -80,6 +80,9 @@ class ReconnectStateTest {
                     },
                 )
 
+                assertFalse(session.state.value.canOpenSession("session:1"))
+                assertFalse(session.state.value.canOpenSession("session:2"))
+
                 // Simulate a server restart with a lower revision (1 < previous 5) and a renamed tab on session:2.
                 rex.secondRevision = 1
                 rex.session2TabLabel = "restarted-tab"
@@ -92,6 +95,11 @@ class ReconnectStateTest {
                             it.views["session:2"]?.windows?.firstOrNull()?.label == "restarted-tab"
                     }
                 }
+                val firstLive = observed.first { it.phase == Phase.Live }
+                assertTrue(firstLive.canOpenSession("session:1"))
+                assertTrue("session:2" in firstLive.views)
+                assertFalse(firstLive.canOpenSession("session:2"))
+                assertTrue(session.state.value.canOpenSession("session:2"))
             } finally {
                 collector.cancel()
                 session.stop()

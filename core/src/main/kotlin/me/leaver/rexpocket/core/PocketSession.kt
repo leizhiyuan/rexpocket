@@ -67,6 +67,8 @@ data class PocketState(
     val activeSessionId: String? = null,
     val view: SessionView? = null,
     val views: Map<String, SessionView> = emptyMap(),
+    /** Views confirmed by the current connection. Other views are display-only during recovery. */
+    val viewsRefreshed: Set<String> = emptySet(),
     /** What each pane's program says it is doing, summarized; kept current by Rex's events. */
     val blockStatus: Map<String, ProgramRecord> = emptyMap(),
     /** The working directory of each pane, including tabs that are not open on the phone. */
@@ -86,6 +88,8 @@ data class PocketState(
     /** Open `rex.ui` prompts waiting for an answer from this or another connected Rex app. */
     val pendingPrompts: List<ServerPrompt> = emptyList(),
 ) {
+    fun canOpenSession(id: String): Boolean = phase == Phase.Live && id in viewsRefreshed
+
     val workingDirectory: WorkingDirectory? get() = view?.focusedBlock()?.id?.let { directories[it] }
     val pwd: String? get() = workingDirectory?.path
     val pendingPrompt: ServerPrompt? get() = pendingPrompts.firstOrNull()
@@ -152,7 +156,6 @@ class PocketSession(
     // independent locks. A delayed attach/view cannot resurrect a session removed by an event.
     private val structure = Mutex()
     private val attachSequences = mutableMapOf<String, Long>()
-    private val viewsRefreshed: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
     private var listSequence: Long? = null
 
     private val keymapMutex = Mutex()
@@ -587,7 +590,7 @@ class PocketSession(
             val fromRex = parseView(reply.payload.getJSONObject("view"))
             if (fromRex.sessionId != sessionId) throw NotReadyException("Rex returned a different session")
             val previous = state.value.views[sessionId]
-            val refreshed = sessionId in viewsRefreshed
+            val refreshed = sessionId in _state.value.viewsRefreshed
             // Do not force an older attach view back over a newer accepted view.
             val older = reply.sequence?.let { seq -> attachSequences[sessionId]?.let { seq < it } } == true
             val view = if (refreshed && previous != null && (older || fromRex.revision < previous.revision)) previous else fromRex
@@ -597,12 +600,12 @@ class PocketSession(
             val placed = view.placedAt(places[sessionId])
             val removed = previous?.allBlocks()?.map { it.id }.orEmpty()
             rememberAttachSequence(sessionId, reply.sequence)
-            viewsRefreshed += sessionId
             preferred = sessionId
             _state.update {
                 it.copy(
                     owning = false, released = false, activeSessionId = sessionId, view = placed,
                     views = it.views + (sessionId to placed),
+                    viewsRefreshed = it.viewsRefreshed + sessionId,
                     sessions = mergeSession(it.sessions, ListedSession(sessionId, placed.label)),
                 )
             }
@@ -924,7 +927,7 @@ class PocketSession(
             // Reset structural ordering under the same lock used to commit snapshots.
             structure.withLock {
                 attachSequences.clear()
-                viewsRefreshed.clear()
+                _state.update { it.copy(viewsRefreshed = emptySet()) }
                 listSequence = null
             }
             // Events sent while the connection was down may have been missed, so every pane is
@@ -1051,9 +1054,9 @@ class PocketSession(
                 activeSessionId = active,
                 view = view,
                 views = nextViews,
+                viewsRefreshed = setOfNotNull(view?.sessionId?.takeIf { id -> id in sessionIds }),
             )
         }
-        if (view != null && view.sessionId.isNotEmpty()) viewsRefreshed += view.sessionId
         forgetRemovedBlocks(oldBlocks)
         preferred = active
         listSequence = reply.sequence
@@ -1294,7 +1297,7 @@ class PocketSession(
         when (type) {
             "session_view_changed" -> {
                 val revision = payload.optLong("revision")
-                val known = if (sid in viewsRefreshed) _state.value.views[sid]?.revision ?: -1 else -1
+                val known = if (sid in _state.value.viewsRefreshed) _state.value.views[sid]?.revision ?: -1 else -1
                 if (revision > known) refreshViewLocked(client, sid)
             }
             // A queued label event can precede a view we already hold. Ask for the current
@@ -1425,13 +1428,13 @@ class PocketSession(
     private fun dropSession(id: String) {
         val removed = _state.value.views[id]?.allBlocks()?.map { it.id }.orEmpty()
         attachSequences.remove(id)
-        viewsRefreshed -= id
         _state.update {
             val rest = it.sessions.filter { s -> s.id != id }
             val view = if (it.view?.sessionId == id) null else it.view
             it.copy(
                 sessions = rest,
                 views = it.views - id,
+                viewsRefreshed = it.viewsRefreshed - id,
                 view = view,
                 activeSessionId = if (it.activeSessionId == id) rest.firstOrNull()?.id else it.activeSessionId,
             )
@@ -1500,7 +1503,7 @@ class PocketSession(
     private fun applyView(fromRex: SessionView) {
         if (fromRex.sessionId.isEmpty()) return
         val previous = state.value.views[fromRex.sessionId]
-        val refreshed = fromRex.sessionId in viewsRefreshed
+        val refreshed = fromRex.sessionId in _state.value.viewsRefreshed
         if (refreshed && previous != null && fromRex.revision < previous.revision) return
         if (state.value.sessions.none { it.id == fromRex.sessionId }) return
         if (fromRex.allBlocks().any { it.id !in statusRead }) statusWake.trySend(Unit)
@@ -1534,12 +1537,12 @@ class PocketSession(
             val active = it.activeSessionId == view.sessionId || it.activeSessionId == null
             it.copy(
                 views = views,
+                viewsRefreshed = it.viewsRefreshed + view.sessionId,
                 view = if (active) view else it.view,
                 activeSessionId = it.activeSessionId ?: view.sessionId,
                 sessions = mergeSession(it.sessions, ListedSession(view.sessionId, view.label)),
             )
         }
-        viewsRefreshed += view.sessionId
         forgetRemovedBlocks(oldBlocks)
     }
 
@@ -1966,7 +1969,7 @@ class PocketSession(
             combine(active, watching) { visible, watched -> visible || watched }.first { it }
             // Retry missing views as well as missing status reads. An initial view failure
             // must not leave a host's session absent until the next reconnect.
-            val missing = _state.value.let { st -> st.sessions.map { it.id }.filter { it !in viewsRefreshed } }
+            val missing = _state.value.let { st -> st.sessions.map { it.id }.filter { it !in st.viewsRefreshed } }
             if (missing.isNotEmpty()) loadSessionViews(missing)
             val state = _state.value
             val shown = state.view?.sessionId

@@ -155,7 +155,7 @@ internal fun SessionGridSheet(
             val rows = entries.chunked(2)
             val haptics = LocalHapticFeedback.current
             val swipeThresholdPx = with(LocalDensity.current) { 72.dp.toPx() }
-            val currentSessions by rememberUpdatedState(state.sessions)
+            val currentState by rememberUpdatedState(state)
             val currentSessionId by rememberUpdatedState(state.activeSessionId)
             val currentOpenSession by rememberUpdatedState(onOpenSession)
             var dragTotal by remember { mutableFloatStateOf(0f) }
@@ -168,12 +168,12 @@ internal fun SessionGridSheet(
                             onDragStart = { dragTotal = 0f },
                             onDragCancel = { dragTotal = 0f },
                             onDragEnd = {
-                                val list = currentSessions
+                                val list = currentState.sessions
                                 if (list.size > 1 && kotlin.math.abs(dragTotal) >= swipeThresholdPx) {
                                     val idx = list.indexOfFirst { it.id == currentSessionId }
                                     if (idx >= 0) {
                                         val next = if (dragTotal < 0f) idx + 1 else idx - 1
-                                        if (next in list.indices) {
+                                        if (next in list.indices && currentState.canOpenSession(list[next].id)) {
                                             haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                             currentOpenSession(list[next].id)
                                         }
@@ -267,7 +267,7 @@ internal fun SessionGridSheet(
                                     .size(if (current) 8.dp else 6.dp)
                                     .clip(CircleShape)
                                     .background(if (current) Colors.ink else Colors.muted.copy(alpha = 0.45f))
-                                    .clickable { if (!current) onOpenSession(session.id) },
+                                    .clickable(enabled = !current && state.canOpenSession(session.id)) { onOpenSession(session.id) },
                             )
                         }
                     }

@@ -1,7 +1,8 @@
 package me.leaver.rexpocket.data
 
 import android.content.Context
-import me.leaver.rexpocket.core.ListedSession
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import me.leaver.rexpocket.core.TailscaleMode
 import org.json.JSONArray
 import org.json.JSONObject
@@ -83,30 +84,21 @@ class HostStore(context: Context) {
 
     fun delete(id: String) {
         write(list().filter { it.id != id })
+        homes.remove(id)
         prefs.edit().remove(lastKey(id)).remove(panesKey(id)).remove(sessionsKey(id)).apply()
         setMonitoringEnabled(id, true)
     }
 
-    /**
-     * The session list this host had last time, so the picker can draw it while the connection is
-     * still opening instead of showing an empty screen for a second.
-     */
-    fun cachedSessions(hostId: String): List<ListedSession> {
-        val raw = prefs.getString(sessionsKey(hostId), null) ?: return emptyList()
-        val arr = runCatching { JSONArray(raw) }.getOrNull() ?: return emptyList()
-        return buildList {
-            for (i in 0 until arr.length()) {
-                val o = arr.optJSONObject(i) ?: continue
-                val id = o.optString("id").takeIf { it.isNotBlank() } ?: continue
-                add(ListedSession(id, o.optString("label")))
-            }
-        }
+    private val homes = mutableMapOf<String, CachedHome>()
+
+    internal fun cachedHome(hostId: String): CachedHome = homes.getOrPut(hostId) {
+        CachedHome.decode(prefs.getString(sessionsKey(hostId), null).orEmpty())
     }
 
-    fun setCachedSessions(hostId: String, sessions: List<ListedSession>) {
-        val arr = JSONArray()
-        sessions.forEach { arr.put(JSONObject().put("id", it.id).put("label", it.label)) }
-        prefs.edit().putString(sessionsKey(hostId), arr.toString()).apply()
+    internal suspend fun setCachedHome(hostId: String, home: CachedHome) {
+        val raw = withContext(Dispatchers.Default) { home.encode() }
+        homes[hostId] = home
+        prefs.edit().putString(sessionsKey(hostId), raw).apply()
     }
 
     fun lastSession(hostId: String): String? = prefs.getString(lastKey(hostId), null)

@@ -202,13 +202,11 @@
     <string name="search_hint">搜索主机、会话和标签页</string>
     <string name="search_none">没有匹配项</string>
     <string name="session_cached">已缓存</string>
-    <string name="session_tap_open">点按打开</string>
     <string name="host_not_connected">未连接</string>
     <plurals name="session_count">
         <item quantity="other">%1$d 个会话</item>
     </plurals>
     <string name="action_enter">回车</string>
-    <string name="session_open_to_load">打开以查看标签页</string>
     <string name="no_tabs">没有标签页</string>
     <string name="pane_none_title">没有打开的窗格</string>
     <string name="pane_none_body">在左侧选一个标签页：它的终端在这里打开，列表仍留在旁边。</string>
