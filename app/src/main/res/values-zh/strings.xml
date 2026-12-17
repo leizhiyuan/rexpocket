@@ -230,6 +230,9 @@
     <string name="arrows_pinned">已固定</string>
     <string name="key_keyboard">键盘</string>
     <string name="keybar_title">按键栏</string>
+    <string name="keyboard_activation_title">唤起键盘方式</string>
+    <string name="keyboard_activation_single_tap">单击</string>
+    <string name="keyboard_activation_double_tap">双击</string>
     <string name="keybar_auto">接键盘时隐藏</string>
     <string name="keybar_always">总是显示</string>
     <string name="error_operation_failed">操作失败</string>

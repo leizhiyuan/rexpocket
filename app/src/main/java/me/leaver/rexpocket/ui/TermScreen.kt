@@ -206,6 +206,7 @@ internal fun TermScreen(
     /** True when the key bar is kept even with a keyboard on the desk. */
     keyBarWithKeyboard: Boolean = false,
     voiceTyping: Boolean = false,
+    keyboardDoubleTap: Boolean = false,
     keyBarShift: Boolean = false,
     keyBarAlt: Boolean = false,
     /** True when this pane shares the window with the list, which is then the way back. */
@@ -424,6 +425,7 @@ internal fun TermScreen(
                         onKeyboard = { keyboard = it },
                         hardwareKeyboard = hardwareKeys,
                         voiceTyping = voiceTyping,
+                        keyboardDoubleTap = keyboardDoubleTap,
                         freezeGrid = freezeGrid,
                         // A horizontal swipe on the pane moves to the pane beside it, as the dots
                         // under it say there is one.

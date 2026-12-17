@@ -229,6 +229,9 @@
     <string name="arrows_pinned">已釘選</string>
     <string name="key_keyboard">鍵盤</string>
     <string name="keybar_title">按鍵列</string>
+    <string name="keyboard_activation_title">叫出鍵盤方式</string>
+    <string name="keyboard_activation_single_tap">單擊</string>
+    <string name="keyboard_activation_double_tap">雙擊</string>
     <string name="keybar_auto">接鍵盤時隱藏</string>
     <string name="keybar_always">一律顯示</string>
     <string name="error_operation_failed">操作失敗</string>

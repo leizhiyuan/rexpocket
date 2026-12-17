@@ -89,6 +89,8 @@ internal fun SettingsSheet(
     onFontScale: (Float) -> Unit,
     voiceTyping: Boolean,
     onVoiceTyping: (Boolean) -> Unit,
+    keyboardDoubleTap: Boolean,
+    onKeyboardDoubleTap: (Boolean) -> Unit,
     keyBarShift: Boolean,
     keyBarAlt: Boolean,
     onKeyBarShift: (Boolean) -> Unit,
@@ -257,6 +259,19 @@ internal fun SettingsSheet(
                             label = voiceLabel,
                             icon = R.drawable.ic_keyboard,
                             detail = stringResource(if (voiceTyping) R.string.filter_on else R.string.filter_off),
+                            onClick = { page = SettingsPage.Keyboard; search = "" },
+                        )
+                    }
+                }
+                val keyboardActivationLabel = stringResource(R.string.keyboard_activation_title)
+                if (keyboardActivationLabel.lowercase().contains(query)) {
+                    add {
+                        CategoryNavRow(
+                            label = keyboardActivationLabel,
+                            icon = R.drawable.ic_keyboard,
+                            detail = stringResource(
+                                if (keyboardDoubleTap) R.string.keyboard_activation_double_tap else R.string.keyboard_activation_single_tap,
+                            ),
                             onClick = { page = SettingsPage.Keyboard; search = "" },
                         )
                     }
@@ -529,6 +544,15 @@ internal fun SettingsSheet(
                             detail = stringResource(if (keyBarAlt) R.string.keybar_visible else R.string.keybar_hidden),
                             keepOpen = true,
                             onClick = { onKeyBarAlt(!keyBarAlt) },
+                        )
+                        SheetItem(
+                            label = stringResource(R.string.keyboard_activation_title),
+                            icon = R.drawable.ic_touch,
+                            detail = stringResource(
+                                if (keyboardDoubleTap) R.string.keyboard_activation_double_tap else R.string.keyboard_activation_single_tap,
+                            ),
+                            keepOpen = true,
+                            onClick = { onKeyboardDoubleTap(!keyboardDoubleTap) },
                         )
                     }
                 }

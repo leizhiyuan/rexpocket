@@ -246,6 +246,12 @@ class HostStore(context: Context) {
         prefs.edit().putBoolean(KEY_KEY_BAR_ALT, on).apply()
     }
 
+    fun keyboardDoubleTap(): Boolean = prefs.getBoolean(KEY_KEYBOARD_DOUBLE_TAP, false)
+
+    fun setKeyboardDoubleTap(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_KEYBOARD_DOUBLE_TAP, enabled).apply()
+    }
+
     fun resizeTerminalOnKeyboard(hostId: String, sessionId: String, paneId: String): Boolean =
         paneId in decodeResizePanes(prefs.getString(resizePanesKey(hostId), null))[sessionId].orEmpty()
 
@@ -312,6 +318,7 @@ class HostStore(context: Context) {
         private const val KEY_VOICE_TYPING = "voice_typing"
         private const val KEY_KEY_BAR_SHIFT = "keybar_shift"
         private const val KEY_KEY_BAR_ALT = "keybar_alt"
+        private const val KEY_KEYBOARD_DOUBLE_TAP = "keyboard_double_tap"
         private const val KEY_TAILSCALE_MODE = "tailscale_mode"
         private const val KEY_TAILSCALE_ENABLED = "tailscale_enabled"
         private const val KEY_TAILSCALE_HOSTNAME = "tailscale_hostname"

@@ -114,8 +114,11 @@ internal class TerminalView(context: Context) : View(context) {
     /** A web link or document path the user long-pressed. */
     var onLink: ((TerminalLink) -> Unit)? = null
 
-    /** A tap that was not the start of anything else. */
+    /** A single tap when the keyboard activation setting uses single-tap mode. */
     var onTap: (() -> Unit)? = null
+    /** A double tap when the keyboard activation setting uses double-tap mode. */
+    var onDoubleTap: (() -> Unit)? = null
+
 
     /** A horizontal swipe; true when it went towards the next pane. */
     var onSwipe: ((forward: Boolean) -> Unit)? = null
@@ -208,6 +211,11 @@ internal class TerminalView(context: Context) : View(context) {
                     active.sendRaw(active.encodeClick(column, row, cellWidth.roundToInt(), cellHeight.roundToInt()))
                 }
                 onTap?.invoke()
+                return true
+            }
+
+            override fun onDoubleTap(e: MotionEvent): Boolean {
+                onDoubleTap?.invoke()
                 return true
             }
 
