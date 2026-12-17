@@ -82,6 +82,8 @@ internal fun TerminalPane(
     hardwareKeyboard: Boolean = false,
     /** Opt-in: clears IME_FLAG_NO_PERSONALIZED_LEARNING so Gboard offers dictation. */
     voiceTyping: Boolean = false,
+    /** Double-tap the terminal pane to show the software keyboard. */
+    keyboardDoubleTap: Boolean = false,
     /** A horizontal swipe across the pane: forward means towards the next pane. */
     onSwipe: ((forward: Boolean) -> Unit)? = null,
     /** Reported when the lowest visible row with content or the cell height changes. */
@@ -176,12 +178,13 @@ internal fun TerminalPane(
     LaunchedEffect(hardwareKeyboard) {
         if (hardwareKeyboard && !keyboard.hasFocus()) pane.requestFocus()
     }
-    // A tap on the pane is a tap on its text: it raises the keyboard, which the pane never asks for
-    // itself - it is no text editor, and its input connection would answer with no text type at all.
+    // Terminal taps follow the keyboard activation setting. In double-tap mode, a single tap stays
+    // available to mouse-aware programs; a double tap opens the software keyboard.
     SideEffect {
         keyboard.pane = pane
         keyboard.onModifiedCommit = { text -> currentTyped.value(text.toByteArray(Charsets.UTF_8), input::flush) }
-        pane.onTap = { keyboard.showIme() }
+        pane.onTap = if (keyboardDoubleTap) null else ({ keyboard.showIme() })
+        pane.onDoubleTap = if (keyboardDoubleTap) ({ keyboard.showIme() }) else null
     }
     // Published before the terminal view exists, so the key row can raise the keyboard at once.
     LaunchedEffect(keyboard) { currentKeyboard.value(keyboard) }

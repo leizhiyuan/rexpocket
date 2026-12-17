@@ -233,6 +233,9 @@
     <string name="arrows_pinned">Pinned</string>
     <string name="key_keyboard">Keyboard</string>
     <string name="keybar_title">Key bar</string>
+    <string name="keyboard_activation_title">Keyboard tap</string>
+    <string name="keyboard_activation_single_tap">Single tap</string>
+    <string name="keyboard_activation_double_tap">Double tap</string>
     <string name="keybar_auto">Hidden with a keyboard</string>
     <string name="keybar_always">Always shown</string>
     <string name="error_operation_failed">Operation failed</string>
