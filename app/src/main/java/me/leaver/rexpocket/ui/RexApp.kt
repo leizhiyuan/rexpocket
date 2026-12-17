@@ -80,6 +80,7 @@ fun RexPocketApp(model: RexViewModel) {
     val opening by model.opening.collectAsState()
     val tailnetPaths by model.tailnetPaths.collectAsState()
     val alerts by model.alerts.collectAsState()
+    val alertOnFinished by model.alertOnFinished.collectAsState()
     val designMode by model.designMode.collectAsState()
     val terminalThemePreset by model.terminalThemePreset.collectAsState()
     val clipboardReadPolicy by model.clipboardReadPolicy.collectAsState()
@@ -351,6 +352,8 @@ fun RexPocketApp(model: RexViewModel) {
                 },
                 alerts = alerts,
                 onAlerts = toggleAlerts,
+                alertOnFinished = alertOnFinished,
+                onAlertOnFinished = model::setAlertOnFinished,
                 batteryUnrestricted = batteryUnrestricted,
                 onBatteryOptimization = {
                     Alerts.requestBatteryUnrestricted(context)

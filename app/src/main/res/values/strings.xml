@@ -254,6 +254,7 @@
     <string name="alerts_title">Background alerts</string>
     <string name="alerts_on">On</string>
     <string name="alerts_off">Off</string>
+    <string name="alerts_on_finished_title">Notify on done or idle</string>
     <string name="alerts_battery_title">Background battery</string>
     <string name="alerts_battery_unrestricted">Unrestricted</string>
     <string name="alerts_battery_restricted">Restricted</string>

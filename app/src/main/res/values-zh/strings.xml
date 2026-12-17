@@ -251,6 +251,7 @@
     <string name="alerts_title">后台提醒</string>
     <string name="alerts_on">已开启</string>
     <string name="alerts_off">已关闭</string>
+    <string name="alerts_on_finished_title">完成或空闲时提醒</string>
     <string name="alerts_battery_title">后台省电策略</string>
     <string name="alerts_battery_unrestricted">无限制</string>
     <string name="alerts_battery_restricted">受限制</string>

@@ -250,6 +250,7 @@
     <string name="alerts_title">背景提醒</string>
     <string name="alerts_on">已開啟</string>
     <string name="alerts_off">已關閉</string>
+    <string name="alerts_on_finished_title">完成或閒置時提醒</string>
     <string name="alerts_battery_title">背景省電策略</string>
     <string name="alerts_battery_unrestricted">無限制</string>
     <string name="alerts_battery_restricted">受限制</string>

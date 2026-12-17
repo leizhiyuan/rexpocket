@@ -77,6 +77,8 @@ internal fun SettingsSheet(
     onTailscale: () -> Unit,
     alerts: Boolean,
     onAlerts: () -> Unit,
+    alertOnFinished: Boolean,
+    onAlertOnFinished: (Boolean) -> Unit,
     batteryUnrestricted: Boolean,
     onBatteryOptimization: () -> Unit,
     designMode: DesignMode,
@@ -193,6 +195,18 @@ internal fun SettingsSheet(
                             detail = stringResource(if (alerts) R.string.alerts_on else R.string.alerts_off),
                             keepOpen = true,
                             onClick = onAlerts,
+                        )
+                    }
+                }
+                val alertOnFinishedLabel = stringResource(R.string.alerts_on_finished_title)
+                if (alerts && alertOnFinishedLabel.lowercase().contains(query)) {
+                    add {
+                        SheetItem(
+                            alertOnFinishedLabel,
+                            icon = R.drawable.ic_check,
+                            detail = stringResource(if (alertOnFinished) R.string.alerts_on else R.string.alerts_off),
+                            keepOpen = true,
+                            onClick = { onAlertOnFinished(!alertOnFinished) },
                         )
                     }
                 }
@@ -362,6 +376,13 @@ internal fun SettingsSheet(
                             onClick = onAlerts,
                         )
                         if (alerts) {
+                            SheetItem(
+                                label = stringResource(R.string.alerts_on_finished_title),
+                                icon = R.drawable.ic_check,
+                                detail = stringResource(if (alertOnFinished) R.string.alerts_on else R.string.alerts_off),
+                                keepOpen = true,
+                                onClick = { onAlertOnFinished(!alertOnFinished) },
+                            )
                             SheetItem(
                                 label = stringResource(R.string.alerts_battery_title),
                                 icon = R.drawable.ic_bolt,

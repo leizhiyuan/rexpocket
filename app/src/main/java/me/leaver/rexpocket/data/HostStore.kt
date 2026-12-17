@@ -193,6 +193,13 @@ class HostStore(context: Context) {
         prefs.edit().putBoolean(KEY_ALERTS, on).apply()
     }
 
+    /** Whether background alerts also fire when a working pane finishes and enters done or idle. */
+    fun alertOnFinished(): Boolean = prefs.getBoolean(KEY_ALERT_ON_FINISHED, false)
+
+    fun setAlertOnFinished(on: Boolean) {
+        prefs.edit().putBoolean(KEY_ALERT_ON_FINISHED, on).apply()
+    }
+
     fun designMode(): DesignMode {
         val saved = prefs.getString(KEY_DESIGN_MODE, null)
         return DesignMode.entries.firstOrNull { it.name == saved } ?: DesignMode.System
@@ -298,6 +305,7 @@ class HostStore(context: Context) {
         private const val KEY_TERMINAL_OPEN = "terminal_open"
         private const val KEY_FONT = "font_scale"
         private const val KEY_ALERTS = "background_alerts"
+        private const val KEY_ALERT_ON_FINISHED = "background_alerts_on_finished"
         private const val KEY_DESIGN_MODE = "design_mode"
         private const val KEY_THEME_PRESET = "terminal_theme_preset"
         private const val KEY_KEY_BAR = "key_bar_always"
