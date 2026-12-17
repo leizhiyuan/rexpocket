@@ -86,7 +86,12 @@ class HostStore(context: Context) {
     fun delete(id: String) {
         write(list().filter { it.id != id })
         homes.remove(id)
-        prefs.edit().remove(lastKey(id)).remove(panesKey(id)).remove(sessionsKey(id)).apply()
+        prefs.edit()
+            .remove(lastKey(id))
+            .remove(panesKey(id))
+            .remove(sessionsKey(id))
+            .remove(resizePanesKey(id))
+            .apply()
         setMonitoringEnabled(id, true)
     }
 
@@ -147,7 +152,15 @@ class HostStore(context: Context) {
         val next = JSONObject()
         current.keys().forEach { key -> if (key in alive) next.put(key, current.getString(key)) }
         next.put(sessionId, blockId)
-        prefs.edit().putString(panesKey(hostId), next.toString()).apply()
+        val prunedResize = pruneResizePanes(
+            prefs.getString(resizePanesKey(hostId), null),
+            aliveSessions = alive,
+            keepSessionId = sessionId,
+        )
+        prefs.edit().apply {
+            putString(panesKey(hostId), next.toString())
+            if (prunedResize == null) remove(resizePanesKey(hostId)) else putString(resizePanesKey(hostId), prunedResize)
+        }.apply()
     }
 
     private fun panes(hostId: String): JSONObject =
@@ -227,14 +240,15 @@ class HostStore(context: Context) {
     }
 
     fun resizeTerminalOnKeyboard(hostId: String, sessionId: String, paneId: String): Boolean =
-        prefs.getBoolean("resize_terminal_on_keyboard:$hostId:$sessionId:$paneId", false)
+        paneId in decodeResizePanes(prefs.getString(resizePanesKey(hostId), null))[sessionId].orEmpty()
 
     fun setResizeTerminalOnKeyboard(hostId: String, sessionId: String, paneId: String, enabled: Boolean) {
-        val key = "resize_terminal_on_keyboard:$hostId:$sessionId:$paneId"
+        val updated = updateResizePanes(prefs.getString(resizePanesKey(hostId), null), sessionId, paneId, enabled)
         prefs.edit().apply {
-            if (enabled) putBoolean(key, true) else remove(key)
+            if (updated == null) remove(resizePanesKey(hostId)) else putString(resizePanesKey(hostId), updated)
         }.apply()
     }
+
     fun fontScale(): Float = prefs.getFloat(KEY_FONT, 1f)
 
     fun terminalFont(): String = prefs.getString("terminal_font", null)
@@ -299,5 +313,57 @@ class HostStore(context: Context) {
         private fun lastKey(id: String) = "last:$id"
         private fun panesKey(id: String) = "panes:$id"
         private fun sessionsKey(id: String) = "sessions:$id"
+        private fun resizePanesKey(id: String) = "resize_panes:$id"
     }
+}
+
+internal fun decodeResizePanes(raw: String?): Map<String, Set<String>> {
+    if (raw.isNullOrBlank()) return emptyMap()
+    val root = JSONObject(raw)
+    return buildMap {
+        root.keys().forEach { sessionId ->
+            val arr = root.optJSONArray(sessionId) ?: return@forEach
+            val panes = buildSet {
+                for (i in 0 until arr.length()) {
+                    arr.optString(i).takeIf { it.isNotEmpty() }?.let(::add)
+                }
+            }
+            if (panes.isNotEmpty()) put(sessionId, panes)
+        }
+    }
+}
+
+private fun encodeResizePanes(panesBySession: Map<String, Set<String>>): String? {
+    if (panesBySession.isEmpty()) return null
+    val root = JSONObject()
+    panesBySession.forEach { (sessionId, panes) ->
+        if (panes.isNotEmpty()) root.put(sessionId, JSONArray(panes.toList()))
+    }
+    return if (root.length() == 0) null else root.toString()
+}
+
+internal fun updateResizePanes(raw: String?, sessionId: String, paneId: String, enabled: Boolean): String? {
+    val current = decodeResizePanes(raw).mapValues { it.value.toMutableSet() }.toMutableMap()
+    if (enabled) {
+        current.getOrPut(sessionId) { mutableSetOf() }.add(paneId)
+    } else {
+        val panes = current[sessionId]
+        if (panes != null) {
+            panes.remove(paneId)
+            if (panes.isEmpty()) current.remove(sessionId)
+        }
+    }
+    return encodeResizePanes(current)
+}
+
+internal fun pruneResizePanes(
+    raw: String?,
+    aliveSessions: Collection<String>,
+    keepSessionId: String? = null,
+): String? {
+    val current = decodeResizePanes(raw)
+    if (current.isEmpty()) return null
+    val alive = aliveSessions.toSet()
+    val kept = current.filterKeys { it in alive || it == keepSessionId }
+    return encodeResizePanes(kept)
 }

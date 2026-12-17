@@ -76,20 +76,12 @@ internal class TerminalView(context: Context) : View(context) {
         }
 
     var onSessionChanged: ((previous: TerminalSession?) -> Unit)? = null
-    private var keyboardVisible = false
-    private var resizeOnKeyboard = false
-    fun setKeyboardResizeState(visible: Boolean, resizeEnabled: Boolean) {
-        if (keyboardVisible == visible && resizeOnKeyboard == resizeEnabled) return
-        keyboardVisible = visible
-        resizeOnKeyboard = resizeEnabled
-        // fitGrid keeps the grid steady while the keyboard holds it, unless this pane asks
-        // for the keyboard to resize it.
-        fitGrid(immediate = false)
+    private var gridFrozen = false
+    fun setGridFrozen(frozen: Boolean) {
+        if (gridFrozen == frozen) return
+        gridFrozen = frozen
+        if (!frozen) fitGrid(immediate = false)
         invalidate()
-    }
-
-    fun setKeyboardVisible(visible: Boolean) {
-        setKeyboardResizeState(visible, resizeOnKeyboard)
     }
     var beforeTerminalGesture: (() -> Unit)? = null
 
@@ -285,7 +277,7 @@ internal class TerminalView(context: Context) : View(context) {
     }
 
     private fun fitGrid(immediate: Boolean = true) {
-        if (keyboardVisible && !resizeOnKeyboard) return
+        if (gridFrozen) return
         val active = session ?: return
         if (width <= 0 || height <= 0) return
         val columns = max(1, floor(width / cellWidth).toInt())

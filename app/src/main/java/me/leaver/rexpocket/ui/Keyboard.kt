@@ -29,7 +29,9 @@ internal fun keyBarShown(hardwareKeyboard: Boolean, always: Boolean): Boolean = 
 
 /**
  * Whether transient bottom chrome (the software keyboard, its animation insets, Compose Input, or
- * the key bar expanding/collapsing) is active and must hold the PTY grid steady.
+ * the key bar expanding/collapsing) is active and must hold the PTY grid steady. When
+ * [resizeOnKeyboard] is enabled for the pane, a settled docked keyboard resizes the grid instead of
+ * freezing it, while animation frames and Compose Input still hold the grid steady.
  */
 internal fun shouldFreezeTerminalGrid(
     imeVisible: Boolean,
@@ -37,7 +39,25 @@ internal fun shouldFreezeTerminalGrid(
     composeOpen: Boolean,
     keyBarAnimating: Boolean,
     keyBarTemporary: Boolean,
-): Boolean = imeVisible || imeBottomPx > 0 || composeOpen || keyBarAnimating || keyBarTemporary
+    resizeOnKeyboard: Boolean = false,
+): Boolean {
+    if (composeOpen || keyBarAnimating) return true
+    if (resizeOnKeyboard) return imeVisible != (imeBottomPx > 0)
+    return imeVisible || imeBottomPx > 0 || keyBarTemporary
+}
+
+/**
+ * Whether the session header and pane bar step aside so a pane that resizes with the software
+ * keyboard keeps those rows. Tied to a docked software keyboard ([imeVisible] with non-zero
+ * [imeBottomPx]) and [dock] so Compose Input or a hardware keyboard never leaves the screen without
+ * navigation or a way to toggle the mode back off.
+ */
+internal fun shouldHideTerminalChrome(
+    resizeOnKeyboard: Boolean,
+    imeVisible: Boolean,
+    imeBottomPx: Int,
+    dock: Boolean,
+): Boolean = resizeOnKeyboard && dock && imeVisible && imeBottomPx > 0
 
 /**
  * How far the pane slides up while the keyboard covers it. The terminal is not resized for the

@@ -193,12 +193,10 @@ fun RexPocketApp(model: RexViewModel) {
                 val target = terminalHostId?.let { id ->
                     (livePane ?: terminal.pane)?.let { (sid, bid) -> TerminalTarget(id, sid, bid) }
                 }
-                val sessionId = pocket.view?.sessionId
-                val paneId = target?.blockId
-                var resizeTerminalOnKeyboard by remember(terminalHostId, sessionId, paneId) {
+                var resizeTerminalOnKeyboard by remember(target) {
                     mutableStateOf(
-                        terminalHostId != null && sessionId != null && paneId != null &&
-                            model.resizeTerminalOnKeyboard(terminalHostId, sessionId, paneId),
+                        target != null &&
+                            model.resizeTerminalOnKeyboard(target.hostId, target.sessionId, target.blockId),
                     )
                 }
                 val hostLabel = hosts.firstOrNull { it.id == terminalHostId }?.label
@@ -227,12 +225,11 @@ fun RexPocketApp(model: RexViewModel) {
                     keyBarWithKeyboard = keyBar,
                     resizeTerminalOnKeyboard = resizeTerminalOnKeyboard,
                     onResizeTerminalOnKeyboard = { enabled ->
-                        resizeTerminalOnKeyboard = enabled
-                        if (terminalHostId != null && sessionId != null && paneId != null) {
-                            model.setResizeTerminalOnKeyboard(terminalHostId, sessionId, paneId, enabled)
+                        target?.let { active ->
+                            resizeTerminalOnKeyboard = enabled
+                            model.setResizeTerminalOnKeyboard(active.hostId, active.sessionId, active.blockId, enabled)
                         }
                     },
-
                     keyBarShift = keyBarShift,
                     keyBarAlt = keyBarAlt,
                     state = pocket,
