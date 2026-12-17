@@ -586,9 +586,9 @@ internal fun TermScreen(
             onCreate = { onAct { createShell(null) } },
         )
         Sheet.Actions -> ActionSheet(onDismiss = { sheet = null }) {
-            // Rex for iOS's menu: the pane's actions, the tab's, Settings, the session's - four cards
-            // in that order, no caption over any of them. One row per action a phone cannot reach
-            // elsewhere; what the key bar already carries is not repeated while it is on screen.
+            // Pane and tab actions only; session-level rename/end live in SessionGridSheet's menu
+            // and the command palette. One row per action a phone cannot reach elsewhere; what the
+            // key bar already carries is not repeated while it is on screen.
             Group {
                 SheetItem(stringResource(R.string.menu_split_right), icon = R.drawable.ic_split_right) { onAct { split(vertical = false) } }
                 SheetItem(stringResource(R.string.menu_split_below), icon = R.drawable.ic_split_below) { onAct { split(vertical = true) } }
@@ -615,21 +615,6 @@ internal fun TermScreen(
                     }
                 }
             }
-            if (onOpenSettings != null) {
-                Group {
-                    SheetItem(stringResource(R.string.settings), icon = R.drawable.ic_settings) { onOpenSettings() }
-                }
-            }
-            if (view != null) {
-                Group {
-                    SheetItem(stringResource(R.string.menu_rename_session), icon = R.drawable.ic_edit) {
-                        rename = Rename(Level.Session, view.sessionId, view.label)
-                    }
-                    SheetItem(stringResource(R.string.menu_kill_session), Colors.danger, icon = R.drawable.ic_delete) {
-                        confirm = Confirm(Level.Session, view.sessionId, view.label)
-                    }
-                }
-            }
             // The bar's keys are the only way to these while it is there; a hardware keyboard takes
             // the bar away for good, and then this card is that way.
             if (!dock) {
@@ -639,6 +624,11 @@ internal fun TermScreen(
                     if (upload?.running != true) {
                         SheetItem(stringResource(R.string.upload_attach), icon = R.drawable.ic_attach_file) { filePicker.launch("*/*") }
                     }
+                }
+            }
+            if (onOpenSettings != null) {
+                Group {
+                    SheetItem(stringResource(R.string.settings), icon = R.drawable.ic_settings) { onOpenSettings() }
                 }
             }
         }
@@ -792,15 +782,7 @@ internal fun TermScreen(
                     gridSessionActionsId = null
                     sheet = Sheet.Sessions
                 },
-                onOpenActions = { sessionId ->
-                    if (sessionId == state.activeSessionId) {
-                        gridTabActions = null
-                        gridSessionActionsId = null
-                        sheet = Sheet.Actions
-                    } else {
-                        gridSessionActionsId = sessionId
-                    }
-                },
+                onOpenActions = { sessionId -> gridSessionActionsId = sessionId },
             )
         }
         is Sheet.PaneActions -> {
@@ -847,7 +829,11 @@ internal fun TermScreen(
                 Group {
                     SheetItem(stringResource(R.string.menu_new_tab), icon = R.drawable.ic_add) {
                         sheet = null
-                        onNewTab(targetSessionId)
+                        if (targetSessionId == state.activeSessionId) {
+                            onAct { newWindow() }
+                        } else {
+                            onNewTab(targetSessionId)
+                        }
                     }
                     SheetItem(stringResource(R.string.menu_rename_session), icon = R.drawable.ic_edit) {
                         rename = Rename(Level.Session, targetSessionId, targetLabel, sessionId = targetSessionId)
