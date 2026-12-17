@@ -208,6 +208,7 @@
     <string name="search_hint">搜索主机、会话和标签页</string>
     <string name="search_none">没有匹配项</string>
     <string name="session_cached">已缓存</string>
+    <string name="session_open_to_load">打开以查看标签页</string>
     <string name="host_not_connected">未连接</string>
     <plurals name="session_count">
         <item quantity="other">%1$d 个会话</item>

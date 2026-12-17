@@ -155,11 +155,23 @@ internal fun TermBanner(
 }
 
 /** Something long-pressed or picked from the menu that needs a rename or a confirmation. */
-internal data class Rename(val kind: Level, val id: String, val current: String)
+internal data class Rename(
+    val kind: Level,
+    val id: String,
+    val current: String,
+    val sessionId: String? = null,
+)
 
-internal data class Confirm(val kind: Level, val id: String, val name: String)
+internal data class Confirm(
+    val kind: Level,
+    val id: String,
+    val name: String,
+    val sessionId: String? = null,
+)
 
 internal enum class Level { Session, Tab, Pane }
+
+private data class TabActionTarget(val sessionId: String, val windowId: String)
 
 /** The bottom sheet open over the terminal. */
 internal sealed interface Sheet {
@@ -167,7 +179,6 @@ internal sealed interface Sheet {
     data object Actions : Sheet
     data object Navigator : Sheet
     data object CommandPalette : Sheet
-    data class TabActions(val windowId: String) : Sheet
     data class PaneActions(val blockId: String) : Sheet
 }
 
@@ -179,6 +190,8 @@ internal fun TermScreen(
     onFont: (Float) -> Unit,
     onBack: () -> Unit,
     onOpenSession: (String) -> Unit,
+    onOpenTab: (sessionId: String, windowId: String) -> Unit = { sessionId, _ -> onOpenSession(sessionId) },
+    onNewTab: (sessionId: String) -> Unit = { sessionId -> onOpenSession(sessionId) },
     watchPane: (String) -> Flow<TerminalFeed>,
     onRetry: () -> Unit,
     onDismissNotice: (Long) -> Unit,
@@ -215,6 +228,8 @@ internal fun TermScreen(
         if (uri != null) onAttach(uri)
     }
     var sheet by remember { mutableStateOf<Sheet?>(null) }
+    var gridTabActions by remember { mutableStateOf<TabActionTarget?>(null) }
+    var gridSessionActionsId by remember { mutableStateOf<String?>(null) }
     var mods by remember(keyBarShift, keyBarAlt) { mutableStateOf(KeyModifiers()) }
     var link by remember { mutableStateOf<TerminalLink?>(null) }
     var rename by remember { mutableStateOf<Rename?>(null) }
@@ -732,39 +747,61 @@ internal fun TermScreen(
                 state = state,
                 view = view,
                 hostLabel = hostLabel ?: state.endpointLabel,
-                onDismiss = { sheet = null },
-                onSelectTab = { windowId ->
+                onDismiss = {
+                    gridTabActions = null
+                    gridSessionActionsId = null
                     sheet = null
-                    if (windowId != view.activeWindowId) onAct { focusWindow(windowId) }
                 },
-                onTabActions = { windowId -> sheet = Sheet.TabActions(windowId) },
-                onNewTab = {
+                onSelectTab = { sessionId, windowId ->
+                    gridTabActions = null
+                    gridSessionActionsId = null
                     sheet = null
-                    onAct { newWindow() }
+                    if (sessionId == state.activeSessionId) {
+                        if (windowId != view.activeWindowId) onAct { focusWindow(windowId) }
+                    } else {
+                        onOpenTab(sessionId, windowId)
+                    }
+                },
+                onTabActions = { sessionId, windowId ->
+                    gridTabActions = TabActionTarget(sessionId, windowId)
+                },
+                onNewTab = { sessionId ->
+                    gridTabActions = null
+                    gridSessionActionsId = null
+                    sheet = null
+                    if (sessionId == state.activeSessionId) {
+                        onAct { newWindow() }
+                    } else {
+                        onNewTab(sessionId)
+                    }
                 },
                 onNewSession = {
+                    gridTabActions = null
+                    gridSessionActionsId = null
                     sheet = null
                     onAct { createShell(null) }
                 },
-                onOpenSession = { id ->
-                    if (id != state.activeSessionId) onOpenSession(id)
+                onOpenSession = { sessionId ->
+                    gridTabActions = null
+                    gridSessionActionsId = null
+                    sheet = null
+                    if (sessionId != state.activeSessionId) onOpenSession(sessionId)
                 },
-                onOpenSessionsList = { sheet = Sheet.Sessions },
-                onOpenActions = { sheet = Sheet.Actions },
-            )
-        }
-        is Sheet.TabActions -> {
-            // The tab may close on the desktop while its sheet is open; then the sheet goes too.
-            val window = view?.windows?.firstOrNull { it.id == open.windowId }
-            if (view != null && window != null) {
-                val title = tabTitle(view, window, state).text
-                ActionSheet(onDismiss = { sheet = null }, title = title) {
-                    Group {
-                        SheetItem(stringResource(R.string.menu_rename_tab), icon = R.drawable.ic_edit) { rename = Rename(Level.Tab, window.id, window.label) }
-                        SheetItem(stringResource(R.string.menu_close_tab), Colors.danger, icon = R.drawable.ic_close) { confirm = Confirm(Level.Tab, window.id, title) }
+                onOpenSessionsList = {
+                    gridTabActions = null
+                    gridSessionActionsId = null
+                    sheet = Sheet.Sessions
+                },
+                onOpenActions = { sessionId ->
+                    if (sessionId == state.activeSessionId) {
+                        gridTabActions = null
+                        gridSessionActionsId = null
+                        sheet = Sheet.Actions
+                    } else {
+                        gridSessionActionsId = sessionId
                     }
-                }
-            }
+                },
+            )
         }
         is Sheet.PaneActions -> {
             val block = tab?.blocks?.firstOrNull { it.id == open.blockId }
@@ -777,6 +814,59 @@ internal fun TermScreen(
                     }
                 }
             }
+        }
+    }
+
+    gridTabActions?.let { target ->
+        // The tab may close on the desktop while its sheet is open; then the sheet goes too.
+        val targetView = view?.let { sessionGridViewFor(state, it, target.sessionId) }
+            ?: state.views[target.sessionId]
+        val window = targetView?.windows?.firstOrNull { it.id == target.windowId }
+        if (targetView != null && window != null) {
+            val title = tabTitle(targetView, window, state).text
+            ActionSheet(onDismiss = { gridTabActions = null }, title = title) {
+                Group {
+                    SheetItem(stringResource(R.string.menu_rename_tab), icon = R.drawable.ic_edit) {
+                        rename = Rename(Level.Tab, window.id, window.label, sessionId = target.sessionId)
+                    }
+                    SheetItem(stringResource(R.string.menu_close_tab), Colors.danger, icon = R.drawable.ic_close) {
+                        confirm = Confirm(Level.Tab, window.id, title, sessionId = target.sessionId)
+                    }
+                }
+            }
+        } else {
+            SideEffect { gridTabActions = null }
+        }
+    }
+
+    gridSessionActionsId?.let { targetSessionId ->
+        val targetLabel = state.views[targetSessionId]?.label
+            ?: state.sessions.firstOrNull { it.id == targetSessionId }?.label
+        if (targetLabel != null) {
+            ActionSheet(onDismiss = { gridSessionActionsId = null }, title = targetLabel) {
+                Group {
+                    SheetItem(stringResource(R.string.menu_new_tab), icon = R.drawable.ic_add) {
+                        sheet = null
+                        onNewTab(targetSessionId)
+                    }
+                    SheetItem(stringResource(R.string.menu_rename_session), icon = R.drawable.ic_edit) {
+                        rename = Rename(Level.Session, targetSessionId, targetLabel, sessionId = targetSessionId)
+                    }
+                    SheetItem(stringResource(R.string.menu_kill_session), Colors.danger, icon = R.drawable.ic_delete) {
+                        confirm = Confirm(Level.Session, targetSessionId, targetLabel, sessionId = targetSessionId)
+                    }
+                }
+                if (onOpenSettings != null) {
+                    Group {
+                        SheetItem(stringResource(R.string.settings), icon = R.drawable.ic_settings) {
+                            sheet = null
+                            onOpenSettings()
+                        }
+                    }
+                }
+            }
+        } else {
+            SideEffect { gridSessionActionsId = null }
         }
     }
 
@@ -836,9 +926,9 @@ internal fun TermScreen(
                     if (target.kind == Level.Session && label.isEmpty()) return@TextButton
                     onAct {
                         when (target.kind) {
-                            Level.Tab -> renameWindow(label, target.id)
+                            Level.Tab -> renameWindow(label, target.id, sessionId = target.sessionId)
                             Level.Pane -> renameBlock(label, target.id)
-                            Level.Session -> renameSession(label)
+                            Level.Session -> renameSession(label, sessionId = target.sessionId)
                         }
                     }
                 }) { Text(stringResource(R.string.action_save), color = Colors.accent) }
@@ -878,9 +968,9 @@ internal fun TermScreen(
                     confirm = null
                     onAct {
                         when (target.kind) {
-                            Level.Tab -> closeWindow(target.id)
+                            Level.Tab -> closeWindow(target.id, sessionId = target.sessionId)
                             Level.Pane -> closeBlock(target.id)
-                            Level.Session -> destroySession()
+                            Level.Session -> destroySession(sessionId = target.sessionId)
                         }
                     }
                 }) { Text(stringResource(R.string.action_close), color = Colors.danger) }

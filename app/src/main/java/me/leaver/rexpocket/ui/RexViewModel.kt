@@ -822,6 +822,14 @@ class RexViewModel(app: Application) : AndroidViewModel(app) {
         if (isCurrentTerminal(epoch)) host?.let { openSessionOn(it, id) }
     }
 
+    fun openTab(epoch: Long, sessionId: String, windowId: String) {
+        if (isCurrentTerminal(epoch)) host?.let { openTabOn(it, sessionId, windowId) }
+    }
+
+    fun newTab(epoch: Long, sessionId: String) {
+        if (isCurrentTerminal(epoch)) host?.let { newTabOn(it, sessionId) }
+    }
+
     fun openSessionOn(target: SavedHost, id: String) =
         enterSession(target, Opening.Existing(target.id, id)) { openSession(id, store.lastPane(target.id, id)) }
 

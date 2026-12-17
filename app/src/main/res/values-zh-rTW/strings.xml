@@ -207,6 +207,7 @@
     <string name="search_hint">搜尋主機、工作階段和分頁</string>
     <string name="search_none">沒有符合的項目</string>
     <string name="session_cached">已快取</string>
+    <string name="session_open_to_load">開啟以檢視分頁</string>
     <string name="host_not_connected">未連線</string>
     <plurals name="session_count">
         <item quantity="other">%1$d 個工作階段</item>

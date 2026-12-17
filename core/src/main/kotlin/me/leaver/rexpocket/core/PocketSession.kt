@@ -727,13 +727,18 @@ class PocketSession(
     }
 
     /** Closes a tab and every pane in it, the shown tab by default. Closing a session's last tab destroys the session. */
-    suspend fun closeWindow(windowId: String? = null) {
-        val sid = requireSession()
-        val view = _state.value.view?.takeIf { it.sessionId == sid }
+    suspend fun closeWindow(windowId: String? = null, sessionId: String? = null) {
+        val sid = sessionId ?: requireSession()
+        val view = if (sessionId == null) {
+            _state.value.view?.takeIf { it.sessionId == sid }
+        } else {
+            _state.value.views[sid] ?: _state.value.view?.takeIf { it.sessionId == sid }
+        }
         val window = windowId ?: view?.activeWindow()?.id
+        if (window == null && sessionId != null) return
         val windows = view?.windows
         if (window != null && windows != null && windows.size == 1 && windows[0].id == window) {
-            destroySession()
+            destroySession(sid)
             return
         }
         val body = JSONObject().put("session_id", sid)
@@ -741,8 +746,9 @@ class PocketSession(
         rpc("session.close_window", body)
     }
 
-    suspend fun destroySession() {
-        val sid = requireSession()
+    suspend fun destroySession(sessionId: String? = null) {
+        val sid = sessionId ?: requireSession()
+        val wasActive = _state.value.activeSessionId == sid
         val client = liveClient()
         structure.withLock {
             requireCurrent(client)
@@ -755,18 +761,25 @@ class PocketSession(
             possibleImplicitClaims -= sid
             if (ownedSession == sid) clearTrackedClaim()
         }
-        val next = _state.value.activeSessionId
-        if (next != null) openSession(next)
+        if (wasActive) {
+            val next = _state.value.activeSessionId
+            if (next != null) openSession(next)
+        }
     }
 
-    suspend fun renameSession(label: String) {
-        val sid = requireSession()
+    suspend fun renameSession(label: String, sessionId: String? = null) {
+        val sid = sessionId ?: requireSession()
         rpc("session.set_label", JSONObject().put("session_id", sid).put("label", label))
     }
 
-    suspend fun renameWindow(label: String, windowId: String? = null) {
-        val sid = requireSession()
-        val window = windowId ?: _state.value.view?.activeWindow()?.id ?: return
+    suspend fun renameWindow(label: String, windowId: String? = null, sessionId: String? = null) {
+        val sid = sessionId ?: requireSession()
+        val view = if (sessionId == null) {
+            _state.value.view?.takeIf { it.sessionId == sid }
+        } else {
+            _state.value.views[sid] ?: _state.value.view?.takeIf { it.sessionId == sid }
+        }
+        val window = windowId ?: view?.activeWindow()?.id ?: return
         rpc(
             "session.set_window_label",
             JSONObject().put("session_id", sid).put("window_id", window).put("label", label),

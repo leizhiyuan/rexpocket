@@ -238,6 +238,8 @@ fun RexPocketApp(model: RexViewModel) {
                     onFont = model::setFont,
                     onBack = { model.showHome(epoch) },
                     onOpenSession = { model.openSession(epoch, it) },
+                    onOpenTab = { sessionId, windowId -> model.openTab(epoch, sessionId, windowId) },
+                    onNewTab = { sessionId -> model.newTab(epoch, sessionId) },
                     watchPane = { model.watchPane(epoch, target, it) },
                     onRetry = { terminalHostId?.let(model::retryNow) },
                     onDismissNotice = { model.dismissNotice(epoch, it) },
