@@ -12,6 +12,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.Canvas
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.horizontalScroll
@@ -202,16 +203,6 @@ internal fun KeyBar(
                     icon = R.drawable.ic_attach_file,
                     color = if (attachReady) Colors.ink else Colors.muted,
                 ) { if (attachReady) onAttach() }
-                Key(
-                    label = stringResource(
-                        if (resizeOnKeyboard) R.string.terminal_resize_keyboard_on
-                        else R.string.terminal_resize_keyboard_off,
-                    ),
-                    modifier = key,
-                    color = if (resizeOnKeyboard) Colors.accent else Colors.ink,
-                    plate = if (resizeOnKeyboard) Colors.keyOn else Colors.clear,
-                    icon = R.drawable.ic_keyboard_resize,
-                ) { onResizeOnKeyboardToggle() }
             }
             // The pill goes on under this fade, so the key half under it reads as more to swipe to.
             if (scroll.canScrollForward) {
@@ -228,17 +219,55 @@ internal fun KeyBar(
             }
         }
 
-        // Right control capsule: directional stick + keyboard toggle.
-        Row(
-            Modifier.height(BAR_HEIGHT).floating(pill).padding(horizontal = PILL_PAD),
-            verticalAlignment = Alignment.CenterVertically,
+        // Right control capsule: the stick, the keyboard key and the resize switch in one pill
+        // that is two keys wide, or all three once the resize is on, so the switch never has to be
+        // found and never takes width from the keys in the middle while it is off.
+        val controls = rememberScrollState()
+        Box(
+            Modifier
+                .then(if (resizeOnKeyboard) Modifier else Modifier.width(CONTROL_PILL_WIDTH))
+                .height(BAR_HEIGHT)
+                .floating(pill),
         ) {
-            ArrowStick(Modifier.width(SIDE_KEY_WIDTH).height(KEY_HEIGHT)) { code -> onKey(KeyPress(code, 0), "") }
-            Key(
-                stringResource(R.string.key_keyboard),
-                Modifier.width(SIDE_KEY_WIDTH),
-                icon = if (imeUp) R.drawable.ic_keyboard_hide else R.drawable.ic_keyboard,
-            ) { onKeyboard() }
+            Row(
+                Modifier
+                    .fillMaxHeight()
+                    .then(if (resizeOnKeyboard) Modifier else Modifier.fillMaxWidth())
+                    .horizontalScroll(controls)
+                    .padding(horizontal = PILL_PAD),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                ArrowStick(Modifier.width(SIDE_KEY_WIDTH).height(KEY_HEIGHT)) { code -> onKey(KeyPress(code, 0), "") }
+                Key(
+                    stringResource(R.string.key_keyboard),
+                    Modifier.width(SIDE_KEY_WIDTH),
+                    icon = if (imeUp) R.drawable.ic_keyboard_hide else R.drawable.ic_keyboard,
+                ) { onKeyboard() }
+                Key(
+                    label = stringResource(
+                        if (resizeOnKeyboard) R.string.terminal_resize_keyboard_on
+                        else R.string.terminal_resize_keyboard_off,
+                    ),
+                    modifier = Modifier.width(SIDE_KEY_WIDTH),
+                    color = if (resizeOnKeyboard) Colors.accent else Colors.ink,
+                    plate = if (resizeOnKeyboard) Colors.keyOn else Colors.clear,
+                    plateShape = RoundedCornerShape(50),
+                    icon = R.drawable.ic_keyboard_resize,
+                ) { onResizeOnKeyboardToggle() }
+            }
+            // The pill goes on under these fades, so a key half under one reads as more to swipe to.
+            if (controls.canScrollForward) {
+                Box(
+                    Modifier.align(Alignment.CenterEnd).width(20.dp).fillMaxHeight()
+                        .background(Brush.horizontalGradient(listOf(Colors.clear, Colors.raised))),
+                )
+            }
+            if (controls.canScrollBackward) {
+                Box(
+                    Modifier.align(Alignment.CenterStart).width(20.dp).fillMaxHeight()
+                        .background(Brush.horizontalGradient(listOf(Colors.raised, Colors.clear))),
+                )
+            }
         }
     }
 }
@@ -590,6 +619,8 @@ private val KEY_SIZE = 44.dp
 private val SIDE_KEY_WIDTH = 42.dp
 private val KEY_HEIGHT = 44.dp
 private val PILL_PAD = 4.dp
+/** Two keys wide: the stick and the keyboard key, with the resize switch a swipe away. */
+private val CONTROL_PILL_WIDTH = SIDE_KEY_WIDTH * 2 + PILL_PAD * 2
 private val GROUP_GAP = 6.dp
 private val KEY_PAD = 2.dp
 
@@ -820,12 +851,13 @@ internal fun Key(
     modifier: Modifier = Modifier,
     color: Color = Colors.ink,
     plate: Color = Colors.clear,
+    plateShape: Shape = RoundedCornerShape(Radius.chip),
     icon: Int? = null,
     onLongClick: (() -> Unit)? = null,
     onClick: () -> Unit,
 ) {
     Box(
-        modifier.height(KEY_HEIGHT).clip(RoundedCornerShape(Radius.chip))
+        modifier.height(KEY_HEIGHT).clip(plateShape)
             .background(plate)
             .combinedClickable(role = Role.Button, onLongClick = onLongClick, onClick = onClick)
             .then(if (icon != null) Modifier.semantics { contentDescription = label } else Modifier)
