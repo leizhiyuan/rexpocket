@@ -64,8 +64,6 @@ internal fun TerminalPane(
     onFont: (Float) -> Unit,
     onInput: (ByteArray) -> Unit,
     onResize: (columns: Int, rows: Int, cellWidthPx: Int, cellHeightPx: Int) -> Unit,
-    /** True when opening the screen keyboard should resize this pane's PTY grid. */
-    resizeTerminalOnKeyboard: Boolean,
     modifier: Modifier = Modifier,
     /**
      * Offered what the keyboard typed before it is sent; true when the screen sent it itself, as a
@@ -78,8 +76,8 @@ internal fun TerminalPane(
     onSession: (TerminalSession?) -> Unit = {},
     /** The pane's editor, which is what raises and drops the keyboard for it. */
     onKeyboard: (TerminalImeView?) -> Unit = {},
-    /** True while the screen keyboard is visible. */
-    keyboardVisible: Boolean = false,
+    /** True while transient chrome or the software keyboard holds the PTY grid steady. */
+    freezeGrid: Boolean = false,
     /** True while a keyboard other than the screen's is attached: the pane keeps the focus then. */
     hardwareKeyboard: Boolean = false,
     /** Opt-in: clears IME_FLAG_NO_PERSONALIZED_LEARNING so Gboard offers dictation. */
@@ -204,7 +202,7 @@ internal fun TerminalPane(
                 view.typeface = terminalTypeface
                 view.fontSizeSp = 12f * fontScale
                 view.hardwareKeys = hardwareKeyboard
-                view.setKeyboardResizeState(keyboardVisible, resizeTerminalOnKeyboard)
+                view.setGridFrozen(freezeGrid)
                 view.session = session
             },
         )

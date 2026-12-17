@@ -171,4 +171,126 @@ class KeyboardTest {
             ),
         )
     }
+
+    @Test
+    fun `resize mode allows settled keyboard height while freezing transitions and compose`() {
+        // Settled with software keyboard up: grid resizes to the viewport above the keyboard.
+        assertFalse(
+            shouldFreezeTerminalGrid(
+                imeVisible = true,
+                imeBottomPx = 1000,
+                composeOpen = false,
+                keyBarAnimating = false,
+                keyBarTemporary = true,
+                resizeOnKeyboard = true,
+            ),
+        )
+
+        // Resting with keyboard down: grid grows back to full height.
+        assertFalse(
+            shouldFreezeTerminalGrid(
+                imeVisible = false,
+                imeBottomPx = 0,
+                composeOpen = false,
+                keyBarAnimating = false,
+                keyBarTemporary = false,
+                resizeOnKeyboard = true,
+            ),
+        )
+
+        // IME opening before insets arrive (or floating keyboard with 0 bottom inset): hold grid.
+        assertTrue(
+            shouldFreezeTerminalGrid(
+                imeVisible = true,
+                imeBottomPx = 0,
+                composeOpen = false,
+                keyBarAnimating = false,
+                keyBarTemporary = true,
+                resizeOnKeyboard = true,
+            ),
+        )
+
+        // IME hiding while bottom inset is still animating down: hold grid until settled.
+        assertTrue(
+            shouldFreezeTerminalGrid(
+                imeVisible = false,
+                imeBottomPx = 120,
+                composeOpen = false,
+                keyBarAnimating = false,
+                keyBarTemporary = false,
+                resizeOnKeyboard = true,
+            ),
+        )
+
+        // Key bar animating in or out: hold grid until idle.
+        assertTrue(
+            shouldFreezeTerminalGrid(
+                imeVisible = true,
+                imeBottomPx = 1000,
+                composeOpen = false,
+                keyBarAnimating = true,
+                keyBarTemporary = true,
+                resizeOnKeyboard = true,
+            ),
+        )
+
+        // Compose Input open: hold grid so multiline draft growth does not trigger PTY resizes.
+        assertTrue(
+            shouldFreezeTerminalGrid(
+                imeVisible = true,
+                imeBottomPx = 1000,
+                composeOpen = true,
+                keyBarAnimating = false,
+                keyBarTemporary = true,
+                resizeOnKeyboard = true,
+            ),
+        )
+    }
+
+    @Test
+    fun `terminal chrome hides only when resize mode is on with a docked software keyboard and key bar`() {
+        assertTrue(
+            shouldHideTerminalChrome(
+                resizeOnKeyboard = true,
+                imeVisible = true,
+                imeBottomPx = 1000,
+                dock = true,
+            ),
+        )
+        assertFalse(
+            shouldHideTerminalChrome(
+                resizeOnKeyboard = false,
+                imeVisible = true,
+                imeBottomPx = 1000,
+                dock = true,
+            ),
+        )
+        // IME closing: restore top/pane bars immediately so they do not pop in after the inset settles.
+        assertFalse(
+            shouldHideTerminalChrome(
+                resizeOnKeyboard = true,
+                imeVisible = false,
+                imeBottomPx = 200,
+                dock = true,
+            ),
+        )
+        // Zero bottom inset (pre-animation or floating keyboard): do not hide bars.
+        assertFalse(
+            shouldHideTerminalChrome(
+                resizeOnKeyboard = true,
+                imeVisible = true,
+                imeBottomPx = 0,
+                dock = true,
+            ),
+        )
+        // Hardware keyboard without key bar: keep top/pane bars visible so controls remain reachable.
+        assertFalse(
+            shouldHideTerminalChrome(
+                resizeOnKeyboard = true,
+                imeVisible = true,
+                imeBottomPx = 1000,
+                dock = false,
+            ),
+        )
+    }
 }

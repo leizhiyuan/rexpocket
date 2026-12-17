@@ -357,10 +357,16 @@ internal fun TermScreen(
         composeOpen = composeOpen,
         keyBarAnimating = !keyBarTransition.isIdle,
         keyBarTemporary = showKeyBar && !keyBarWithKeyboard,
+        resizeOnKeyboard = resizeTerminalOnKeyboard,
     )
-    // The header and the pane row only step aside while the keyboard is up, and only when the pane
-    // follows it: a pane left at its own height keeps its chrome.
-    val chromeHidden = resizeTerminalOnKeyboard && freezeGrid
+    // The header and the pane row only step aside while the docked software keyboard is up and the
+    // pane resizes with it: a pane left at its own height (or without a key bar) keeps its chrome.
+    val chromeHidden = shouldHideTerminalChrome(
+        resizeOnKeyboard = resizeTerminalOnKeyboard,
+        imeVisible = imeUp,
+        imeBottomPx = imeBottomPx,
+        dock = dock,
+    )
 
     Box(Modifier.fillMaxSize().background(Colors.terminal).statusBarsPadding().navigationBarsPadding()) {
         Column(
@@ -403,8 +409,7 @@ internal fun TermScreen(
                         onKeyboard = { keyboard = it },
                         hardwareKeyboard = hardwareKeys,
                         voiceTyping = voiceTyping,
-                        keyboardVisible = freezeGrid,
-                        resizeTerminalOnKeyboard = resizeTerminalOnKeyboard,
+                        freezeGrid = freezeGrid,
                         // A horizontal swipe on the pane moves to the pane beside it, as the dots
                         // under it say there is one.
                         onSwipe = { forward ->
@@ -670,6 +675,17 @@ internal fun TermScreen(
                     })
                 }
                 add(PaletteCommand(termGroup, stringResource(R.string.compose_toggle), icon = R.drawable.ic_compose, keywords = "compose message input") { toggleCompose() })
+                add(
+                    PaletteCommand(
+                        termGroup,
+                        stringResource(
+                            if (resizeTerminalOnKeyboard) R.string.terminal_resize_keyboard_on
+                            else R.string.terminal_resize_keyboard_off,
+                        ),
+                        icon = R.drawable.ic_keyboard_resize,
+                        keywords = "resize keyboard tui vim lazygit viewport",
+                    ) { onResizeTerminalOnKeyboard(!resizeTerminalOnKeyboard) },
+                )
                 add(PaletteCommand(termGroup, stringResource(R.string.key_paste), icon = R.drawable.ic_paste, keywords = "paste clipboard") { pasteClipboard() })
                 if (upload?.running != true) {
                     add(PaletteCommand(termGroup, stringResource(R.string.upload_attach), icon = R.drawable.ic_attach_file, keywords = "attach upload file image") { filePicker.launch("*/*") })
