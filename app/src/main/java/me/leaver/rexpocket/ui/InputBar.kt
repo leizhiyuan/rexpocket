@@ -162,7 +162,7 @@ internal fun KeyBar(
             ) {
                 val key = Modifier.size(KEY_SIZE)
                 Key(stringResource(R.string.key_escape), key) { onKey(KeyPress("escape", 0), "") }
-                Key(stringResource(R.string.key_tab), key, icon = R.drawable.ic_tab_key) { onKey(KeyPress("tab", 0), "") }
+                TabKey(key) { own -> onKey(KeyPress("tab", 0), own) }
                 CtrlKey(mods[Mod.Ctrl], key, onTap = { onMod(Mod.Ctrl) }) { letter ->
                     onKey(KeyPress("key_$letter", letter.code, text = letter.toString()), "ctrl")
                 }
@@ -613,6 +613,14 @@ private fun StickFace(direction: String?, knob: Offset, deadZone: Float) {
  */
 internal val CTRL_CHORDS = listOf('d', 'z', 'r', 'l', 'a', 'e', 'w', 'u', 'j')
 
+private data class TabChord(val label: String, val spoken: Int, val own: String)
+
+private val TAB_CHORDS = listOf(
+    TabChord("S-Tab", R.string.key_shift_tab, "shift"),
+    TabChord("C-Tab", R.string.key_ctrl_tab, "ctrl"),
+    TabChord("C-S-Tab", R.string.key_ctrl_shift_tab, "ctrl+shift"),
+)
+
 /** The bar's groups, and the keys in them: a 48 dp target each, as the platform asks. */
 private val BAR_HEIGHT = 52.dp
 private val KEY_SIZE = 44.dp
@@ -823,6 +831,154 @@ private fun CtrlKey(latch: Latch, modifier: Modifier, onTap: () -> Unit, onChord
                                     KeyText(name, if (on) Colors.onAccent else Colors.ink)
                                 }
                             }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** `Tab`: tap sends Tab; hold, slide to a modifier chord and lift to send it. */
+@Composable
+private fun TabKey(modifier: Modifier, onTab: (String) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    var pressed by remember { mutableStateOf(false) }
+    var highlighted by remember { mutableIntStateOf(-1) }
+    var anchor by remember { mutableStateOf(Rect.Zero) }
+    var popup by remember { mutableStateOf(IntRect.Zero) }
+    val send by rememberUpdatedState(onTab)
+    val scope = rememberCoroutineScope()
+    val config = LocalViewConfiguration.current
+    val haptics = LocalHapticFeedback.current
+    val density = LocalDensity.current
+    val pad = with(density) { CHORD_PAD.toPx() }
+    val gap = with(density) { CHORD_GAP.toPx() }
+    val label = stringResource(R.string.key_tab)
+    val chordsLabel = stringResource(R.string.key_tab_chords)
+    val spoken = TAB_CHORDS.map { stringResource(it.spoken) }
+
+    fun dismiss() {
+        open = false
+        highlighted = -1
+    }
+
+    fun choose(index: Int) {
+        if (index in TAB_CHORDS.indices) send(TAB_CHORDS[index].own)
+        dismiss()
+    }
+
+    fun hit(x: Float, y: Float): Int {
+        val px = x - popup.left - pad
+        val py = y - popup.top - pad
+        val w = (popup.width - 2 * pad - 2 * gap) / TAB_CHORDS.size
+        val h = popup.height - 2 * pad
+        if (w <= 0 || h <= 0 || px < 0 || py < 0 || py >= h) return -1
+        val col = (px / (w + gap)).toInt()
+        return if (col in TAB_CHORDS.indices && px - col * (w + gap) < w) col else -1
+    }
+
+    val placement = remember(pad) {
+        object : PopupPositionProvider {
+            override fun calculatePosition(anchorBounds: IntRect, windowSize: IntSize, layoutDirection: LayoutDirection, popupContentSize: IntSize): IntOffset {
+                val edge = pad.toInt()
+                val x = (anchorBounds.center.x - popupContentSize.width / 2)
+                    .coerceIn(edge, maxOf(edge, windowSize.width - popupContentSize.width - edge))
+                val above = anchorBounds.top - popupContentSize.height - edge
+                val y = (if (above >= edge) above else anchorBounds.bottom + edge)
+                    .coerceIn(edge, maxOf(edge, windowSize.height - popupContentSize.height - edge))
+                return IntOffset(x, y).also { popup = IntRect(it, popupContentSize) }
+            }
+        }
+    }
+
+    Box(
+        modifier.height(KEY_HEIGHT)
+            .onGloballyPositioned { anchor = it.boundsInWindow() }
+            .clip(RoundedCornerShape(Radius.chip))
+            .background(if (pressed || open) Colors.keyOn else Colors.clear)
+            .semantics {
+                contentDescription = label
+                role = Role.Button
+                onClick { send(""); true }
+                onLongClick(label = chordsLabel) { open = true; true }
+            }
+            .pointerInput(Unit) {
+                awaitEachGesture {
+                    val down = awaitFirstDown()
+                    pressed = true
+                    var held = false
+                    var moved = false
+                    var released = false
+                    val timer = scope.launch {
+                        delay(config.longPressTimeoutMillis)
+                        held = true
+                        open = true
+                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                    }
+                    try {
+                        while (true) {
+                            val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
+                            val dx = abs(change.position.x - down.position.x)
+                            val dy = abs(change.position.y - down.position.y)
+                            if (!held && (dx > config.touchSlop || dy > config.touchSlop)) {
+                                moved = true
+                                timer.cancel()
+                                break
+                            }
+                            if (held) {
+                                change.consume()
+                                val index = hit(change.position.x + anchor.left, change.position.y + anchor.top)
+                                if (index != highlighted && index >= 0) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                highlighted = index
+                            }
+                            if (!change.pressed) {
+                                released = true
+                                timer.cancel()
+                                if (held) choose(highlighted) else {
+                                    change.consume()
+                                    send("")
+                                }
+                                break
+                            }
+                        }
+                    } finally {
+                        timer.cancel()
+                        pressed = false
+                        if (held && !released) dismiss()
+                        if (moved) dismiss()
+                    }
+                }
+            }
+            .padding(horizontal = KEY_PAD),
+        contentAlignment = Alignment.Center,
+    ) {
+        Glyph(R.drawable.ic_tab_key, Colors.ink, size = 22.dp)
+        if (open) {
+            Popup(
+                popupPositionProvider = placement,
+                onDismissRequest = { dismiss() },
+                properties = PopupProperties(focusable = false, dismissOnClickOutside = true),
+            ) {
+                Row(
+                    Modifier.width(CHORD_GRID_WIDTH).floating(RoundedCornerShape(Radius.card))
+                        .padding(CHORD_PAD)
+                        .semantics { contentDescription = chordsLabel },
+                    horizontalArrangement = Arrangement.spacedBy(CHORD_GAP),
+                ) {
+                    TAB_CHORDS.forEachIndexed { index, chord ->
+                        val selected = index == highlighted
+                        Box(
+                            Modifier.weight(1f).height(KEY_HEIGHT).clip(RoundedCornerShape(Radius.chip))
+                                .background(if (selected) Colors.accent else Colors.key)
+                                .semantics {
+                                    contentDescription = spoken[index]
+                                    role = Role.Button
+                                }
+                                .clickable(role = Role.Button) { choose(index) },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            KeyText(chord.label, if (selected) Colors.onAccent else Colors.ink)
                         }
                     }
                 }
