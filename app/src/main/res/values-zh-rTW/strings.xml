@@ -301,6 +301,7 @@
     <string name="theme_pure_black">純黑（AMOLED）</string>
     <string name="theme_solarized_light">Solarized 淺色</string>
     <string name="theme_tokyo_night">Tokyo Night</string>
+    <string name="theme_catppuccin_mocha">Catppuccin Mocha</string>
 
     <string name="compose_toggle">訊息輸入框</string>
     <string name="compose_hint">向 %1$s 傳送訊息</string>

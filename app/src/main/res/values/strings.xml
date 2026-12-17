@@ -305,6 +305,7 @@
     <string name="theme_pure_black">Pure Black (AMOLED)</string>
     <string name="theme_solarized_light">Solarized Light</string>
     <string name="theme_tokyo_night">Tokyo Night</string>
+    <string name="theme_catppuccin_mocha">Catppuccin Mocha</string>
 
     <string name="compose_toggle">Compose input</string>
     <string name="compose_hint">Message %1$s</string>

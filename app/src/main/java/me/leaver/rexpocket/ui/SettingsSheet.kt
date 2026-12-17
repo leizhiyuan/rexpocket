@@ -710,6 +710,7 @@ private val TerminalThemePreset.label: Int
         TerminalThemePreset.PureBlack -> R.string.theme_pure_black
         TerminalThemePreset.SolarizedLight -> R.string.theme_solarized_light
         TerminalThemePreset.TokyoNight -> R.string.theme_tokyo_night
+        TerminalThemePreset.CatppuccinMocha -> R.string.theme_catppuccin_mocha
     }
 
 private val ClipboardReadPolicy.label: Int
