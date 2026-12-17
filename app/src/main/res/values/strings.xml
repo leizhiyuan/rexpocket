@@ -170,6 +170,7 @@
     <string name="action_dismiss">Dismiss</string>
     <string name="terminal_resize_keyboard_on">Resize terminal with keyboard: on</string>
     <string name="terminal_resize_keyboard_off">Resize terminal with keyboard: off</string>
+    <string name="action_jump_to_bottom">Jump to newest output</string>
     <string name="confirm_delete_host">Delete %1$s?</string>
     <string name="confirm_delete_host_body">Only the saved address goes; the sessions on that Rex stay.</string>
     <string name="action_back">Back</string>

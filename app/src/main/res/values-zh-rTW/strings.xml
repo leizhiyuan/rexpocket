@@ -168,6 +168,7 @@
     <string name="action_dismiss">關閉</string>
     <string name="terminal_resize_keyboard_on">鍵盤彈出時調整終端大小：已開啟</string>
     <string name="terminal_resize_keyboard_off">鍵盤彈出時調整終端大小：已關閉</string>
+    <string name="action_jump_to_bottom">跳到最新輸出</string>
     <string name="confirm_delete_host">刪除 %1$s？</string>
     <string name="confirm_delete_host_body">只會刪除已儲存的位址，那台 Rex 上的工作階段不受影響。</string>
     <string name="action_back">返回</string>

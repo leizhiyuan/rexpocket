@@ -123,6 +123,14 @@ internal class TerminalView(context: Context) : View(context) {
     /** Reported when the lowest visible row with content or the cell height changes. */
     var onContentBoundsChanged: ((contentBottomRow: Int, cellHeightPx: Float) -> Unit)? = null
 
+    /**
+     * True while the pane is scrolled back into its history, so the screen can offer the way back
+     * to the newest output - the one thing scrolled back means it cannot see.
+     */
+    var onScrolledBack: ((Boolean) -> Unit)? = null
+
+    /** Called each time the viewport moves, which is how the screen knows when the scrolling stopped. */
+    var onScrollActivity: (() -> Unit)? = null
     private val regular = Paint(Paint.ANTI_ALIAS_FLAG).apply { isSubpixelText = true }
     private val bold = Paint(regular)
     private val italic = Paint(regular)
@@ -153,6 +161,9 @@ internal class TerminalView(context: Context) : View(context) {
     private var grabbedAnchor = false
     private var selectionDrag = false
     private var lastScrollAt = 0L
+    private var lastScrolledBack = false
+    // -1 until the first frame: an offset nobody has seen yet is not movement.
+    private var lastScrollOffset = -1
     private val glyphs = CharArray(512)
 
     // Touch
@@ -326,6 +337,21 @@ internal class TerminalView(context: Context) : View(context) {
         canvas.drawColor(frame?.background ?: theme.background)
         if (frame == null) return
         reportContentBounds(frame)
+        // Reported only when it changes: this runs on every frame, and the screen's state is not
+        // worth writing sixty times a second.
+        val scrolledBack = !frame.atBottom
+        if (scrolledBack != lastScrolledBack) {
+            lastScrolledBack = scrolledBack
+            onScrolledBack?.invoke(scrolledBack)
+        }
+        // A drag, a fling and a page key all end up here as a new offset, which the screen counts to
+        // know that the scrolling has stopped and the way back can fade away.
+        val offset = frame.scrollOffset
+        if (offset != lastScrollOffset) {
+            val seen = lastScrollOffset >= 0
+            lastScrollOffset = offset
+            if (seen) onScrollActivity?.invoke()
+        }
         val columns = min(frame.columns, ceil(width / cellWidth).toInt())
         val hidden = hiddenTopPx(frame)
         val firstRow = floor(hidden / cellHeight).toInt()
@@ -625,6 +651,18 @@ internal class TerminalView(context: Context) : View(context) {
                 lastScrollAt = SystemClock.uptimeMillis()
             }
         }
+    }
+
+    /**
+     * Puts the viewport back on the newest output. The program is told nothing: this is the phone
+     * looking at its own history, not a scroll the program asked for.
+     */
+    fun jumpToBottom() {
+        val active = session ?: return
+        scroller.forceFinished(true)
+        scrollRemainder = 0f
+        active.scrollToBottom()
+        invalidate()
     }
 
     override fun computeScroll() {
