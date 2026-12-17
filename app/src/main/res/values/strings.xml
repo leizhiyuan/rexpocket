@@ -168,6 +168,8 @@
     <string name="problem_ssh_command">Rex could not be started over SSH: %1$s</string>
     <string name="action_retry_now">Retry now</string>
     <string name="action_dismiss">Dismiss</string>
+    <string name="terminal_resize_keyboard_on">Resize terminal with keyboard: on</string>
+    <string name="terminal_resize_keyboard_off">Resize terminal with keyboard: off</string>
     <string name="confirm_delete_host">Delete %1$s?</string>
     <string name="confirm_delete_host_body">Only the saved address goes; the sessions on that Rex stay.</string>
     <string name="action_back">Back</string>

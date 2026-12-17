@@ -226,6 +226,15 @@ class HostStore(context: Context) {
         prefs.edit().putBoolean(KEY_KEY_BAR_ALT, on).apply()
     }
 
+    fun resizeTerminalOnKeyboard(hostId: String, sessionId: String, paneId: String): Boolean =
+        prefs.getBoolean("resize_terminal_on_keyboard:$hostId:$sessionId:$paneId", false)
+
+    fun setResizeTerminalOnKeyboard(hostId: String, sessionId: String, paneId: String, enabled: Boolean) {
+        val key = "resize_terminal_on_keyboard:$hostId:$sessionId:$paneId"
+        prefs.edit().apply {
+            if (enabled) putBoolean(key, true) else remove(key)
+        }.apply()
+    }
     fun fontScale(): Float = prefs.getFloat(KEY_FONT, 1f)
 
     fun terminalFont(): String = prefs.getString("terminal_font", null)

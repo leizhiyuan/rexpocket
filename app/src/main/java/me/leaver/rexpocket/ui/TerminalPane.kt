@@ -64,6 +64,8 @@ internal fun TerminalPane(
     onFont: (Float) -> Unit,
     onInput: (ByteArray) -> Unit,
     onResize: (columns: Int, rows: Int, cellWidthPx: Int, cellHeightPx: Int) -> Unit,
+    /** True when opening the screen keyboard should resize this pane's PTY grid. */
+    resizeTerminalOnKeyboard: Boolean,
     modifier: Modifier = Modifier,
     /**
      * Offered what the keyboard typed before it is sent; true when the screen sent it itself, as a
@@ -202,7 +204,7 @@ internal fun TerminalPane(
                 view.typeface = terminalTypeface
                 view.fontSizeSp = 12f * fontScale
                 view.hardwareKeys = hardwareKeyboard
-                view.setKeyboardVisible(keyboardVisible)
+                view.setKeyboardResizeState(keyboardVisible, resizeTerminalOnKeyboard)
                 view.session = session
             },
         )

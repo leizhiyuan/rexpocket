@@ -188,6 +188,8 @@ internal fun TermScreen(
     onCancelUpload: () -> Unit,
     onDismissUpload: () -> Unit,
     onRetryUpload: () -> Unit,
+    resizeTerminalOnKeyboard: Boolean,
+    onResizeTerminalOnKeyboard: (Boolean) -> Unit,
     /** True when the key bar is kept even with a keyboard on the desk. */
     keyBarWithKeyboard: Boolean = false,
     voiceTyping: Boolean = false,
@@ -333,11 +335,8 @@ internal fun TermScreen(
     // One paper for the whole screen, the terminal's: the top bar and the dock float on it, as they
     // do in the reference, instead of sitting on bands of a second grey.
     //
-    // The keyboard takes no room from the terminal. The pane keeps the grid it has and slides up
-    // only as far as needed to keep its lowest row of content above the keyboard, while the dock
-    // and the rest of the bottom chrome rise over it. A program is therefore never resized by the
-    // screen keyboard opening, so it never redraws or reflows for it.
-    //
+    // The pane holds its PTY grid while the keyboard is open unless its saved resize mode is enabled.
+    // In that mode, the settled keyboard inset gives full-screen programs a smaller grid to reflow.
     // The keyboard is measured from the window's bottom edge, and the pane's bottom edge is the
     // navigation bar above it - the dock lives under the pane but rises with the keyboard, so it
     // covers the pane no matter where the pane sits. Only the part of the keyboard above the
@@ -359,6 +358,9 @@ internal fun TermScreen(
         keyBarAnimating = !keyBarTransition.isIdle,
         keyBarTemporary = showKeyBar && !keyBarWithKeyboard,
     )
+    // The header and the pane row only step aside while the keyboard is up, and only when the pane
+    // follows it: a pane left at its own height keeps its chrome.
+    val chromeHidden = resizeTerminalOnKeyboard && freezeGrid
 
     Box(Modifier.fillMaxSize().background(Colors.terminal).statusBarsPadding().navigationBarsPadding()) {
         Column(
@@ -366,16 +368,21 @@ internal fun TermScreen(
                 .imePadding()
                 .padding(bottom = with(density) { bottomPx.toDp() }),
         ) {
-            SessionTopBar(
-                state = state,
-                view = view,
-                tab = tab,
-                status = status,
-                onBack = onBack,
-                showBack = !embedded,
-                onNavigate = { if (view != null) sheet = Sheet.Navigator },
-                onMore = { sheet = Sheet.Actions },
-            )
+            // With the keyboard resizing the pane, the header steps aside while the keyboard is up:
+            // the terminal keeps the height a phone has none to spare of. It comes back when the
+            // keyboard does.
+            if (!chromeHidden) {
+                SessionTopBar(
+                    state = state,
+                    view = view,
+                    tab = tab,
+                    status = status,
+                    onBack = onBack,
+                    showBack = !embedded,
+                    onNavigate = { if (view != null) sheet = Sheet.Navigator },
+                    onMore = { sheet = Sheet.Actions },
+                )
+            }
             // The pane sits on its own paper: white in the day, the page at night, edge to edge, the
             // way a terminal fills the screen. Banners float over it so they never resize the PTY.
             Box(Modifier.weight(1f).fillMaxWidth().background(Colors.terminal).clipToBounds()) {
@@ -397,6 +404,7 @@ internal fun TermScreen(
                         hardwareKeyboard = hardwareKeys,
                         voiceTyping = voiceTyping,
                         keyboardVisible = freezeGrid,
+                        resizeTerminalOnKeyboard = resizeTerminalOnKeyboard,
                         // A horizontal swipe on the pane moves to the pane beside it, as the dots
                         // under it say there is one.
                         onSwipe = { forward ->
@@ -450,22 +458,26 @@ internal fun TermScreen(
                         )
                     }
                 } else if (panes.size > 1) {
-                    Box(
-                        Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(top = 8.dp, bottom = if (showKeyBar) 0.dp else 10.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        PaneBar(
-                            tab = tab,
-                            focused = focused,
-                            status = state.blockStatus,
-                            programs = state.programs,
-                            canSplit = state.phase == Phase.Live,
-                            showKeyboardButton = dock && !showKeyBar,
-                            onSelect = { block -> onAct { focusBlock(block.id) } },
-                            onActions = { block -> sheet = Sheet.PaneActions(block.id) },
-                            onSplit = { onAct { split(vertical = false) } },
-                            onKeyboard = { toggleKeyboard() },
-                        )
+                    // The pane row goes the same way as the header while the keyboard resizes the pane:
+                    // the keys stay, the row of switches above them does not.
+                    if (!chromeHidden) {
+                        Box(
+                            Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(top = 8.dp, bottom = if (showKeyBar) 0.dp else 10.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            PaneBar(
+                                tab = tab,
+                                focused = focused,
+                                status = state.blockStatus,
+                                programs = state.programs,
+                                canSplit = state.phase == Phase.Live,
+                                showKeyboardButton = dock && !showKeyBar,
+                                onSelect = { block -> onAct { focusBlock(block.id) } },
+                                onActions = { block -> sheet = Sheet.PaneActions(block.id) },
+                                onSplit = { onAct { split(vertical = false) } },
+                                onKeyboard = { toggleKeyboard() },
+                            )
+                        }
                     }
                 } else if (!showKeyBar) {
                     // Clean minimal floating controls when the keyboard is down (aligned with Rex iOS).
@@ -520,6 +532,10 @@ internal fun TermScreen(
                             busy = status?.state == "working" || status?.state == "blocked",
                             imeUp = imeUp,
                             composeOpen = composeOpen,
+                            resizeOnKeyboard = resizeTerminalOnKeyboard,
+                            onResizeOnKeyboardToggle = {
+                                onResizeTerminalOnKeyboard(!resizeTerminalOnKeyboard)
+                            },
                             onCommandPalette = { sheet = Sheet.CommandPalette },
                             onComposeToggle = { toggleCompose() },
                             onMod = {
