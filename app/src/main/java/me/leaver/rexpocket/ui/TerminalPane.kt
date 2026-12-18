@@ -8,6 +8,10 @@ import android.os.Handler
 import android.os.SystemClock
 import android.os.Looper
 import androidx.compose.runtime.Composable
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -30,6 +34,7 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import me.leaver.rexpocket.R
 import me.leaver.rexpocket.core.TerminalFeed
@@ -55,6 +60,9 @@ import java.io.ByteArrayOutputStream
  * becomes the emulator itself, so the pane arrives complete - scrollback, colours, cursor and the
  * escape sequence the program was in the middle of - and everything after it is fed in order.
  */
+/** How long the way back to the newest output waits after the last scroll before it fades. */
+private const val JUMP_BUTTON_IDLE_MS = 1_800L
+
 @Composable
 internal fun TerminalPane(
     blockId: String,
@@ -163,6 +171,23 @@ internal fun TerminalPane(
             setAutocorrect(autocorrect)
         }
     }
+    // Whether the pane sits back in its history, which is when the way to the newest output is
+    // offered: a scrolled-back pane is the only one where output arrives unseen.
+    val scrolledBack = remember { mutableStateOf(false) }
+    // Bumped for every move of the viewport, so the idle timer restarts on a drag or a fling.
+    val scrollTick = remember { mutableStateOf(0) }
+    // The button leaves once the phone has stopped scrolling: parked over a program's last lines it
+    // is a button in that program's way, and scrolling again brings it back.
+    var showJump by remember { mutableStateOf(false) }
+    LaunchedEffect(scrolledBack.value, scrollTick.value) {
+        if (!scrolledBack.value) {
+            showJump = false
+            return@LaunchedEffect
+        }
+        showJump = true
+        delay(JUMP_BUTTON_IDLE_MS)
+        showJump = false
+    }
     val pane = remember(context) {
         TerminalView(context).also { view ->
             view.onFontSizeChanged = { currentFont.value(it / 12f) }
@@ -175,6 +200,8 @@ internal fun TerminalPane(
             view.onContentBoundsChanged = { bottomRow, cellHeightPx ->
                 currentContentBounds.value(bottomRow, cellHeightPx)
             }
+            view.onScrolledBack = { scrolledBack.value = it }
+            view.onScrollActivity = { scrollTick.value++ }
         }
     }
     // With a keyboard on the desk the pane holds the focus itself, so its keys reach the program
@@ -220,6 +247,26 @@ internal fun TerminalPane(
         // Until the first snapshot there is nothing to draw; a black rectangle with no words looks
         // like a broken app, so it says what it is waiting for and offers to ask again.
         if (session == null) WaitingForPane(blockId, onRetry = { attempt++ }, Modifier.fillMaxSize())
+        // Scrolled back into the history: one tap returns to the newest output. The arrow is the
+        // whole label - the pane belongs to the program, and words in it would be words in its way.
+        AnimatedVisibility(
+            visible = showJump,
+            enter = fadeIn(tween(120)),
+            exit = fadeOut(tween(400)),
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                // Above the keyboard row and the navigation bar.
+                .padding(bottom = 42.dp),
+        ) {
+            RoundButton(
+                R.drawable.ic_arrow_downward,
+                stringResource(R.string.action_jump_to_bottom),
+                onClick = { pane.jumpToBottom() },
+                modifier = Modifier.floating(),
+                size = 44.dp,
+                iconSize = 22.dp,
+            )
+        }
     }
 
     androidx.compose.runtime.DisposableEffect(Unit) {
