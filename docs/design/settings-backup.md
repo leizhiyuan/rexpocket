@@ -187,25 +187,38 @@ The old fork CI signing key was lost with its Actions cache. Android cannot inst
 permanently signed APK over that app. **Export before uninstalling**; uninstall removes the app's
 saved hosts and its Android-keystore-protected SSH credentials.
 
+Download the new APKs before removing the old app. Check their signer against
+[the permanent fork certificate](signing.md); do not uninstall until you have the backup and
+the replacement APKs available outside the app's storage.
+
 1. In the installed app, open **Settings › Backup › Export and import settings**.
    Turn on **Include SSH keys** if you want to keep SSH passwords/private keys, choose a passphrase
    of at least eight characters twice, then **Save to a file**. Keep the file outside RexPocket's
    app storage (for example, Documents) and keep the passphrase separately. Check the export's
    host/sign-in counts and any hosts left out before continuing.
-2. Uninstall RexPocket. If you use the separate Netbird add-on, uninstall that too: its signature
+2. Before uninstalling, securely record each tailnet's phone node name and identify its existing
+   device entry. For Netbird, keep the management server address and a usable setup key available
+   (obtain a fresh one if needed). These are **not in the backup**. Make sure you can sign in to
+   Tailscale/Netbird and reach the admin console without this phone's current node.
+3. Uninstall RexPocket. If you use the separate Netbird add-on, uninstall that too: its signature
    must match RexPocket's, and the old add-on cannot be updated with the new key either.
-3. Install the new **rexpocket.apk** from the fork's **rexpocket-apks** artifact. If needed, install
-   the matching **rexpocket-netbird-addon.apk** from the same artifact. Do not mix the old and new
-   signers. See [Signing and recovery](signing.md) for the permanent certificate.
-4. Open **Settings › Backup › Choose a file**, select the saved backup, and review the preview.
+   Remove only this old phone's device entry from the Tailscale admin console or Netbird dashboard;
+   removing it before joining again allows the new node to reuse the name without a suffix.
+4. Install the variant you used from the fork's **rexpocket-apks** artifact: **rexpocket.apk** for
+   the usual app, or **rexpocket-netbird.apk** for embedded Netbird. For the usual app's separate
+   Netbird add-on, also install **rexpocket-netbird-addon.apk** from the same artifact.
+   Do not mix the old and new signers.
+5. Open **Settings › Backup › Choose a file**, select the saved backup, and review the preview.
    Choose **Unlock SSH keys** and enter the export passphrase before confirming if the backup
    includes sign-ins. Otherwise SSH hosts may receive fresh keys rather than keep their old ones.
-5. Confirm the import. Sign in to Tailscale/Netbird again: tailnet node keys and sign-ins are never
-   exported. Recheck notification permission/background mode, update channel, and the font
-   download; these may need restoring or downloading on the new installation.
+6. Confirm the import. Rejoin Tailscale/Netbird with the saved node name and, for Netbird, management
+   server/setup key: node keys and sign-ins are never exported, so this creates a new node.
+   Do not assume its previous tailnet IP is preserved. Recheck notification permission/background
+   mode, update channel, and the font download; these may need restoring or downloading.
 
-Keep the backup until the hosts connect successfully. Later APKs signed with the permanent fork
-key install normally as updates; this export/uninstall/import is not a routine update step.
+Keep the backup securely until the hosts connect successfully, then remove temporary export
+copies you no longer need. Later APKs signed with the permanent fork key install normally as
+updates; this export/uninstall/import is not a routine update step.
 
 ## Code
 
