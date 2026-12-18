@@ -89,6 +89,8 @@ internal fun SettingsSheet(
     onFontScale: (Float) -> Unit,
     voiceTyping: Boolean,
     onVoiceTyping: (Boolean) -> Unit,
+    autocorrect: Boolean,
+    onAutocorrect: (Boolean) -> Unit,
     keyboardDoubleTap: Boolean,
     onKeyboardDoubleTap: (Boolean) -> Unit,
     keyBarShift: Boolean,
@@ -259,6 +261,17 @@ internal fun SettingsSheet(
                             label = voiceLabel,
                             icon = R.drawable.ic_keyboard,
                             detail = stringResource(if (voiceTyping) R.string.filter_on else R.string.filter_off),
+                            onClick = { page = SettingsPage.Keyboard; search = "" },
+                        )
+                    }
+                }
+                val autocorrectLabel = stringResource(R.string.autocorrect)
+                if (matchesAutocorrectSearch(query, autocorrectLabel)) {
+                    add {
+                        CategoryNavRow(
+                            label = autocorrectLabel,
+                            icon = R.drawable.ic_keyboard,
+                            detail = stringResource(if (autocorrect) R.string.filter_on else R.string.filter_off),
                             onClick = { page = SettingsPage.Keyboard; search = "" },
                         )
                     }
@@ -525,6 +538,21 @@ internal fun SettingsSheet(
                     )
                     Group {
                         SheetItem(
+                            label = stringResource(R.string.autocorrect),
+                            icon = R.drawable.ic_keyboard,
+                            detail = stringResource(if (autocorrect) R.string.filter_on else R.string.filter_off),
+                            keepOpen = true,
+                            onClick = { onAutocorrect(!autocorrect) },
+                        )
+                    }
+                    Text(
+                        stringResource(R.string.autocorrect_note),
+                        color = Colors.muted,
+                        fontSize = TextStyles.label,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                    )
+                    Group {
+                        SheetItem(
                             label = stringResource(R.string.keybar_title),
                             icon = R.drawable.ic_keyboard,
                             detail = stringResource(if (keyBar) R.string.keybar_always else R.string.keybar_auto),
@@ -745,13 +773,20 @@ private val ClipboardReadPolicy.label: Int
     }
 
 private val VOICE_TYPING_KEYWORDS = listOf("gboard", "voice", "mic", "microphone", "dictation")
+private val AUTOCORRECT_KEYWORDS = listOf("autocorrect", "auto", "correct", "correction", "suggest", "suggestions", "keyboard")
 private val SEARCH_WHITESPACE = Regex("\\s+")
 
-internal fun matchesVoiceTypingSearch(query: String, label: String): Boolean {
+internal fun matchesVoiceTypingSearch(query: String, label: String): Boolean =
+    matchesKeywordSearch(query, label, VOICE_TYPING_KEYWORDS)
+
+internal fun matchesAutocorrectSearch(query: String, label: String): Boolean =
+    matchesKeywordSearch(query, label, AUTOCORRECT_KEYWORDS)
+
+private fun matchesKeywordSearch(query: String, label: String, keywords: List<String>): Boolean {
     val loweredLabel = label.lowercase()
     if (loweredLabel.contains(query)) return true
     if (query.length < 2) return false
     return query.split(SEARCH_WHITESPACE).all { token ->
-        token.isEmpty() || loweredLabel.contains(token) || VOICE_TYPING_KEYWORDS.any { it.startsWith(token) }
+        token.isEmpty() || loweredLabel.contains(token) || keywords.any { it.startsWith(token) }
     }
 }

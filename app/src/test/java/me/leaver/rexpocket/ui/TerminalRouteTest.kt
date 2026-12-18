@@ -197,6 +197,17 @@ class TerminalRouteTest {
     }
 
     @Test
+    fun `autocorrect search matches explicit keywords without single-letter false positives`() {
+        assertTrue(matchesAutocorrectSearch("auto", "Autocorrect"))
+        assertTrue(matchesAutocorrectSearch("autocorrect", "自动纠错"))
+        assertTrue(matchesAutocorrectSearch("suggest", "自动纠错"))
+        assertTrue(matchesAutocorrectSearch("纠错", "自动纠错"))
+        assertFalse(matchesAutocorrectSearch("a", "自动纠错"))
+        assertFalse(matchesAutocorrectSearch("c", "自动纠错"))
+        assertFalse(matchesAutocorrectSearch("autocorrect foo", "自动纠错"))
+    }
+
+    @Test
     fun `only live to reconnecting transitions delay chrome display`() {
         assertTrue(shouldDelayPhaseDisplay(Phase.Live, Phase.Reconnecting))
         assertFalse(shouldDelayPhaseDisplay(Phase.Connecting, Phase.Reconnecting))

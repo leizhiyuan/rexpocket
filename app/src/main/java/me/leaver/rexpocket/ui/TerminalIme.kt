@@ -43,9 +43,11 @@ internal class TerminalImeView(context: Context, private val flushInput: ((Strin
     private var rebasing = false
     private var committedInBatch: String? = null
     private var editor: InputConnection? = null
+    private var autocorrectEnabled = true
+    private var keyModifiersActive = false
 
     init {
-        inputType = TEXT_INPUT
+        inputType = desiredInputType()
         // Keep a terminal Return key while allowing dictation beyond EditText's single-line limit.
         filters = emptyArray()
         imeOptions = EditorInfo.IME_ACTION_NONE or EditorInfo.IME_FLAG_NO_EXTRACT_UI or
@@ -73,11 +75,27 @@ internal class TerminalImeView(context: Context, private val flushInput: ((Strin
         raise()
     }
 
+    /** Whether the keyboard may autocorrect terminal input. */
+    fun setAutocorrect(enabled: Boolean) {
+        if (autocorrectEnabled == enabled) return
+        autocorrectEnabled = enabled
+        updateInputType()
+    }
+
     /** A latched Ctrl/Alt/Shift needs the next letter immediately, even on a composing keyboard. */
     fun setKeyModifiers(active: Boolean) {
-        val type = if (active) KEY_INPUT else TEXT_INPUT
-        if (inputType == type) return
+        if (keyModifiersActive == active) return
+        keyModifiersActive = active
         if (active && editableText.isNotEmpty()) finishInput()
+        updateInputType()
+    }
+
+    private fun desiredInputType(): Int =
+        if (keyModifiersActive || !autocorrectEnabled) KEY_INPUT else TEXT_INPUT
+
+    private fun updateInputType() {
+        val type = desiredInputType()
+        if (inputType == type) return
         setRawInputType(type)
         if (isFocused) context.getSystemService(InputMethodManager::class.java)?.restartInput(this)
     }
@@ -142,7 +160,7 @@ internal class TerminalImeView(context: Context, private val flushInput: ((Strin
     }
 
     private fun modifiedKey(text: CharSequence?): Boolean {
-        if (inputType != KEY_INPUT || text.isNullOrEmpty() || pane?.session == null) return false
+        if (!keyModifiersActive || text.isNullOrEmpty() || pane?.session == null) return false
         if (!onModifiedCommit(text.toString())) return false
         resetEditor()
         return true
