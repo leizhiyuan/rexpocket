@@ -58,6 +58,7 @@ import me.leaver.rexpocket.core.CheckRoute
 import me.leaver.rexpocket.core.CheckRouteException
 import me.leaver.rexpocket.core.ConnectProgress
 import me.leaver.rexpocket.core.ConnectStep
+import me.leaver.rexpocket.core.ClientOpen
 import me.leaver.rexpocket.core.Endpoint
 import me.leaver.rexpocket.core.FileUpload
 import me.leaver.rexpocket.core.Fleet
@@ -118,6 +119,8 @@ data class HostLive(
 
 class Connections private constructor(private val app: Application, val nodes: TailnetNodes) {
     private val store = HostStore(app)
+
+    internal val clientOpener = AndroidClientOpen(app)
 
     /** Which done and failed panes were seen: on this phone, or at a desk (docs/design/home.md, "Seen"). */
     val marks = HomeMarks(app)
@@ -955,12 +958,22 @@ class Connections private constructor(private val app: Application, val nodes: T
                 endpoint,
                 httpFactory = httpFactory,
                 // The SSH client also carries the transport's own reason for a failure OkHttp hides.
-                clientFactory = { if (ssh != null) RexClient.forSsh(ssh) else RexClient(httpFactory()) },
+                clientFactory = {
+                    if (ssh != null) RexClient.forSsh(ssh, ClientOpen.API_REVISION)
+                    else RexClient(httpFactory(), apiRevision = ClientOpen.API_REVISION)
+                },
                 // Uploads reserve a file on their own revision-11 connection, over the same route.
                 uploadClientFactory = {
                     if (ssh != null) RexClient.forSsh(ssh, FileUpload.API_REVISION)
                     else RexClient(httpFactory(), apiRevision = FileUpload.API_REVISION)
                 },
+                clientOpen = ClientOpen(
+                    endpoint = { endpoint },
+                    httpFactory = httpFactory,
+                    directory = clientOpener.directory,
+                    openUrl = clientOpener::openUrl,
+                    openFile = clientOpener::openFile,
+                ),
                 cachedSessions = cached,
                 trace = trace,
             )
@@ -1063,8 +1076,15 @@ class Connections private constructor(private val app: Application, val nodes: T
         val s = PocketSession(
             target.mainRoute().endpoint,
             httpFactory = dialer::http,
-            clientFactory = { dialer.client() },
+            clientFactory = { dialer.client(ClientOpen.API_REVISION) },
             uploadClientFactory = { dialer.client(FileUpload.API_REVISION) },
+            clientOpen = ClientOpen(
+                endpoint = { cursor.current.endpoint },
+                httpFactory = dialer::http,
+                directory = clientOpener.directory,
+                openUrl = clientOpener::openUrl,
+                openFile = clientOpener::openFile,
+            ),
             cachedSessions = cached,
             trace = trace,
             routes = cursor,

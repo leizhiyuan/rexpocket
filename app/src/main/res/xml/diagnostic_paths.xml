@@ -4,4 +4,6 @@
     <cache-path name="diagnostics" path="diagnostics/" />
     <!-- And the update it downloaded, handed to the system installer one file at a time. -->
     <cache-path name="updates" path="updates/" />
+    <!-- Files transferred by rex open, never the rest of the cache or the app's private files. -->
+    <cache-path name="rex-open" path="rex-open/" />
 </paths>

@@ -196,8 +196,12 @@ class PocketSession(
     private val routes: RouteCursor? = null,
     /** Readies what [HostRoute] needs before it is dialed (the tailnet node); throws when it cannot. */
     private val prepare: suspend (HostRoute) -> Unit = {},
+    /** Optional phone-side URL/file opens, handled on the receiving control connection. */
+    private val clientOpen: ClientOpen? = null,
     // Last, so a trailing lambda is the client factory, as callers and tests write it.
-    private val clientFactory: () -> RexClient = { RexClient(httpFactory()) },
+    private val clientFactory: () -> RexClient = {
+        RexClient(httpFactory(), apiRevision = if (clientOpen == null) 7 else ClientOpen.API_REVISION)
+    },
 ) {
     /** The address in use now. */
     private val endpoint: Endpoint get() = routes?.current?.endpoint ?: mainEndpoint
@@ -1233,10 +1237,31 @@ class PocketSession(
             heardStatusFrom.clear()
             updateState { it.copy(clientId = welcome.clientId, resumed = welcome.resumed) }
             coroutineScope {
+                // One collector owns the event replay; a separate serial worker keeps a file
+                // transfer or Android launch from holding up terminal and session events.
+                val opens = clientOpen?.let { opener ->
+                    Channel<JSONObject>(Channel.UNLIMITED).also { requests ->
+                        launch {
+                            for (event in requests) {
+                                try {
+                                    opener.handle(client, event)
+                                } catch (e: CancellationException) {
+                                    throw e
+                                } catch (e: Exception) {
+                                    note(e.toProblem())
+                                }
+                            }
+                        }
+                    }
+                }
                 launch {
                     client.events.collect { event ->
                         try {
-                            onEvent(event)
+                            if (opens != null && event.optString("type") == "client_perform_requested") {
+                                opens.trySend(event).getOrThrow()
+                            } else {
+                                onEvent(event)
+                            }
                         } catch (e: CancellationException) {
                             throw e
                         } catch (e: Exception) {
@@ -1244,6 +1269,8 @@ class PocketSession(
                         }
                     }
                 }
+                // Registration belongs to each fresh connection, including a resumed one.
+                clientOpen?.register(client)
                 bootstrap()
                 if (!ready.isCompleted) ready.complete(Unit)
                 updateState { it.copy(phase = Phase.Live, problem = null) }

@@ -158,6 +158,16 @@ class MainActivity : ComponentActivity() {
         if (TerminalShortcuts.shown > 0) data += terminalShortcutGroup(this)
     }
 
+    override fun onResume() {
+        super.onResume()
+        Connections.of(application).clientOpener.resumed(this) { !model.locked.value }
+    }
+
+    override fun onPause() {
+        Connections.of(application).clientOpener.paused(this)
+        super.onPause()
+    }
+
     // Leaving the app is the usual trigger for a tunnel that has to find its way back, so the
     // moment it happens belongs in the diagnostics next to the node's own log.
     override fun onStart() {
