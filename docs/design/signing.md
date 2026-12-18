@@ -54,6 +54,8 @@ The repository Actions secrets are:
 - `REXPOCKET_KEY_ALIAS`: `rexpocket-fork`.
 - `REXPOCKET_KEY_PASSWORD`: the key password.
 
+All four repository secrets were set for this signing recovery on 2026-12-19.
+
 CI decodes the supplied JKS into a private temporary file and uses the existing
 `-Prexpocket.debugKeystore=<file>` path API for both app and add-on builds. When that property is
 supplied, `REXPOCKET_KEYSTORE_PASSWORD`, `REXPOCKET_KEY_ALIAS` and `REXPOCKET_KEY_PASSWORD` are all
@@ -77,11 +79,14 @@ Local private files live outside the repository:
   key-password                             mode 0600
 ```
 
-The planned age-encrypted backup is
+The age-encrypted backup was created locally on 2026-12-19 at
 `~/.config/rexpocket/signing/rexpocket-signing-20261219.tar.gz.age`, with companion
-`~/.config/rexpocket/signing/rexpocket-signing-20261219.tar.gz.age.sha256`. The tar archive contains
-exactly the JKS and both password files, using their relative filenames above. Encrypt directly
-from tar rather than leaving a plaintext archive behind. Its two public age recipients are:
+`~/.config/rexpocket/signing/rexpocket-signing-20261219.tar.gz.age.sha256`, both mode 0600.
+Its ciphertext SHA-256 is
+`b2058ec8c4bb62a2502c631e96cbe7f80f0f8f88a09dbf39bdb8b55ab3134e37`.
+The tar archive contains exactly the JKS and both password files, using their relative filenames
+above. Encrypt directly from tar rather than leaving a plaintext archive behind. The archive was
+encrypted to both public age recipients:
 
 - Mac: `age1z6zuxq8f9rlskqsge7yy685lku4c3y6h2pfxrayn7nnk5taqeplq4waycy`
 - Recovery: `age1r2z70ln2af8xywnjvq4hdyf70tymatky45fy9x6dpapahrtsn36s974z92`
