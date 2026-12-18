@@ -96,12 +96,15 @@ Each run of the [android-apk workflow](.github/workflows/android-apk.yml) leaves
 | `rexpocket-debug.apk` | `rexpocket.apk` as a debug build: slower, for a debugger | Only to debug |
 
 `rexpocket.apk` and `rexpocket-netbird.apk` are built as a release is (minified by R8, with a
-baseline profile, not debuggable), so they install over an earlier debug build as an update; R8's
-mapping for each is in the run's `rexpocket-mapping` artifact. See [docs/design/r8.md](docs/design/r8.md).
+baseline profile, not debuggable), so they install over an earlier debug build with the same signer;
+R8's mapping for each is in the run's `rexpocket-mapping` artifact. See [docs/design/r8.md](docs/design/r8.md).
 
 `rexpocket.apk` and `rexpocket-netbird.apk` are the same app, so either one installs over the other
 and keeps its hosts. The add-on is an app of its own: take it from the same run or release as
 `rexpocket.apk`, since RexPocket only talks to an add-on signed with its own key.
+
+See [permanent fork signing and recovery](docs/design/signing.md) for the new key, one-time
+reinstall, backup and updater limitations.
 
 ## Set up the computer
 
