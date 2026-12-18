@@ -5,6 +5,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.first
@@ -31,8 +32,7 @@ abstract class ClientOpenScenarioTest {
         rex().use { rex ->
             Desk(rex.endpoint).use { desk ->
                 desk.connect()
-                val (sid, tabs) = desk.newSession(1)
-                val block = tabs.single().second
+                val (sid, _) = desk.newSession(1)
                 val source = temporary.newFile("binary report + résumé.pdf")
                 val expected = ByteArray(150_003) { (it % 256).toByte() }
                 source.writeBytes(expected)
@@ -65,11 +65,17 @@ abstract class ClientOpenScenarioTest {
                     release.complete(Unit)
                     assertEquals(originalClient, blocked.await().getString("performed_by"))
 
-                    val fileResult = perform(peer, originalClient, source.toURI().toASCIIString(), sid, block)
+                    // This session did not exist during bootstrap and is never selected on the phone.
+                    // attach_all/event scope alone does not grant its native data tickets.
+                    val (sourceSession, sourceTabs) = desk.newSession(1)
+                    val sourceBlock = sourceTabs.single().second
+                    assertEquals(sid, phone.state.value.activeSessionId)
+                    val fileResult = perform(peer, originalClient, source.toURI().toASCIIString(), sourceSession, sourceBlock)
                     assertEquals(originalClient, fileResult.getString("performed_by"))
                     val file = withTimeout(5_000) { downloaded.receive() }
                     assertEquals(source.name, file.name)
                     assertArrayEquals(expected, file.readBytes())
+                    assertEquals(sid, phone.state.value.activeSessionId)
 
                     // Dropping a live callback cancels its worker; reconnect creates another worker
                     // and re-advertises even when Rex restores the same logical client ID.
@@ -97,10 +103,13 @@ abstract class ClientOpenScenarioTest {
         }
     }
 
-    private suspend fun assertAdvertised(peer: RexClient, clientId: String) {
-        val inspected = peer.call("client.inspect", JSONObject().put("client_id", clientId))
-        val actions = inspected.getJSONArray("actions")
-        assertTrue((0 until actions.length()).any { actions.getJSONObject(it).optString("name") == "client.url.open" })
+    private suspend fun assertAdvertised(peer: RexClient, clientId: String) = withTimeout(5_000) {
+        while (true) {
+            val inspected = peer.call("client.inspect", JSONObject().put("client_id", clientId))
+            val actions = inspected.getJSONArray("actions")
+            if ((0 until actions.length()).any { actions.getJSONObject(it).optString("name") == "client.url.open" }) break
+            delay(10)
+        }
     }
 
     private suspend fun perform(peer: RexClient, clientId: String, url: String, sid: String? = null, block: String? = null) = peer.call(

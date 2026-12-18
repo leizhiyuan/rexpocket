@@ -7,6 +7,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
@@ -20,6 +21,8 @@ import java.io.File
 import java.io.IOException
 import java.net.URI
 import java.net.URISyntaxException
+import java.nio.ByteBuffer
+import java.nio.charset.CharacterCodingException
 import java.nio.file.Files
 import java.util.Base64
 import java.util.UUID
@@ -32,6 +35,8 @@ class ClientOpen(
     private val directory: File,
     private val openUrl: suspend (String) -> Unit,
     private val openFile: suspend (File) -> Unit,
+    private val downloadTimeoutMs: Long = DOWNLOAD_MS,
+    private val beforeOpen: suspend () -> Unit = {},
 ) {
     // RexClient replays its last 64 events to a new collector. A replay must not launch twice.
     // Call IDs belong to a receiving connection, not to the host or a later reconnect.
@@ -72,27 +77,37 @@ class ClientOpen(
             if (payload.opt("action") != ACTION) throw Declined("not_supported", "This client action is not supported")
             val url = payload.optJSONObject("args")?.string("url")
                 ?: throw Declined("refused", "Open URL needs a non-empty URL string")
-            val uri = parse(url)
-            when (uri.scheme?.lowercase()) {
+            if (url.any { it.isISOControl() }) throw Declined("refused", "The URL contains control characters")
+            when (url.substringBefore(':', "").lowercase()) {
                 "http", "https" -> {
-                    if (uri.host.isNullOrBlank() || uri.isOpaque) throw Declined("refused", "The web URL has no valid host")
-                    openUrl(url)
+                    // HttpUrl follows browser escaping/host rules, unlike java.net.URI.
+                    val normalized = url.toHttpUrlOrNull()
+                        ?: throw Declined("refused", "The web URL has no valid host")
+                    beforeOpen()
+                    openUrl(normalized.toString())
                 }
                 "mailto" -> {
-                    if (!uri.isOpaque || uri.schemeSpecificPart.isNullOrBlank()) throw Declined("refused", "The mail URL has no recipient")
+                    val uri = parse(url.replace(" ", "%20"))
+                    if (!uri.isOpaque || uri.schemeSpecificPart.substringBefore('?').isBlank()) {
+                        throw Declined("refused", "The mail URL has no recipient")
+                    }
+                    beforeOpen()
                     openUrl(url)
                 }
                 "file" -> {
+                    val uri = parse(url)
+                    val path = decodePath(uri)
                     if (uri.isOpaque || !uri.rawAuthority.isNullOrEmpty() || uri.rawQuery != null || uri.rawFragment != null ||
-                        uri.path.isNullOrEmpty() || !uri.path.startsWith('/') || uri.path.any { it.isISOControl() }
+                        path.isEmpty() || !path.startsWith('/') || path.any { it.isISOControl() }
                     ) throw Declined("refused", "Only an absolute local file URL can be downloaded")
                     val sessionId = payload.string("session_id")
                         ?: throw Declined("refused", "Opening a file needs its source session")
                     val blockId = payload.string("block_id")
                         ?: throw Declined("refused", "Opening a file needs its source pane")
-                    openDownloaded(client, sessionId, blockId, uri.path)
+                    beforeOpen()
+                    openDownloaded(client, sessionId, blockId, path)
                 }
-                null -> throw Declined("refused", "The URL has no scheme")
+                "" -> throw Declined("refused", "The URL has no scheme")
                 else -> throw Declined("not_supported", "This URL scheme is not supported")
             }
             reply.put("result", JSONObject.NULL)
@@ -119,7 +134,6 @@ class ClientOpen(
     }
 
     private fun parse(url: String): URI {
-        if (url.any { it.isISOControl() }) throw Declined("refused", "The URL contains control characters")
         return try {
             URI(url)
         } catch (_: URISyntaxException) {
@@ -127,34 +141,62 @@ class ClientOpen(
         }
     }
 
+    /** Decode percent escapes as strict UTF-8; '+' is a path character, not form whitespace. */
+    private fun decodePath(uri: URI): String {
+        val bytes = (uri.rawPath ?: return "").toByteArray(Charsets.UTF_8)
+        var source = 0
+        var target = 0
+        while (source < bytes.size) {
+            if (bytes[source] == '%'.code.toByte()) {
+                // URI has already checked that every escape has exactly two hex digits.
+                bytes[target++] = ((Character.digit(bytes[source + 1].toInt().toChar(), 16) shl 4) or
+                    Character.digit(bytes[source + 2].toInt().toChar(), 16)).toByte()
+                source += 3
+            } else {
+                bytes[target++] = bytes[source++]
+            }
+        }
+        return try {
+            Charsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes, 0, target)).toString()
+        } catch (_: CharacterCodingException) {
+            throw Declined("refused", "The file URL path is not valid UTF-8")
+        }
+    }
+
     private suspend fun openDownloaded(client: RexClient, sessionId: String, blockId: String, path: String) {
-        val begun = client.call(
-            DOWNLOAD_BEGIN,
-            JSONObject().put("session_id", sessionId).put("block_id", blockId)
-                .put("args", JSONObject().put("ref", "download:${UUID.randomUUID()}").put("path", path)),
-        )
-        val ticketText = begun.string("ticket") ?: throw IOException("Rex did not issue a download ticket")
-        if (!ticketText.matches(TICKET_PATTERN)) throw IOException("Rex issued an invalid download ticket")
-        val ticket = Base64.getUrlDecoder().decode(ticketText)
-        if (ticket.size != 16) throw IOException("Rex issued an invalid download ticket")
-        if (begun.optBoolean("not_modified")) throw IOException("Rex returned no new download")
-        val size = begun.opt("size")
-        if (size !is Int && size !is Long) throw IOException("Rex returned an invalid file size")
-        if ((size as Number).toLong() !in 0..FileUpload.MAX_BYTES) throw IOException("The download exceeds the 100 MiB limit or has an invalid size")
-        val name = begun.string("name") ?: throw IOException("Rex returned no file name")
         var folder: File? = null
         var opened = false
         try {
-            val file = withContext(Dispatchers.IO) {
-                val root = directory.canonicalFile
-                if (!root.isDirectory && !root.mkdirs()) throw IOException("The download directory is unavailable")
-                val unique = Files.createTempDirectory(root.toPath(), "open-").toFile()
-                // Assign before returning from IO, so cancellation of withContext also cleans up.
-                folder = unique
-                File(unique, safeName(name))
-            }
-            // Resolve once, after download_begin, using the current SSH/tailnet/direct route.
-            download(endpoint(), ticket, file)
+            val file = withTimeoutOrNull(downloadTimeoutMs) {
+                // Bootstrap's attach_all grants event access, not source-pane data permission.
+                // Attach on the receiving control connection; a separate client cannot grant it.
+                client.call("session.attach", JSONObject().put("session_id", sessionId).put("event_scope", "all"))
+                val begun = client.call(
+                    DOWNLOAD_BEGIN,
+                    JSONObject().put("session_id", sessionId).put("block_id", blockId)
+                        .put("args", JSONObject().put("ref", "download:${UUID.randomUUID()}").put("path", path)),
+                )
+                val ticketText = begun.string("ticket") ?: throw IOException("Rex did not issue a download ticket")
+                if (!ticketText.matches(TICKET_PATTERN)) throw IOException("Rex issued an invalid download ticket")
+                val ticket = Base64.getUrlDecoder().decode(ticketText)
+                if (ticket.size != 16) throw IOException("Rex issued an invalid download ticket")
+                if (begun.optBoolean("not_modified")) throw IOException("Rex returned no new download")
+                val size = begun.opt("size")
+                if (size !is Int && size !is Long) throw IOException("Rex returned an invalid file size")
+                if ((size as Number).toLong() !in 0..FileUpload.MAX_BYTES) throw IOException("The download exceeds the 100 MiB limit or has an invalid size")
+                val name = begun.string("name") ?: throw IOException("Rex returned no file name")
+                val target = withContext(Dispatchers.IO) {
+                    val root = directory.canonicalFile
+                    if (!root.isDirectory && !root.mkdirs()) throw IOException("The download directory is unavailable")
+                    val unique = Files.createTempDirectory(root.toPath(), "open-").toFile()
+                    // Assign before returning from IO, so cancellation of withContext also cleans up.
+                    folder = unique
+                    File(unique, safeName(name))
+                }
+                // Resolve once, after download_begin, using the current SSH/tailnet/direct route.
+                download(endpoint(), ticket, target)
+                target
+            } ?: throw IOException("The download did not finish within $downloadTimeoutMs ms")
             currentCoroutineContext().ensureActive()
             openFile(file)
             opened = true
@@ -264,6 +306,9 @@ class ClientOpen(
         private const val ACTION = "client.url.open"
         private const val DOWNLOAD_BEGIN = "com.superlogical.terminal.download_begin"
         private const val HANDSHAKE_MS = 15_000L
+        // One overall deadline for attach, download_begin, HELLO, bytes, EOF and normal close.
+        // Expiry cancels the socket and removes partial files; native viewer launch is outside it.
+        private const val DOWNLOAD_MS = 60_000L
         private const val REPLAY_COUNT = 64
         private val TICKET_PATTERN = Regex("[A-Za-z0-9_-]{22}")
     }
