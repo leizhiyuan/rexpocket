@@ -170,7 +170,7 @@ class ClientOpen(
             val file = withTimeoutOrNull(downloadTimeoutMs) {
                 // Bootstrap's attach_all grants event access, not source-pane data permission.
                 // Attach on the receiving control connection; a separate client cannot grant it.
-                client.call("session.attach", JSONObject().put("session_id", sessionId).put("event_scope", "all"))
+                client.call("session.attach", JSONObject().put("session_id", sessionId))
                 val begun = client.call(
                     DOWNLOAD_BEGIN,
                     JSONObject().put("session_id", sessionId).put("block_id", blockId)

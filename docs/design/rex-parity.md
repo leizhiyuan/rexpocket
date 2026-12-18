@@ -59,6 +59,8 @@ the phone attaches to the source session, then asks the named terminal for `com.
 `args: {ref: "download:<new UUID>", path: "<decoded absolute path>"}`, and opens its single-use
 ticket on `/api/data` using `rex.data.bytes.v1` over the host's existing transport (including
 SSH and the embedded tailnet).
+The source attachment lasts for that live connection and does not change the phone's selected
+session; the connection already receives host-wide session events.
 
 The native download was also checked on that real server: the client sends binary HELLO
 (`0x01` and the ticket's 16 URL-safe-base64-decoded bytes); the server sends a 32-byte WELCOME

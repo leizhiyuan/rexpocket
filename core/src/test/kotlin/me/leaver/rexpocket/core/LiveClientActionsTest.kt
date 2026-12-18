@@ -59,7 +59,7 @@ class LiveClientActionsTest {
                 phone.start(scope)
                 withTimeout(5_000) { phone.state.first { it.phase == Phase.Live } }
                 withTimeout(5_000) {
-                    while (!traces.receive().startsWith("client open registration:")) Unit
+                    while (!traces.receive().startsWith("client open registration:")) {}
                 }
                 assertEquals(Phase.Live, phone.state.value.phase)
                 assertNull(phone.state.value.problem)
@@ -77,7 +77,9 @@ class LiveClientActionsTest {
                 phone.start(scope)
                 withTimeout(5_000) { phone.awaitReady() }
                 withTimeout(5_000) { phone.state.first { it.phase == Phase.Live } }
-                withTimeout(5_000) { while (rex.calls.none { it.startsWith("client.keymap ") }) delay(10) }
+                // calls records completed holds, not requests currently blocked inside one.
+                // Ready and Live must arrive while registration is still held by the server.
+                assertTrue(rex.calls.any { it.startsWith("session.bootstrap ") })
                 assertEquals(Phase.Live, phone.state.value.phase)
                 assertNull(phone.state.value.problem)
             } finally { rex.release("client.keymap"); phone.stop(); scope.cancel() }

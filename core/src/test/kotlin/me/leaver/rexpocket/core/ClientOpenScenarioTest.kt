@@ -106,8 +106,8 @@ abstract class ClientOpenScenarioTest {
     private suspend fun assertAdvertised(peer: RexClient, clientId: String) = withTimeout(5_000) {
         while (true) {
             val inspected = peer.call("client.inspect", JSONObject().put("client_id", clientId))
-            val actions = inspected.getJSONArray("actions")
-            if ((0 until actions.length()).any { actions.getJSONObject(it).optString("name") == "client.url.open" }) break
+            val actions = inspected.optJSONArray("actions")
+            if (actions != null && (0 until actions.length()).any { actions.getJSONObject(it).optString("name") == "client.url.open" }) break
             delay(10)
         }
     }
