@@ -109,6 +109,9 @@ class ScriptedRex(
 
         /** The API revision its hello asked for, as far as this Rex goes. */
         @Volatile var apiRevision: Int = 0
+
+        /** Actions declared by this connection's latest non-empty client.keymap request. */
+        @Volatile var actions: JSONArray? = null
     }
 
     private class Stream(val client: String, val block: String, val token: ByteString, val nonce: Long) {
@@ -192,6 +195,7 @@ class ScriptedRex(
     val pastes = CopyOnWriteArrayList<Pair<String, String>>()
     private val uploadTickets = ConcurrentHashMap<String, Pair<String, String>>()
     private val uploading = ConcurrentHashMap<WebSocket, Triple<String, String, java.io.ByteArrayOutputStream>>()
+    private val downloadTickets = ConcurrentHashMap<String, java.io.File>()
 
     /**
      * False for a Rex whose panes send no picture: a stream opens and is welcomed, then stays
@@ -236,6 +240,47 @@ class ScriptedRex(
     val actionRuns = CopyOnWriteArrayList<String>()
 
     private val questions = ConcurrentHashMap<String, java.util.concurrent.CompletableFuture<JSONObject>>()
+    private val performances = ConcurrentHashMap<String, Pair<Client, java.util.concurrent.CompletableFuture<JSONObject>>>()
+
+    /** A perform waits off the socket thread, so the receiving client can answer on that socket. */
+    private fun runPerform(requester: Client, id: String, payload: JSONObject): JSONObject {
+        val reply = JSONObject().put("type", "response").put("id", id).put("seq", requester.seq.get())
+        try {
+            val target = clients.values.firstOrNull { it.id == payload.optString("client_id") }
+                ?: throw Refused("not_found", 404, "client not found")
+            synchronized(target) {
+                val action = payload.optString("action")
+                val actions = target.actions
+                if (actions != null && (0 until actions.length()).none { actions.getJSONObject(it).optString("name") == action }) {
+                    throw Refused("not_supported", 400, "client does not offer $action")
+                }
+                val call = next("call")
+                val waiter = java.util.concurrent.CompletableFuture<JSONObject>()
+                performances[call] = target to waiter
+                val args = JSONObject(payload.toString()).put("call_id", call)
+                    .put("origin", payload.optString("origin").ifEmpty { "api" })
+                    .put("requester", JSONObject().put("client_id", requester.id))
+                args.remove("client_id")
+                args.remove("timeout_ms")
+                val event = JSONObject().put("type", "client_perform_requested").put("payload", args)
+                try {
+                    target.socket?.send(JSONObject().put("type", "event").put("seq", target.seq.incrementAndGet()).put("payload", event).toString())
+                    val result = waiter.get(payload.optLong("timeout_ms", 10_000).coerceIn(0, 30_000), TimeUnit.MILLISECONDS)
+                    if (result.has("error")) reply.put("error", result.getJSONObject("error"))
+                    else reply.put("payload", JSONObject().put("performed_by", target.id).apply {
+                        if (!result.isNull("result")) put("result", result.get("result"))
+                    })
+                } catch (_: java.util.concurrent.TimeoutException) {
+                    throw Refused("timeout", 408, "client did not answer")
+                } finally {
+                    performances.remove(call)
+                }
+            }
+        } catch (e: Refused) {
+            reply.put("error", JSONObject().put("code", e.code).put("status", e.status).put("message", e.message))
+        }
+        return reply
+    }
 
     /** Runs [payload]'s action for [client] off the socket's thread, and gives its response. */
     private fun runAction(client: Client, id: String, payload: JSONObject): JSONObject {
@@ -300,7 +345,7 @@ class ScriptedRex(
             override fun dispatch(request: RecordedRequest): MockResponse = when (request.path) {
                 "/api/control" -> MockResponse().withWebSocketUpgrade(control())
                 "/api/data" -> MockResponse()
-                    .setHeader("Sec-WebSocket-Protocol", TerminalStream.PROTOCOL)
+                    .setHeader("Sec-WebSocket-Protocol", request.getHeader("Sec-WebSocket-Protocol") ?: TerminalStream.PROTOCOL)
                     .withWebSocketUpgrade(data())
                 else -> MockResponse().setResponseCode(404)
             }
@@ -1112,6 +1157,28 @@ class ScriptedRex(
                 if (removed) hostsChanged()
                 JSONObject().put("removed", removed).put("hash", hostsHash())
             }
+            "com.superlogical.terminal.download_begin" -> {
+                pane(client, payload)
+                val path = payload.getJSONObject("args").getString("path")
+                val file = java.io.File(path)
+                if (!file.isFile) throw Refused("not_found", 404, "not a regular file")
+                val ref = payload.getJSONObject("args").getString("ref")
+                if (!ref.matches(Regex("download:[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}"))) {
+                    throw Refused("bad_request", 400, "invalid download reference")
+                }
+                val ticket = ByteArray(16).also { java.util.Random().nextBytes(it) }
+                downloadTickets[ticket.toByteString().hex()] = file
+                JSONObject().put("ticket", Base64.getUrlEncoder().withoutPadding().encodeToString(ticket))
+                    .put("expires_in_ms", 60_000).put("path", file.absolutePath).put("name", file.name)
+                    .put("size", file.length()).put("modified_at", Instant.ofEpochMilli(file.lastModified()).toString())
+            }
+            "client.inspect" -> {
+                val target = clients.values.firstOrNull { it.id == payload.optString("client_id") }
+                    ?: throw Refused("not_found", 404, "client not found")
+                JSONObject().put("client", JSONObject().put("client_id", target.id)).apply {
+                    target.actions?.let { put("actions", it) }
+                }
+            }
             "client.keymap" -> JSONObject().put("bindings", JSONArray()).put("diagnostics", JSONArray()).put(
                 "actions",
                 JSONArray().apply {
@@ -1124,7 +1191,17 @@ class ScriptedRex(
                     }
                 },
             )
+                .also { if ((payload.optJSONArray("actions")?.length() ?: 0) > 0) client.actions = JSONArray(payload.getJSONArray("actions").toString()) }
             "client.reply" -> {
+                val call = payload.optString("call_id")
+                val performed = performances[call]
+                if (performed != null) {
+                    if (performed.first !== client) throw Refused("not_found", 404, "call belongs to another client")
+                    if (payload.has("result") == payload.has("error")) throw Refused("bad_request", 400, "set result or error")
+                    performances.remove(call)
+                    performed.second.complete(JSONObject(payload.toString()))
+                    return@synchronized JSONObject()
+                }
                 val waiter = questions.remove(payload.optString("call_id")) ?: throw Refused("not_found", 404, "no prompt ${payload.optString("call_id")}")
                 waiter.complete(payload.optJSONObject("result") ?: JSONObject().put("error", payload.optJSONObject("error")))
                 JSONObject()
@@ -1138,6 +1215,11 @@ class ScriptedRex(
         val client = clients.remove(webSocket) ?: return
         synchronized(this) {
             if (client.socket === webSocket) client.socket = null
+            performances.entries.filter { it.value.first === client }.forEach { (call, pending) ->
+                if (performances.remove(call, pending)) {
+                    pending.second.complete(JSONObject().put("error", JSONObject().put("code", "client_unavailable").put("message", "client disconnected")))
+                }
+            }
             val held = owners.filterValues { it == client.id }.keys.toList()
             if (clean) claims.values.forEach { line -> line.removeAll { it.first == client.id } }
             for (block in held) {
@@ -1241,6 +1323,11 @@ class ScriptedRex(
                 Thread { webSocket.send(runAction(client, id, payload).toString()) }.start()
                 return
             }
+            if (method == "client.perform") {
+                Thread({ webSocket.send(runPerform(client, id, payload).toString()) }, "ScriptedRex client.perform")
+                    .apply { isDaemon = true }.start()
+                return
+            }
             val events = mutableListOf<Outgoing>()
             pending.set(events)
             val reply = JSONObject().put("type", "response").put("id", id).put("seq", client.seq.get())
@@ -1290,6 +1377,24 @@ class ScriptedRex(
                 return
             }
             val hello = bytes.toByteArray()
+            val download = if (hello.firstOrNull()?.toInt() == 0x01 && hello.size == 17) {
+                downloadTickets.remove(hello.copyOfRange(1, 17).toByteString().hex())
+            } else null
+            if (download != null) {
+                val welcome = ByteArray(32).apply { this[0] = 0x81.toByte(); this[24] = 1 }
+                webSocket.send(welcome.toByteString())
+                download.inputStream().use { input ->
+                    val buffer = ByteArray(16_384)
+                    while (true) {
+                        val count = input.read(buffer)
+                        if (count < 0) break
+                        if (!webSocket.send(buffer.toByteString(0, count))) return
+                    }
+                }
+                webSocket.send(ByteString.EMPTY)
+                webSocket.close(1000, "")
+                return
+            }
             val upload = if (hello.firstOrNull()?.toInt() == 0x01 && hello.size >= 17) {
                 uploadTickets.remove(hello.copyOfRange(1, 17).toByteString().hex())
             } else {
