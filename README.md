@@ -45,9 +45,10 @@ sends with the window, so a pane that spans two rows is drawn that way.
   programs are exactly as on the desk.
 - **Made for the phone.** Typing goes straight into the pane. A floating dock holds the keyboard,
   Return and a key row: `esc`, `C-c`, arrows that repeat while held, Tab, Return, `ctrl`, paste, a paperclip and `/`.
-  Settings → Terminal can show optional `Shift` and `Alt` keys; both are hidden by default. Hold
-  `ctrl` for `C-c` `C-d` `C-z` `C-r` `C-l` `C-a` `C-e` `C-w` `C-j`. A split shows one pane at a
-  time, with a bar to move between them, and for a moment after a switch a small map of where that
+  Settings → Terminal can show optional `Shift` and `Alt` keys; both are hidden by default. Hold `ctrl` for
+  `C-c` `C-d` `C-z` `C-r` `C-l` `C-a` `C-e` `C-w` `C-j`. Hold Tab and slide to `S-Tab`, `C-Tab` or `C-S-Tab`
+  to send Shift+Tab, Ctrl+Tab or Ctrl+Shift+Tab. A split shows one pane at a time, with a bar to move between
+  them, and for a moment after a switch a small map of where that
   pane sits in the tab. **The keyboard never resizes the terminal** - the pane
   slides up under it only as far as needed to keep its lowest row of content in view, so a prompt
   near the top stays put and a program in it is never redrawn for the keyboard coming or going -
@@ -130,9 +131,9 @@ reaches the server through the machine's own SSH daemon. How the transport works
 4. **In the terminal:**
    - Tap the pane to type. Drag to scroll back, pinch to change the font size, long-press to
      select, or long-press a link to open it.
-   - Scroll the wide pill to reach more keys. Tap a modifier for the next key, twice quickly to
-     lock it, and once again to release it. Hold Return for Shift+Enter. Hold `ctrl` and slide to
-     a chord. Locked Shift applies to all repeated arrows; one-shot Shift applies only to the first.
+   - Scroll the wide pill to reach more keys. Tap a modifier for the next key, twice quickly to lock it, and
+     once again to release it. Hold Return for Shift+Enter. Hold `ctrl` and slide to a chord, or hold `Tab` and
+     slide to `S-Tab`, `C-Tab` or `C-S-Tab`. Locked Shift applies to all repeated arrows; one-shot Shift applies only to the first.
    - The tabs button in the header opens the session's tab grid; the session name opens the list
      of sessions.
    - Swipe left or right, or use the bar under the pane, to move between the panes of a split.

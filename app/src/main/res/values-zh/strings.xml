@@ -126,6 +126,10 @@
     <string name="key_shift">Shift</string>
     <string name="key_alt">Alt</string>
     <string name="key_tab">Tab</string>
+    <string name="key_tab_chords">Tab 快捷键</string>
+    <string name="key_shift_tab">Shift+Tab</string>
+    <string name="key_ctrl_tab">Ctrl+Tab</string>
+    <string name="key_ctrl_shift_tab">Ctrl+Shift+Tab</string>
     <string name="key_ctrl_c">C-c</string>
     <string name="key_paste">粘贴</string>
     <string name="upload_attach">发送文件</string>
