@@ -35,6 +35,13 @@ internal class AndroidClientOpen(private val app: Application) {
         unlocked = { false }
     }
 
+    /** Refuse remote work before downloading; dispatch still checks the foreground again. */
+    suspend fun checkCanOpen() {
+        withContext(Dispatchers.Main.immediate) {
+            requireForeground()
+        }
+    }
+
     suspend fun openUrl(url: String) = withContext(Dispatchers.Main.immediate) {
         val uri = Uri.parse(url)
         when (uri.scheme?.lowercase(Locale.ROOT)) {
@@ -62,7 +69,7 @@ internal class AndroidClientOpen(private val app: Application) {
         })
     }
 
-    private fun launch(intent: Intent) {
+    private fun requireForeground(): ComponentActivity {
         val foreground = activity.get()
         val keyguard = app.getSystemService(KeyguardManager::class.java)
         val power = app.getSystemService(PowerManager::class.java)
@@ -72,6 +79,11 @@ internal class AndroidClientOpen(private val app: Application) {
         ) {
             throw SecurityException("Open requires RexPocket in the foreground with the phone and app unlocked")
         }
+        return foreground
+    }
+
+    private fun launch(intent: Intent) {
+        val foreground = requireForeground()
         try {
             foreground.startActivity(intent)
         } catch (e: ActivityNotFoundException) {
