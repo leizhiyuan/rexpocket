@@ -243,12 +243,12 @@ internal fun TerminalPane(
             enter = fadeIn(tween(120)),
             exit = fadeOut(tween(400)),
             modifier = Modifier
-                .align(Alignment.BottomEnd)
-                // Off the keyboard row and the navigation bar, and clear of the pane's right edge.
-                .padding(end = 12.dp, bottom = 42.dp),
+                .align(Alignment.BottomCenter)
+                // Above the keyboard row and the navigation bar.
+                .padding(bottom = 42.dp),
         ) {
             RoundButton(
-                R.drawable.ic_vertical_align_bottom,
+                R.drawable.ic_arrow_downward,
                 stringResource(R.string.action_jump_to_bottom),
                 onClick = { pane.jumpToBottom() },
                 modifier = Modifier.floating(),
