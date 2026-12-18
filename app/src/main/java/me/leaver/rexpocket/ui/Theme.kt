@@ -198,6 +198,30 @@ private val TokyoNightPalette = Dark.copy(
     badgeInk = Color(0xFF9ECE6A),
 )
 
+/** Catppuccin Mocha: the official base, surface, text and accent roles. */
+private val CatppuccinMochaPalette = Dark.copy(
+    bg = Color(0xFF1E1E2E),
+    surface = Color(0xFF181825),
+    raised = Color(0xFF313244),
+    terminal = Color(0xFF1E1E2E),
+    key = Color(0xFF313244),
+    keyOn = Color(0xFF45475A),
+    line = Color(0xFF45475A),
+    edge = Color(0xFF585B70),
+    ink = Color(0xFFCDD6F4),
+    muted = Color(0xFFA6ADC8),
+    accent = Color(0xFF89B4FA),
+    onAccent = Color(0xFF1E1E2E),
+    ok = Color(0xFFA6E3A1),
+    amber = Color(0xFFF9E2AF),
+    danger = Color(0xFFF38BA8),
+    badge = Color(0xFF313244),
+    badgeInk = Color(0xFFA6E3A1),
+    tile = Color(0xFF1E1E2E),
+    tileInk = Color(0xFFCDD6F4),
+    scrim = Color(0x99000000),
+)
+
 /**
  * The palette a preset brings with it, or null when the preset only bends the terminal's ink and
  * leaves the app in the system's own appearance.
@@ -210,6 +234,7 @@ private val TerminalThemePreset.palette: Palette?
         TerminalThemePreset.SlateDark -> SlateDarkPalette
         TerminalThemePreset.PureBlack -> PureBlackPalette
         TerminalThemePreset.TokyoNight -> TokyoNightPalette
+        TerminalThemePreset.CatppuccinMocha -> CatppuccinMochaPalette
     }
 
 /**
@@ -438,6 +463,7 @@ internal val TerminalThemePreset.mark: Int
         TerminalThemePreset.PureBlack -> R.drawable.ic_nightlight
         TerminalThemePreset.SolarizedLight -> R.drawable.ic_wb_twilight
         TerminalThemePreset.TokyoNight -> R.drawable.ic_nights_stay
+        TerminalThemePreset.CatppuccinMocha -> R.drawable.ic_nights_stay
     }
 
 internal fun TerminalThemePreset.colors(dark: Boolean): TerminalThemeColors = when (this) {
@@ -476,6 +502,12 @@ internal fun TerminalThemePreset.colors(dark: Boolean): TerminalThemeColors = wh
         foreground = Color(0xFFC0CAF5),
         cursor = Color(0xFF7AA2F7),
         selection = Color(0xFF33467C),
+    )
+    TerminalThemePreset.CatppuccinMocha -> TerminalThemeColors(
+        background = Color(0xFF1E1E2E),
+        foreground = Color(0xFFCDD6F4),
+        cursor = Color(0xFFF5E0DC),
+        selection = Color(0x4D9399B2),
     )
 }
 
