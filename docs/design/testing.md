@@ -94,7 +94,7 @@ limits and cancellation. `ClientOpenScenarioTest` runs the live `PocketSession` 
 ScriptedRex and real Rex: a second client discovers and invokes the action, terminal files arrive
 unchanged, other session events continue during an open, and reconnects register again without
 replaying a canceled launch. The real scenario requires the test and server to share a filesystem,
-as they do in `rex-real`; that workflow rejects a skipped `RealRexClientOpenScenarioTest`.
+as they do in `rex-real`, whose core test step runs `RealRexClientOpenScenarioTest` with the server.
 `AndroidClientOpenTest` (Robolectric) checks the real Android opener's ACTION_VIEW intents,
 HTML MIME type, confined content URI/read grant, foreground/app/system-lock refusals and missing
 handler failures.
