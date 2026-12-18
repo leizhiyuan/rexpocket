@@ -115,17 +115,22 @@ an off-machine copy exists; the parent integration task owns the upload.
    identity file's path, then run:
 
    ```bash
-   set -euo pipefail
-   umask 077
    restore_dir="$HOME/.config/rexpocket/signing-restored"
-   mkdir -m 700 "$restore_dir"
-   age --decrypt --identity "$identity" "$archive" | tar -xz -C "$restore_dir"
-   chmod 600 "$restore_dir/rexpocket-fork.jks" \
-     "$restore_dir/store-password" "$restore_dir/key-password"
+   (
+     set -euo pipefail
+     umask 077
+     mkdir -p -m 700 "$HOME/.config/rexpocket"
+     mkdir -m 700 "$restore_dir"
+     age --decrypt --identity "$identity" "$archive" | tar -xz -C "$restore_dir"
+     chmod 600 "$restore_dir/rexpocket-fork.jks" \
+       "$restore_dir/store-password" "$restore_dir/key-password"
+   )
    ```
 
-   `mkdir` deliberately refuses an existing directory. If decryption or extraction fails, do not
-   use the partial restore. No plaintext tar file is needed.
+   The subshell keeps these shell options and umask local; `restore_dir` remains available for the
+   certificate check below. The second `mkdir` deliberately refuses an existing restore directory.
+   If any command in the subshell fails, stop and do not use the partial restore. No plaintext tar
+   file is needed.
 3. Verify the restored **public certificate before use**, reading the store password from its
    private file rather than putting it on the command line:
 

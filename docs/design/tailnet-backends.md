@@ -44,16 +44,19 @@ next to the Tailscale ones.
 ## The Netbird add-on
 
 Embedding Netbird costs every user 30 MB, and most use Tailscale. So the default build offers
-Netbird through a second app instead, installed only by those who want it. The CI run builds three
-APKs, all signed with the kept debug key:
+Netbird through a second app instead, installed only by those who want it. The CI run builds four
+phone APKs, all signed with the [permanent fork key](signing.md):
 
 | APK | Gradle | App id | Netbird |
 | --- | --- | --- | --- |
-| `rexpocket.apk` | `:app:assembleDebug` | `me.leaver.rexpocket` | through the add-on: "Netbird (add-on)" |
+| `rexpocket.apk` | `:app:assembleOptimized` | `me.leaver.rexpocket` | through the add-on: "Netbird (add-on)" |
 | `rexpocket-netbird-addon.apk` | `:netbirdaddon:assembleDebug` | `me.leaver.rexpocket.netbird` | runs the node |
-| `rexpocket-netbird.apk` | `:app:assembleDebug -Prexpocket.netbird=true` | `me.leaver.rexpocket` | embedded; no add-on |
+| `rexpocket-netbird.apk` | `:app:assembleOptimized -Prexpocket.netbird=true` | `me.leaver.rexpocket` | embedded; no add-on |
+| `rexpocket-debug.apk` | `:app:assembleDebug` | `me.leaver.rexpocket` | through the add-on; debuggable app |
 
-The two app builds share an id and a key, so either installs over the other.
+The three app builds share an id and a key, so either installs over another subject to Android's
+version rules. Moving from the lost Actions-cache signer requires the one-time reinstall
+described in [signing and recovery](signing.md).
 
 **A bound service, not a port.** The add-on's `NodeService` is exported only behind
 `me.leaver.rexpocket.netbird.permission.NODE`, a `signature` permission, and checks it again on
@@ -198,8 +201,8 @@ The 16 KB alignment check passes for both libraries and both APKs.
 
 Three GitHub Actions workflows run on every push:
 
-- **`android-apk`** builds the three debug APKs above for arm64, with libghostty, checks that they
-  carry the kept key, that `rexpocket.apk` asks for the add-on's permission and
+- **`android-apk`** builds the four phone APKs above for arm64, with libghostty, checks that they
+  carry the [permanent fork key](signing.md), that `rexpocket.apk` asks for the add-on's permission and
   `rexpocket-netbird.apk` has nothing of the add-on, and reports their sizes.
 - **`Netbird e2e`** brings up `netbirdio/netbird-server` 0.83.2 (management, signal, relay, STUN) and
   an OpenSSH peer in Docker (`tools/ci/netbird-e2e/`). The setup key comes from the server's
