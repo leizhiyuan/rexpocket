@@ -88,6 +88,17 @@ worst bugs live in the order things happen between the phone, Rex and the desk: 
 desk while the phone holds its pane, then another tab shown. Those are tested as **scenarios** in
 `core`, written once and run against two servers.
 
+`ClientOpenTest` holds `rex open` to its wire contract: action registration, same-connection
+replies, safe URLs, file URL decoding, binary downloads, EOF/close validation, partial cleanup,
+limits and cancellation. `ClientOpenScenarioTest` runs the live `PocketSession` against both
+ScriptedRex and real Rex: a second client discovers and invokes the action, terminal files arrive
+unchanged, other session events continue during an open, and reconnects register again without
+replaying a canceled launch. The real scenario requires the test and server to share a filesystem,
+as they do in `rex-real`; that workflow rejects a skipped `RealRexClientOpenScenarioTest`.
+`AndroidClientOpenTest` (Robolectric) checks the real Android opener's ACTION_VIEW intents,
+HTML MIME type, confined content URI/read grant, foreground/app/system-lock refusals and missing
+handler failures.
+
 ### A real Rex in CI
 
 Yes. Superlogical publishes a Linux server build in a public apt repository
