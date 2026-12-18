@@ -52,6 +52,12 @@ internal object GhosttyVt {
     /** [which] is [COLOR_FOREGROUND] or [COLOR_BACKGROUND]; the alpha of [argb] is ignored. */
     @JvmStatic external fun nativeSetColor(handle: Long, which: Int, argb: Int): Int
 
+    /**
+     * The ANSI colours a program names by number, as ARGB whose alpha is ignored: up to 16, with the
+     * library's own left in place for the rest of the 256-colour palette.
+     */
+    @JvmStatic external fun nativeSetPalette(handle: Long, argb: IntArray): Int
+
     /** Rows towards the newer output when positive. */
     @JvmStatic external fun nativeScroll(handle: Long, lines: Int)
     @JvmStatic external fun nativeScrollToBottom(handle: Long)

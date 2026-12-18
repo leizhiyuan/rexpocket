@@ -198,10 +198,14 @@ private val TokyoNightPalette = Dark.copy(
     badgeInk = Color(0xFF9ECE6A),
 )
 
-/** Catppuccin Mocha: the official base, surface, text and accent roles. */
+/**
+ * Catppuccin Mocha, read off the desktop's terminal theme: the mantle is the page so cards can be
+ * the base the terminal itself is drawn on. The tile plate stays the shared light one, since the
+ * program artwork is drawn for it.
+ */
 private val CatppuccinMochaPalette = Dark.copy(
-    bg = Color(0xFF1E1E2E),
-    surface = Color(0xFF181825),
+    bg = Color(0xFF181825),
+    surface = Color(0xFF1E1E2E),
     raised = Color(0xFF313244),
     terminal = Color(0xFF1E1E2E),
     key = Color(0xFF313244),
@@ -217,8 +221,6 @@ private val CatppuccinMochaPalette = Dark.copy(
     danger = Color(0xFFF38BA8),
     badge = Color(0xFF313244),
     badgeInk = Color(0xFFA6E3A1),
-    tile = Color(0xFF1E1E2E),
-    tileInk = Color(0xFFCDD6F4),
     scrim = Color(0x99000000),
 )
 
@@ -449,6 +451,8 @@ internal data class TerminalThemeColors(
     val foreground: Color,
     val cursor: Color,
     val selection: Color,
+    /** The 16 ANSI colours a program names by number; empty keeps libghostty's own. */
+    val palette: List<Color> = emptyList(),
 )
 
 /**
@@ -506,8 +510,16 @@ internal fun TerminalThemePreset.colors(dark: Boolean): TerminalThemeColors = wh
     TerminalThemePreset.CatppuccinMocha -> TerminalThemeColors(
         background = Color(0xFF1E1E2E),
         foreground = Color(0xFFCDD6F4),
-        cursor = Color(0xFFF5E0DC),
-        selection = Color(0x4D9399B2),
+        cursor = Color(0xFFCDD6F4),
+        selection = Color(0xFF45475A),
+        // The desktop's catppuccin mocha terminal: the eight normal colours, then the same eight
+        // again, the brighter black being the one difference.
+        palette = listOf(
+            Color(0xFF1E1E2E), Color(0xFFF38BA8), Color(0xFFA6E3A1), Color(0xFFF9E2AF),
+            Color(0xFF89B4FA), Color(0xFFF5C2E7), Color(0xFF94E2D5), Color(0xFFCDD6F4),
+            Color(0xFF585B70), Color(0xFFF38BA8), Color(0xFFA6E3A1), Color(0xFFF9E2AF),
+            Color(0xFF89B4FA), Color(0xFFF5C2E7), Color(0xFF94E2D5), Color(0xFFCDD6F4),
+        ),
     )
 }
 
@@ -518,5 +530,6 @@ internal fun terminalTheme(): TerminalTheme {
         background = c.background.toArgb(),
         cursor = c.cursor.toArgb(),
         selection = c.selection.toArgb(),
+        palette = c.palette.map { it.toArgb() }.toIntArray(),
     )
 }
