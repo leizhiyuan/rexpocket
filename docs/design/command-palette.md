@@ -68,13 +68,13 @@ another device answered. A question kind the phone does not know is answered `no
 takes only this app out of it. A failed action is a toast with Rex's message.
 
 Rex sends questions only to connections at API revision 17 or later (seen on preview.22: revision
-16 and below get none, and the action is told `unsupported`). The phone's own connection is at 7,
-so an action runs on a connection of its own at 17, opened for the run over the host's route and
-closed after, as an upload has its own at 11; the main connection keeps its contract. That
-connection bootstraps the session first, which Rex requires of a `client.action` that names one.
-`client_call_requested` (an action calling another server) is answered `not_supported`: the phone
-offers no other servers. Questions asked by an action someone else ran (`rex do` on the desk) do
-not reach the phone, since it listens on its main connection only.
+16 and below get none, and the action is told `unsupported`). A palette action runs on a connection
+of its own at 17, opened for the run over the host's route and closed after, as an upload has its
+own at 11. That connection bootstraps the session first, which Rex requires of a `client.action`
+that names one. The live phone connection now uses 19 to receive `rex open` actions; it immediately
+answers unsolicited `client_prompt_requested` with `not_supported`, so a desk action never waits
+on a question the phone does not display. Both connections answer `client_call_requested` with
+`not_supported`: the phone offers no other servers for the action to call.
 
 Code: `RexActions` (core), `RexPromptDialog.kt`; tests: `RexActionsTest` (core, ScriptedRex and a
 real Rex started with `tools/rex/test-init.lua`: the list, a run's context, a typed answer, a

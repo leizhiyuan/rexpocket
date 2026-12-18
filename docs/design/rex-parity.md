@@ -33,6 +33,9 @@ Hello and welcome (**code**: `RexClient`): the phone's live connection asks for 
 to receive client actions (11 for uploads and 17 for palette actions, on their own connections).
 Core sessions without a phone opener retain revision 7. The welcome's client id, reconnect token,
 `resumed`, `api_revision` and `limits.max_message_bytes` are all used.
+The live connection declines action questions and cross-server calls immediately; palette
+questions still use their dedicated connection. Optional action registration follows bootstrap
+without delaying Live; unsupported older servers and registration errors leave terminals usable.
 
 ### Opening something on the phone
 
@@ -52,7 +55,7 @@ define the action, reply and advertised-action contracts.
 The phone advertises `client.url.open` through `client.keymap.actions`, so
 `rex actions --client <id>` can discover it. HTTP, HTTPS and mailto URLs use Android `ACTION_VIEW`;
 other external schemes are refused. A `file:` URL is **never** passed to another Android app:
-the phone asks the named terminal for `com.superlogical.terminal.download_begin`, with
+the phone attaches to the source session, then asks the named terminal for `com.superlogical.terminal.download_begin`, with
 `args: {ref: "download:<new UUID>", path: "<decoded absolute path>"}`, and opens its single-use
 ticket on `/api/data` using `rex.data.bytes.v1` over the host's existing transport (including
 SSH and the embedded tailnet).
@@ -63,13 +66,16 @@ starting with `0x81`, raw file bytes, an empty binary EOF frame, then WebSocket 
 No client half-close is needed for downloads. The metadata's `size` is only a hint, not EOF.
 The saved [download_begin schema](rex-protocol/llms.txt) documents the ticket and metadata.
 
-Downloaded files stay in a dedicated app-cache directory, with confined names and a 100 MiB
-per-file limit. Android receives a read-granted `content:` URI from the app's FileProvider and
-the filename's MIME type (`text/html` for HTML), never a path on the Mac. The app must be in
-front and unlocked to launch another app; refusal, an unsupported scheme, a failed transfer or
-no installed handler is returned to the original `client.perform` caller, not reported as success.
-The reply uses the original `call_id` on the same connection and succeeds with `result: null`
-only after Android accepts the launch.
+Downloaded files stay in a dedicated app-cache directory, with confined names, a 100 MiB
+per-file limit and a 60-second transfer deadline. Android receives a read-granted `content:` URI
+from the app's FileProvider and the filename's MIME type (`text/html` for HTML), never a path
+on the Mac. The app must be in front and unlocked both before a download and when launching
+another app; refusal, an unsupported scheme, a failed transfer or no installed handler is
+returned to the original `client.perform` caller, not reported as success. The reply uses the
+original `call_id` on the same connection and succeeds with `result: null` only after Android
+accepts the launch. Rex's caller waits 10 seconds by default (30 seconds maximum): a slow
+download can outlast that wait and still open before the transfer deadline. An expired reply
+does not turn a successfully launched file into a phone error notice.
 
 ### Methods (docs:api)
 

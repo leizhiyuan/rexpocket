@@ -23,10 +23,10 @@ import org.json.JSONObject
  *   subtitle, icon, detail, selected}]}, timeout_ms}`, answered with `client.reply {call_id,
  *   result: {text} | {ids} | {cancelled: true}}`; `client_prompt_ended {call_id, reason}` closes it
  *   when another app answered or it timed out.
- * - Rex sends questions only to connections whose hello asked for API revision 17 or later: at
- *   revision 7, the phone's own, the action is told `unsupported`. So an action runs on a
- *   connection of its own at [API_REVISION], as an upload does at its revision, and the live one
- *   keeps its contract.
+ * - Rex sends questions only to connections whose hello asked for API revision 17 or later.
+ *   Palette actions use their own connection at [API_REVISION], where the phone shows their
+ *   questions. The live phone connection uses revision 19 for remote opens and immediately
+ *   declines unsolicited questions/cross-server calls instead of leaving them pending.
  */
 object RexActions {
     /** The first API revision Rex sends `client_prompt_requested` to (seen on preview.22). */

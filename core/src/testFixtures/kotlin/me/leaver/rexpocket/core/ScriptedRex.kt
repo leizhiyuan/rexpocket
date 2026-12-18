@@ -209,6 +209,20 @@ class ScriptedRex(
     /** Every request that reached this Rex, as `method block-or-session`, in order. */
     val calls = CopyOnWriteArrayList<String>()
 
+    /** Client replies observed on their receiving connection, including declined unsolicited calls. */
+    val clientReplies = CopyOnWriteArrayList<JSONObject>()
+
+    /** A server-originated client event, for the live connection's capability-boundary tests. */
+    fun clientEvent(clientId: String, type: String, payload: JSONObject) {
+        val client = clients.values.first { it.id == clientId }
+        synchronized(client) {
+            check(client.socket!!.send(
+                JSONObject().put("type", "event").put("seq", client.seq.incrementAndGet())
+                    .put("payload", JSONObject().put("type", type).put("payload", payload)).toString(),
+            ))
+        }
+    }
+
     /**
      * What reached each pane as input, in order: `paste <block> <text>`, `key <block> <mods>+<key>`
      * (`+enter` with no modifiers).
@@ -897,7 +911,9 @@ class ScriptedRex(
                 val known = (clients.values + tokens.values).firstOrNull { it.id == id } ?: throw Refused("not_found", 404, "client $id not found")
                 val record = JSONObject().put("client_id", known.id).put("connected_at", "2026-01-01T00:00:00Z")
                 known.info?.let { record.put("info", JSONObject(it.toString())) }
-                JSONObject().put("client", record)
+                JSONObject().put("client", record).apply {
+                    known.actions?.let { put("actions", it) }
+                }
             }
             // A desk showing another tab: Rex's one active tab moves there, for every client.
             "session.focus_window" -> {
@@ -1172,13 +1188,6 @@ class ScriptedRex(
                     .put("expires_in_ms", 60_000).put("path", file.absolutePath).put("name", file.name)
                     .put("size", file.length()).put("modified_at", Instant.ofEpochMilli(file.lastModified()).toString())
             }
-            "client.inspect" -> {
-                val target = clients.values.firstOrNull { it.id == payload.optString("client_id") }
-                    ?: throw Refused("not_found", 404, "client not found")
-                JSONObject().put("client", JSONObject().put("client_id", target.id)).apply {
-                    target.actions?.let { put("actions", it) }
-                }
-            }
             "client.keymap" -> JSONObject().put("bindings", JSONArray()).put("diagnostics", JSONArray()).put(
                 "actions",
                 JSONArray().apply {
@@ -1193,6 +1202,7 @@ class ScriptedRex(
             )
                 .also { if ((payload.optJSONArray("actions")?.length() ?: 0) > 0) client.actions = JSONArray(payload.getJSONArray("actions").toString()) }
             "client.reply" -> {
+                clientReplies += JSONObject(payload.toString())
                 val call = payload.optString("call_id")
                 val performed = performances[call]
                 if (performed != null) {

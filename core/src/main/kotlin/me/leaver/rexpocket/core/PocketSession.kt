@@ -174,7 +174,7 @@ class PocketSession(
     private val trace: (String) -> Unit = {},
     /** Every Rex connection of this host: direct, through the tailnet, or through SSH. */
     private val httpFactory: () -> OkHttpClient = { RexClient.defaultHttp(socksPort) },
-    /** Uploads speak API revision 11 on their own connection, so the live one keeps its contract. */
+    /** Uploads speak API revision 11 on their own connection, independently of live client actions. */
     private val uploadClientFactory: () -> RexClient = { RexClient(httpFactory(), apiRevision = FileUpload.API_REVISION) },
     /** Rex's custom actions run on a connection of their own, at the revision Rex asks questions on. */
     private val actionClientFactory: () -> RexClient = { RexClient(httpFactory(), apiRevision = RexActions.API_REVISION) },
@@ -1247,6 +1247,11 @@ class PocketSession(
                                     opener.handle(client, event)
                                 } catch (e: CancellationException) {
                                     throw e
+                                } catch (e: RexCallException) {
+                                    // client.perform may expire while a terminal file is arriving.
+                                    // A late reply no longer has a call to answer, not a failed open.
+                                    if (e.code == "not_found") trace("client open reply expired")
+                                    else note(e.toProblem())
                                 } catch (e: Exception) {
                                     note(e.toProblem())
                                 }
@@ -1257,10 +1262,23 @@ class PocketSession(
                 launch {
                     client.events.collect { event ->
                         try {
-                            if (opens != null && event.optString("type") == "client_perform_requested") {
-                                opens.trySend(event).getOrThrow()
-                            } else {
-                                onEvent(event)
+                            val type = event.optString("type")
+                            when {
+                                opens != null && type == "client_perform_requested" ->
+                                    opens.trySend(event).getOrThrow()
+                                type == "client_prompt_requested" || type == "client_call_requested" -> {
+                                    // Revision 19 also receives questions and cross-server calls.
+                                    // Only the palette's dedicated connection can show questions.
+                                    val callId = event.optJSONObject("payload")?.optString("call_id")?.takeIf { it.isNotBlank() }
+                                    if (callId != null) client.send(
+                                        "client.reply",
+                                        JSONObject().put("call_id", callId).put(
+                                            "error", JSONObject().put("code", "not_supported")
+                                                .put("message", "The live phone connection cannot answer action questions or call other servers"),
+                                        ),
+                                    )
+                                }
+                                else -> onEvent(event)
                             }
                         } catch (e: CancellationException) {
                             throw e
@@ -1269,8 +1287,6 @@ class PocketSession(
                         }
                     }
                 }
-                // Registration belongs to each fresh connection, including a resumed one.
-                clientOpen?.register(client)
                 bootstrap()
                 if (!ready.isCompleted) ready.complete(Unit)
                 updateState { it.copy(phase = Phase.Live, problem = null) }
@@ -1279,6 +1295,19 @@ class PocketSession(
                 // calls taken. Panes that came back meanwhile start watching at once.
                 attached.value = true
                 streams.forEach { it.retryNow() }
+                // Optional capabilities never hold up Live or break older servers. Register again
+                // after every bootstrap, including a resumed connection.
+                if (welcome.apiRevision >= ClientOpen.API_REVISION) clientOpen?.let { opener ->
+                    launch {
+                        try {
+                            opener.register(client)
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            trace("client open registration: ${e.message}")
+                        }
+                    }
+                }
                 launch { inputLoop(client) }
                 launch { loadSessionViews(_state.value.sessions.map { it.id }, skip = _state.value.activeSessionId) }
                 launch { statusLoop() }
