@@ -181,6 +181,32 @@ as text). Include SSH keys asks for the passphrase first. The sheet then says ho
 how many hosts' sign-ins were sealed, and names the hosts left out, by why (a name Rex's rule
 refuses; a second host of one name, with "rename one to keep both").
 
+## One-time reinstall after the fork's signing-key recovery
+
+The old fork CI signing key was lost with its Actions cache. Android cannot install the new
+permanently signed APK over that app. **Export before uninstalling**; uninstall removes the app's
+saved hosts and its Android-keystore-protected SSH credentials.
+
+1. In the installed app, open **Settings › Backup › Export and import settings**.
+   Turn on **Include SSH keys** if you want to keep SSH passwords/private keys, choose a passphrase
+   of at least eight characters twice, then **Save to a file**. Keep the file outside RexPocket's
+   app storage (for example, Documents) and keep the passphrase separately. Check the export's
+   host/sign-in counts and any hosts left out before continuing.
+2. Uninstall RexPocket. If you use the separate Netbird add-on, uninstall that too: its signature
+   must match RexPocket's, and the old add-on cannot be updated with the new key either.
+3. Install the new **rexpocket.apk** from the fork's **rexpocket-apks** artifact. If needed, install
+   the matching **rexpocket-netbird-addon.apk** from the same artifact. Do not mix the old and new
+   signers. See [Signing and recovery](signing.md) for the permanent certificate.
+4. Open **Settings › Backup › Choose a file**, select the saved backup, and review the preview.
+   Choose **Unlock SSH keys** and enter the export passphrase before confirming if the backup
+   includes sign-ins. Otherwise SSH hosts may receive fresh keys rather than keep their old ones.
+5. Confirm the import. Sign in to Tailscale/Netbird again: tailnet node keys and sign-ins are never
+   exported. Recheck notification permission/background mode, update channel, and the font
+   download; these may need restoring or downloading on the new installation.
+
+Keep the backup until the hosts connect successfully. Later APKs signed with the permanent fork
+key install normally as updates; this export/uninstall/import is not a routine update step.
+
 ## Code
 
 - `core/…/SettingsBackup.kt`: `SettingsFormat` (read, check, write, `open` the box), `settingChanges`

@@ -15,6 +15,9 @@ val localProperties = Properties().apply {
 }
 fun signingSetting(name: String): String? =
     providers.gradleProperty(name).orNull ?: System.getenv(name) ?: localProperties.getProperty(name)
+fun requiredSigningSetting(name: String): String =
+    signingSetting(name)?.takeIf { it.isNotBlank() }
+        ?: throw GradleException("$name must be set with -Prexpocket.debugKeystore")
 
 // The add-on carries RexPocket's version, so a release's add-on and app match by name and the app
 // can tell an add-on older than itself (docs/design/tailnet-backends.md, "Versions").
@@ -55,12 +58,15 @@ android {
         }
     }
 
+    // The permanent fork key must match the app's signer; missing credentials are an error.
     (findProperty("rexpocket.debugKeystore") as String?)?.let { path ->
         signingConfigs.create("ciDebug") {
-            storeFile = file(path)
-            storePassword = "android"
-            keyAlias = "androiddebugkey"
-            keyPassword = "android"
+            storeFile = rootProject.file(path).also {
+                require(it.isFile) { "Signing keystore does not exist: $path" }
+            }
+            storePassword = requiredSigningSetting("REXPOCKET_KEYSTORE_PASSWORD")
+            keyAlias = requiredSigningSetting("REXPOCKET_KEY_ALIAS")
+            keyPassword = requiredSigningSetting("REXPOCKET_KEY_PASSWORD")
         }
         buildTypes.getByName("debug").signingConfig = signingConfigs.getByName("ciDebug")
     }

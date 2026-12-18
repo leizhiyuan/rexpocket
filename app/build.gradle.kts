@@ -17,6 +17,9 @@ val localProperties = Properties().apply {
 }
 fun signingSetting(name: String): String? =
     providers.gradleProperty(name).orNull ?: System.getenv(name) ?: localProperties.getProperty(name)
+fun requiredSigningSetting(name: String): String =
+    signingSetting(name)?.takeIf { it.isNotBlank() }
+        ?: throw GradleException("$name must be set with -Prexpocket.debugKeystore")
 
 android {
     namespace = "me.leaver.rexpocket"
@@ -47,14 +50,17 @@ android {
         }
     }
 
-    // CI's phone builds: -Prexpocket.debugKeystore names a debug key kept between runs, so each debug
-    // and optimized APK installs over the last. Without it they sign with this computer's own debug key.
+    // CI's phone builds share the permanent fork key, including debug and optimized APKs.
+    // Supplying a key path requires all credentials; it must never fall back to another signer.
+    // Ordinary local debug builds without this property still use the machine's debug key.
     (findProperty("rexpocket.debugKeystore") as String?)?.let { path ->
         signingConfigs.create("ciDebug") {
-            storeFile = file(path)
-            storePassword = "android"
-            keyAlias = "androiddebugkey"
-            keyPassword = "android"
+            storeFile = rootProject.file(path).also {
+                require(it.isFile) { "Signing keystore does not exist: $path" }
+            }
+            storePassword = requiredSigningSetting("REXPOCKET_KEYSTORE_PASSWORD")
+            keyAlias = requiredSigningSetting("REXPOCKET_KEY_ALIAS")
+            keyPassword = requiredSigningSetting("REXPOCKET_KEY_PASSWORD")
         }
         buildTypes.getByName("debug").signingConfig = signingConfigs.getByName("ciDebug")
     }
@@ -68,10 +74,10 @@ android {
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             signingConfig = signingConfigs.getByName("release")
         }
-        // The release build signed with the debug key instead of the release one: what CI's phone
-        // builds publish as rexpocket.apk (android-apk.yml). Minified, not debuggable, with the
-        // baseline profile, so it runs as a release does; signed like the debug build (with
-        // -Prexpocket.debugKeystore, CI's kept key), so it installs over a debug install as an update.
+        // CI publishes this minified, non-debuggable build as rexpocket.apk, signed with the same
+        // permanent fork key as its debug APK. Without -Prexpocket.debugKeystore a local optimized
+        // build uses the machine's debug key. See docs/design/signing.md before installing a build
+        // from another signer: Android cannot update an app signed with a different certificate.
         create("optimized") {
             initWith(getByName("release"))
             signingConfig = signingConfigs.findByName("ciDebug") ?: signingConfigs.getByName("debug")
