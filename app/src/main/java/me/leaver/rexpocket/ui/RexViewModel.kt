@@ -319,6 +319,7 @@ class RexViewModel(app: Application) : AndroidViewModel(app) {
     /** True when the key bar is kept on screen with a keyboard attached, which is not the default. */
     val keyBar = MutableStateFlow(store.keyBarAlways())
     val voiceTyping = MutableStateFlow(store.voiceTyping())
+    val autocorrect = MutableStateFlow(store.autocorrect())
     val keyBarShift = MutableStateFlow(store.keyBarShift())
     val keyBarAlt = MutableStateFlow(store.keyBarAlt())
     val keyboardDoubleTap = MutableStateFlow(store.keyboardDoubleTap())
@@ -403,6 +404,11 @@ class RexViewModel(app: Application) : AndroidViewModel(app) {
     fun setVoiceTyping(on: Boolean) {
         store.setVoiceTyping(on)
         voiceTyping.value = on
+    }
+
+    fun setAutocorrect(on: Boolean) {
+        store.setAutocorrect(on)
+        autocorrect.value = on
     }
 
     fun setKeyBarShift(on: Boolean) {

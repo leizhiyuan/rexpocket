@@ -82,6 +82,8 @@ internal fun TerminalPane(
     hardwareKeyboard: Boolean = false,
     /** Opt-in: clears IME_FLAG_NO_PERSONALIZED_LEARNING so Gboard offers dictation. */
     voiceTyping: Boolean = false,
+    /** Whether the keyboard may autocorrect terminal input. */
+    autocorrect: Boolean = true,
     /** Double-tap the terminal pane to show the software keyboard. */
     keyboardDoubleTap: Boolean = false,
     /** A horizontal swipe across the pane: forward means towards the next pane. */
@@ -156,7 +158,10 @@ internal fun TerminalPane(
         TerminalImeView(context) { pending ->
             if (pending.isNotEmpty()) input.post(pending.toByteArray(Charsets.UTF_8))
             input.flush()
-        }.apply { setVoiceTyping(voiceTyping) }
+        }.apply {
+            setVoiceTyping(voiceTyping)
+            setAutocorrect(autocorrect)
+        }
     }
     val pane = remember(context) {
         TerminalView(context).also { view ->
@@ -192,7 +197,10 @@ internal fun TerminalPane(
         AndroidView(
             factory = { keyboard },
             modifier = Modifier.fillMaxSize(),
-            update = { it.setVoiceTyping(voiceTyping) },
+            update = {
+                it.setVoiceTyping(voiceTyping)
+                it.setAutocorrect(autocorrect)
+            },
         )
         AndroidView(
             factory = { pane },

@@ -351,4 +351,6 @@
     <string name="clipboard_read_deny">Deny</string>
     <string name="voice_typing">Voice typing</string>
     <string name="voice_typing_note">Allow Gboard to offer its microphone. Your keyboard may learn from terminal input, including secrets.</string>
+    <string name="autocorrect">Autocorrect</string>
+    <string name="autocorrect_note">Ask the keyboard to autocorrect terminal input. Turn off to disable suggestions and automatic corrections while typing commands.</string>
 </resources>

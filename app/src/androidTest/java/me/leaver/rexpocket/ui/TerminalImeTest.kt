@@ -103,6 +103,35 @@ class TerminalImeTest {
         assertEquals(original, options())
     }
 
+    @Test
+    fun autocorrectCanBeDisabledAndSurvivesKeyModifierToggle() = onMain {
+        fun inputType() = EditorInfo().also { keyboard.onCreateInputConnection(it) }.inputType
+        assertTrue(inputType() and InputType.TYPE_TEXT_FLAG_AUTO_CORRECT != 0)
+        assertEquals(0, inputType() and InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS)
+
+        keyboard.setAutocorrect(false)
+        val disabled = inputType()
+        assertEquals(InputType.TYPE_CLASS_TEXT, disabled and InputType.TYPE_MASK_CLASS)
+        assertEquals(0, disabled and InputType.TYPE_TEXT_FLAG_AUTO_CORRECT)
+        assertTrue(disabled and InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS != 0)
+
+        var modifiedCommits = 0
+        keyboard.onModifiedCommit = { modifiedCommits++; true }
+        connect().commitText("ls", 1)
+        assertEquals(0, modifiedCommits)
+        assertEquals("ls", sent.toString())
+
+        keyboard.setKeyModifiers(true)
+        assertTrue(inputType() and InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS != 0)
+        keyboard.setKeyModifiers(false)
+        assertEquals(0, inputType() and InputType.TYPE_TEXT_FLAG_AUTO_CORRECT)
+        assertTrue(inputType() and InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS != 0)
+
+        keyboard.setAutocorrect(true)
+        assertTrue(inputType() and InputType.TYPE_TEXT_FLAG_AUTO_CORRECT != 0)
+        assertEquals(0, inputType() and InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS)
+    }
+
     /** The Zhuyin flow: bopomofo composes, the chosen Han characters are committed and only they are sent. */
     @Test
     fun composingStaysOutOfThePaneAndTheCommittedHanIsSent() {
