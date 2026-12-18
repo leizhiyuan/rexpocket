@@ -29,9 +29,47 @@ server, is in [rex-protocol/](rex-protocol/README.md).
 
 ### The control connection
 
-Hello and welcome (**code**: `RexClient`): the app asks for API revision 7 (11 for uploads, on their
-own connection) and keeps the welcome's client id, reconnect token, `resumed`, `api_revision` and
-`limits.max_message_bytes`. All used.
+Hello and welcome (**code**: `RexClient`): the phone's live connection asks for API revision 19
+to receive client actions (11 for uploads and 17 for palette actions, on their own connections).
+Core sessions without a phone opener retain revision 7. The welcome's client id, reconnect token,
+`resumed`, `api_revision` and `limits.max_message_bytes` are all used.
+
+### Opening something on the phone
+
+`rex --client <RexPocket client id> open https://example.com` and `rex --client <id> open report.html`
+use **`client_perform_requested`**, not `client_call_requested`. The latter remains a request to
+call another server for a Lua action and is unrelated to opening a URL.
+
+Verified with Rex **1.0.1**, commit `fd6318a2a8b1`, server API revision 31, on 2026-12-19:
+`rex open --help`, `rex actions --client c32d41 --json` on the Mac client, and an isolated
+loopback server with a recording client at API revision 19. Both commands request
+`action: "client.url.open"` with `args: {"url": "…"}`. A file is an absolute `file:///…` URL;
+the request also supplies `session_id` and `block_id` for the terminal that provides it.
+The [CLI reference](https://www.superlogical.com/rex/docs/reference/cli.md#rex-open-urlfile)
+describes the command, and [client.perform / client.reply / client.keymap](https://www.superlogical.com/rex/docs/reference/api.md)
+define the action, reply and advertised-action contracts.
+
+The phone advertises `client.url.open` through `client.keymap.actions`, so
+`rex actions --client <id>` can discover it. HTTP, HTTPS and mailto URLs use Android `ACTION_VIEW`;
+other external schemes are refused. A `file:` URL is **never** passed to another Android app:
+the phone asks the named terminal for `com.superlogical.terminal.download_begin`, with
+`args: {ref: "download:<new UUID>", path: "<decoded absolute path>"}`, and opens its single-use
+ticket on `/api/data` using `rex.data.bytes.v1` over the host's existing transport (including
+SSH and the embedded tailnet).
+
+The native download was also checked on that real server: the client sends binary HELLO
+(`0x01` and the ticket's 16 URL-safe-base64-decoded bytes); the server sends a 32-byte WELCOME
+starting with `0x81`, raw file bytes, an empty binary EOF frame, then WebSocket close 1000.
+No client half-close is needed for downloads. The metadata's `size` is only a hint, not EOF.
+The saved [download_begin schema](rex-protocol/llms.txt) documents the ticket and metadata.
+
+Downloaded files stay in a dedicated app-cache directory, with confined names and a 100 MiB
+per-file limit. Android receives a read-granted `content:` URI from the app's FileProvider and
+the filename's MIME type (`text/html` for HTML), never a path on the Mac. The app must be in
+front and unlocked to launch another app; refusal, an unsupported scheme, a failed transfer or
+no installed handler is returned to the original `client.perform` caller, not reported as success.
+The reply uses the original `call_id` on the same connection and succeeds with `result: null`
+only after Android accepts the launch.
 
 ### Methods (docs:api)
 
@@ -43,7 +81,7 @@ own connection) and keeps the welcome's client id, reconnect token, `resumed`, `
 | `session.move`, `session.move_window` | used | Move up and Move down for a session or a tab on the home ("Ordering") |
 | `session.own_block`, `session.disown_block` | used | the phone's size for the pane on screen; Release / Take over |
 | `block.event` (`paste`), `client.key` | used | paste, keys |
-| `block.method` by full name: terminal `write`, `resize`, `size`, `program_status`, `pwd`, `process`, `title`, `upload_begin`, `clipboard_read` | used | typing, sizing, status, directory, program, title, Send a file, a program's large copy |
+| `block.method` by full name: terminal `write`, `resize`, `size`, `program_status`, `pwd`, `process`, `title`, `upload_begin`, `download_begin`, `clipboard_read` | used | typing, sizing, status, directory, program, title, Send a file, rex open downloads, a program's large copy |
 | `block.method` by short name: terminal `clear`, `reset`, `format` (`text`, `trim`, `unwrap`, `max_bytes`), `blob_read` | used | the palette's Clear terminal and Reset terminal; Copy output and Share output |
 | `data.connect` | used | the pane's stream (**fixture**) |
 | `session.focus_block`, `session.focus_window`, `session.focus_next_*`, `session.focus_previous_*`, `focus_history.reverse` | not used, on purpose | moving between tabs and panes is the phone's own; Rex's focus is the desktop's (README, "Ownership") |
@@ -65,8 +103,9 @@ own connection) and keeps the welcome's client id, reconnect token, `resumed`, `
 | `session_view_changed`, `session_label_changed` | used |
 | `block_owner_changed`, `block_closed`, `window_closed`, `window_created`, `active_window_changed` | used: the view is read again |
 | `window_label_changed`, `block_created` | not handled by name; the `session_view_changed` that follows them is (docs:events: it "follows almost every other event") |
-| `client_connected`, `client_disconnected`, `client_connection_changed`, `client_joined`, `client_left`, `client_changed`, `creator_changed`, `keymap_changed`, `hosts_changed`, `tailscale_status_changed`, `client_performed`, `client_perform_requested` | ignored |
-| `client_prompt_requested`, `client_prompt_ended`, `client_call_requested` | used on an action's own connection: questions shown, `client_call_requested` answered `not_supported` |
+| `client_connected`, `client_disconnected`, `client_connection_changed`, `client_joined`, `client_left`, `client_changed`, `creator_changed`, `keymap_changed`, `hosts_changed`, `tailscale_status_changed`, `client_performed` | ignored |
+| `client_perform_requested` | used on the live connection: `client.url.open` opens allowed URLs or downloads terminal files for Android; other actions answer `not_supported` |
+| `client_prompt_requested`, `client_prompt_ended`, `client_call_requested` | used on an action's own connection: questions shown; cross-server `client_call_requested` still answers `not_supported` |
 | `terminal.program_status_changed` (`id`, `record`, `reason`) | used: Activity, tab dots, alerts. `reason` is always `report` (verified on preview.22 / api 19) and is not read; the record's `updated_at` gives Activity its ages |
 | `terminal.program_status_removed` (`ids`, `reason`) | **was ignored, now used** (this change): Rex drops working and blocked records when the program exits or the shell prompts again (docs:program-status, "Lifetime"), and a `clear` removes records; the phone kept them, so a pane stayed "running" |
 | `terminal.pwd_changed`, `terminal.process_changed`, `terminal.title_changed` | used |
