@@ -1,13 +1,13 @@
 name: android-apk
 
-# Builds the APKs for testing on a phone, all signed with the kept debug key:
+# Builds the APKs for testing on a phone, all signed with the permanent fork key:
 #   rexpocket.apk                 the app, Tailscale built in, and Netbird through the add-on
 #   rexpocket-netbird-addon.apk   the Netbird add-on, a separate app (me.leaver.rexpocket.netbird)
 #   rexpocket-netbird.apk         the app with Netbird embedded; it replaces rexpocket.apk
 #   rexpocket-debug.apk           rexpocket.apk as a debug build, for a debugger or Layout Inspector
 # rexpocket.apk and rexpocket-netbird.apk are the `optimized` build type: the release build (R8,
 # shrunk resources, baseline profile, not debuggable) signed with that key, so each installs over
-# the last, and over an earlier debug build, as an update. See docs/design/r8.md.
+# the last as an update. The former cached debug key requires a reinstall. See docs/design/r8.md.
 # Download them from the run's rexpocket-apks artifact; R8's mapping.txt for each optimized APK is in
 # rexpocket-mapping, for retracing a stack trace from Diagnostics.
 on:
@@ -24,6 +24,7 @@ jobs:
     timeout-minutes: 120
     env:
       ANDROID_HOME: /usr/local/lib/android/sdk
+      REXPOCKET_SIGNER_SHA256: d98c73b238e128b33cb876828a8fa5bd2d73894bd7d644c78d34abc78655c5bb
     steps:
       - uses: actions/checkout@v4
 
@@ -43,36 +44,47 @@ jobs:
           "$SDKMANAGER" "platforms;android-36" "build-tools;36.1.0" "ndk;28.2.13676358"
           echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/28.2.13676358" >> "$GITHUB_ENV"
 
-      # One debug key for every run, so each APK installs over the last as an update. Gradle signs
-      # debug builds with ~/.android/debug.keystore; the first run makes it, later runs restore it.
-      # A key for the phone builds only: anyone with it could sign a build this one accepts as an update.
-      - name: Restore the debug signing key
-        id: debug-key
-        uses: actions/cache/restore@v4
-        with:
-          path: ~/.android/debug.keystore
-          key: rexpocket-debug-keystore-v1
-
-      - name: Make the debug signing key
-        if: steps.debug-key.outputs.cache-hit != 'true'
+      # Never generate or cache a publishing key: missing secrets must stop the run.
+      - name: Prepare and validate the permanent signing key
+        env:
+          REXPOCKET_KEYSTORE_BASE64: ${{ secrets.REXPOCKET_KEYSTORE_BASE64 }}
+          REXPOCKET_KEYSTORE_PASSWORD: ${{ secrets.REXPOCKET_KEYSTORE_PASSWORD }}
+          REXPOCKET_KEY_ALIAS: ${{ secrets.REXPOCKET_KEY_ALIAS }}
+          REXPOCKET_KEY_PASSWORD: ${{ secrets.REXPOCKET_KEY_PASSWORD }}
         run: |
-          mkdir -p ~/.android
-          keytool -genkeypair -v -keystore ~/.android/debug.keystore -storepass android \
-            -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 \
-            -dname "CN=Android Debug,O=Android,C=US"
-
-      - name: Keep the debug signing key
-        if: steps.debug-key.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
-        with:
-          path: ~/.android/debug.keystore
-          key: rexpocket-debug-keystore-v1
-
-      - name: Signing key fingerprint
-        run: keytool -list -v -keystore ~/.android/debug.keystore -storepass android | grep -m1 "SHA256:"
+          set -euo pipefail
+          for name in REXPOCKET_KEYSTORE_BASE64 REXPOCKET_KEYSTORE_PASSWORD REXPOCKET_KEY_ALIAS REXPOCKET_KEY_PASSWORD; do
+            [ -n "${!name}" ] || { echo "::error::$name is required"; exit 1; }
+          done
+          umask 077
+          SIGNING_DIR="$RUNNER_TEMP/rexpocket-signing"
+          mkdir -m 700 "$SIGNING_DIR"
+          KEYSTORE="$SIGNING_DIR/rexpocket-fork.jks"
+          if ! printf '%s' "$REXPOCKET_KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE" 2>/dev/null; then
+            echo "::error::Invalid signing keystore encoding"; exit 1
+          fi
+          chmod 600 "$KEYSTORE"
+          GOT=$(keytool -exportcert -storetype JKS -keystore "$KEYSTORE" \
+            -alias "$REXPOCKET_KEY_ALIAS" -storepass:env REXPOCKET_KEYSTORE_PASSWORD \
+            2>/dev/null | sha256sum | awk '{print $1}') || {
+            echo "::error::Cannot read the signing certificate"; exit 1;
+          }
+          [ "$GOT" = "$REXPOCKET_SIGNER_SHA256" ] || {
+            echo "::error::Signing certificate does not match the permanent signer"; exit 1;
+          }
+          # Prove the alias has a usable private key and the key password is valid before building.
+          if ! keytool -certreq -storetype JKS -keystore "$KEYSTORE" \
+            -alias "$REXPOCKET_KEY_ALIAS" -storepass:env REXPOCKET_KEYSTORE_PASSWORD \
+            -keypass:env REXPOCKET_KEY_PASSWORD -file /dev/null >/dev/null 2>&1; then
+            echo "::error::Cannot unlock the signing private key"; exit 1
+          fi
 
       - name: Build the default APK, optimized and debug
-        run: ./gradlew --no-daemon -Prexpocket.debugKeystore="$HOME/.android/debug.keystore" :app:assembleOptimized :app:assembleDebug
+        env:
+          REXPOCKET_KEYSTORE_PASSWORD: ${{ secrets.REXPOCKET_KEYSTORE_PASSWORD }}
+          REXPOCKET_KEY_ALIAS: ${{ secrets.REXPOCKET_KEY_ALIAS }}
+          REXPOCKET_KEY_PASSWORD: ${{ secrets.REXPOCKET_KEY_PASSWORD }}
+        run: ./gradlew --no-daemon -Prexpocket.debugKeystore="$RUNNER_TEMP/rexpocket-signing/rexpocket-fork.jks" :app:assembleOptimized :app:assembleDebug
 
       - name: Keep the default APKs aside
         run: |
@@ -90,28 +102,36 @@ jobs:
         run: REXPOCKET_NETBIRD=addon sh tools/build-tailnet.sh
 
       - name: Build the Netbird add-on
+        env:
+          REXPOCKET_KEYSTORE_PASSWORD: ${{ secrets.REXPOCKET_KEYSTORE_PASSWORD }}
+          REXPOCKET_KEY_ALIAS: ${{ secrets.REXPOCKET_KEY_ALIAS }}
+          REXPOCKET_KEY_PASSWORD: ${{ secrets.REXPOCKET_KEY_PASSWORD }}
         run: |
-          ./gradlew --no-daemon -Prexpocket.debugKeystore="$HOME/.android/debug.keystore" :netbirdaddon:assembleDebug
+          ./gradlew --no-daemon -Prexpocket.debugKeystore="$RUNNER_TEMP/rexpocket-signing/rexpocket-fork.jks" :netbirdaddon:assembleDebug
           cp netbirdaddon/build/outputs/apk/debug/netbirdaddon-debug.apk out/rexpocket-netbird-addon.apk
 
       - name: Build the Netbird library
         run: REXPOCKET_NETBIRD=1 sh tools/build-tailnet.sh
 
       - name: Build the optimized APK with Netbird
-        run: ./gradlew --no-daemon -Prexpocket.debugKeystore="$HOME/.android/debug.keystore" -Prexpocket.netbird=true :app:assembleOptimized
+        env:
+          REXPOCKET_KEYSTORE_PASSWORD: ${{ secrets.REXPOCKET_KEYSTORE_PASSWORD }}
+          REXPOCKET_KEY_ALIAS: ${{ secrets.REXPOCKET_KEY_ALIAS }}
+          REXPOCKET_KEY_PASSWORD: ${{ secrets.REXPOCKET_KEY_PASSWORD }}
+        run: ./gradlew --no-daemon -Prexpocket.debugKeystore="$RUNNER_TEMP/rexpocket-signing/rexpocket-fork.jks" -Prexpocket.netbird=true :app:assembleOptimized
 
       - name: Keep the Netbird APK aside
         run: |
           cp app/build/outputs/apk/optimized/app-optimized.apk out/rexpocket-netbird.apk
           cp app/build/outputs/mapping/optimized/mapping.txt mapping/rexpocket-netbird-mapping.txt
 
-      - name: Check the APKs carry the kept key, and which one offers the add-on
+      - name: Check the APKs carry the permanent key, and which one offers the add-on
         run: |
-          WANT=$(keytool -list -v -keystore ~/.android/debug.keystore -storepass android | grep -m1 "SHA256:" | awk '{print $2}' | tr -d ':' | tr 'A-F' 'a-f')
           for apk in out/rexpocket.apk out/rexpocket-debug.apk out/rexpocket-netbird-addon.apk out/rexpocket-netbird.apk; do
-            GOT=$("$ANDROID_HOME/build-tools/36.1.0/apksigner" verify --print-certs "$apk" | grep -m1 "SHA-256 digest" | awk '{print $NF}')
+            CERTS=$("$ANDROID_HOME/build-tools/36.1.0/apksigner" verify --print-certs "$apk")
+            GOT=$(awk '/^Signer #[0-9]+ certificate SHA-256 digest:/ {print $NF}' <<< "$CERTS")
             echo "$apk $GOT"
-            [ "$GOT" = "$WANT" ] || { echo "signed with another key than the kept one"; exit 1; }
+            [ "$GOT" = "$REXPOCKET_SIGNER_SHA256" ] || { echo "APK does not have exactly the permanent signer"; exit 1; }
           done
           AAPT2="$ANDROID_HOME/build-tools/36.1.0/aapt2"
           # The default app asks for the add-on's permission; the embedded one has nothing of the add-on.
@@ -155,3 +175,7 @@ jobs:
           name: rexpocket-mapping
           path: mapping/*.txt
           if-no-files-found: error
+
+      - name: Remove the decoded signing material
+        if: always()
+        run: rm -rf -- "$RUNNER_TEMP/rexpocket-signing"
