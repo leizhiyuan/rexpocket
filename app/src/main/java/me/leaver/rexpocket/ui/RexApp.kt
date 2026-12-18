@@ -88,6 +88,7 @@ fun RexPocketApp(model: RexViewModel) {
     val voiceTyping by model.voiceTyping.collectAsState()
     val keyBarShift by model.keyBarShift.collectAsState()
     val keyBarAlt by model.keyBarAlt.collectAsState()
+    val keyboardDoubleTap by model.keyboardDoubleTap.collectAsState()
     val keyBar by model.keyBar.collectAsState()
     val upload by model.upload.collectAsState()
     val update by model.update.collectAsState()
@@ -231,6 +232,7 @@ fun RexPocketApp(model: RexViewModel) {
                             model.setResizeTerminalOnKeyboard(active.hostId, active.sessionId, active.blockId, enabled)
                         }
                     },
+                    keyboardDoubleTap = keyboardDoubleTap,
                     keyBarShift = keyBarShift,
                     keyBarAlt = keyBarAlt,
                     state = pocket,
@@ -368,6 +370,8 @@ fun RexPocketApp(model: RexViewModel) {
                 keyBarShift = keyBarShift,
                 keyBarAlt = keyBarAlt,
                 voiceTyping = voiceTyping,
+                keyboardDoubleTap = keyboardDoubleTap,
+                onKeyboardDoubleTap = model::setKeyboardDoubleTap,
                 onVoiceTyping = model::setVoiceTyping,
                 onKeyBarShift = model::setKeyBarShift,
                 onKeyBarAlt = model::setKeyBarAlt,

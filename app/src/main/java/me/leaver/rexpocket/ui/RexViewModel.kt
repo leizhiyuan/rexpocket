@@ -321,6 +321,7 @@ class RexViewModel(app: Application) : AndroidViewModel(app) {
     val voiceTyping = MutableStateFlow(store.voiceTyping())
     val keyBarShift = MutableStateFlow(store.keyBarShift())
     val keyBarAlt = MutableStateFlow(store.keyBarAlt())
+    val keyboardDoubleTap = MutableStateFlow(store.keyboardDoubleTap())
     private var foreground = true
     private var tailnetJob: Job? = null
     private val tailnetMutex = Mutex()
@@ -412,6 +413,11 @@ class RexViewModel(app: Application) : AndroidViewModel(app) {
     fun setKeyBarAlt(on: Boolean) {
         store.setKeyBarAlt(on)
         keyBarAlt.value = on
+    }
+
+    fun setKeyboardDoubleTap(enabled: Boolean) {
+        store.setKeyboardDoubleTap(enabled)
+        keyboardDoubleTap.value = enabled
     }
 
     fun resizeTerminalOnKeyboard(hostId: String, sessionId: String, paneId: String): Boolean =
