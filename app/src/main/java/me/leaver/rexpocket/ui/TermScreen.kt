@@ -182,6 +182,16 @@ internal sealed interface Sheet {
     data class PaneActions(val blockId: String) : Sheet
 }
 
+/**
+ * Sends a key or a paste that reaches the program through Rex rather than through the pane's own
+ * terminal: the pane follows it to the newest output first, as typing does, so whoever had scrolled
+ * back sees what it did.
+ */
+internal inline fun sendFollowed(pane: TerminalSession?, send: () -> Unit) {
+    pane?.scrollToBottom()
+    send()
+}
+
 @Composable
 internal fun TermScreen(
     state: PocketState,
@@ -256,14 +266,16 @@ internal fun TermScreen(
             toast(context, context.getString(R.string.toast_clipboard_empty))
         } else {
             keyboard?.finishInput()
-            onAct { paste(text) }
+            sendFollowed(termSession) { onAct { paste(text) } }
         }
     }
 
     /** Sends a key with the modifiers the key row holds; the ones on for one key are then used up. */
     fun sendKeyPress(key: KeyPress, own: String = "") {
         val e = mods.event(key, own)
-        onAct { sendKey(e.code, mods = e.mods, text = e.text, codepoint = e.codepoint, consumedMods = e.consumedMods) }
+        sendFollowed(termSession) {
+            onAct { sendKey(e.code, mods = e.mods, text = e.text, codepoint = e.codepoint, consumedMods = e.consumedMods) }
+        }
         mods = mods.consume()
     }
 
