@@ -249,6 +249,11 @@ jobs:
       CODE: ${{ needs.apk.outputs.version_code }}
       PRERELEASE: ${{ needs.apk.outputs.prerelease }}
     steps:
+      # Only for the git credentials that push the preview's tag; nothing is built from this checkout.
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+
       - uses: actions/download-artifact@v4
         with:
           name: rexpocket-apks
@@ -287,7 +292,17 @@ jobs:
             echo "- \`rexpocket-netbird.apk\`: the app with Netbird embedded; it replaces rexpocket.apk."
           } > notes.md
           if [ "$PRERELEASE" = true ]; then
-            KIND=(--prerelease --latest=false --target "$GITHUB_SHA")
+            # Create the tag with git, not through the release API: the API would create it at a commit
+            # that may by now be behind the branch, which GITHUB_TOKEN may not do when that commit
+            # touches workflows. A rerun reuses the tag only if it is on this very commit.
+            REMOTE=$(git ls-remote --tags origin "refs/tags/$TAG" | awk '{print $1}')
+            if [ -z "$REMOTE" ]; then
+              git tag "$TAG" "$GITHUB_SHA"
+              git push origin "refs/tags/$TAG"
+            elif [ "$REMOTE" != "$GITHUB_SHA" ]; then
+              echo "::error::tag $TAG exists on $REMOTE, not on $GITHUB_SHA"; exit 1
+            fi
+            KIND=(--prerelease --latest=false --verify-tag)
           else
             KIND=(--latest --verify-tag)
           fi

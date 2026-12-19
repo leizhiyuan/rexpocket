@@ -8,6 +8,11 @@ import me.leaver.rexpocket.core.ApkIdentity
 import me.leaver.rexpocket.core.ForkRelease
 import me.leaver.rexpocket.core.UpdateChannel
 import me.leaver.rexpocket.net.addon.isUpdateAsset
+import org.robolectric.shadow.api.Shadow
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.shadows.ShadowSigningInfo
+import me.leaver.rexpocket.core.certificateSha256
+import org.junit.Assert.assertNull
 import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
@@ -46,11 +51,15 @@ class UpdaterTest {
         return """{"tag_name":"$tag","draft":false,"prerelease":$prerelease,"assets":$files}"""
     }
 
+    // The debug APK is listed first on purpose: the updater must never take it. This source set builds
+    // for the default and the embedded-Netbird variant, so the asset wanted is whatever the variant's
+    // own predicate picks: rexpocket.apk, or rexpocket-netbird.apk.
+    private val assets = listOf("rexpocket-debug.apk", "rexpocket.apk", "rexpocket-netbird.apk", "rexpocket-netbird-addon.apk")
+    private val wanted = assets.first(::isUpdateAsset)
+
     @Before
     fun serve() {
         server.start()
-        // The debug APK is listed first on purpose: the updater must still take rexpocket.apk.
-        val assets = listOf("rexpocket-debug.apk", "rexpocket.apk", "rexpocket-netbird.apk", "rexpocket-netbird-addon.apk")
         val feed = listOf(
             release("v0.1.5-preview.13", true, assets),
             release("v0.1.4-preview.12", true, assets),
@@ -85,8 +94,8 @@ class UpdaterTest {
         assertEquals(UpdateState.Available("v0.1.5-preview.13", apkBytes.size.toLong()), updater.state.value)
         updater.download()
         assertTrue(updater.state.value.toString(), updater.state.value is UpdateState.Ready)
-        assertEquals(listOf("/releases", "/download/v0.1.5-preview.13/rexpocket.apk"), requested)
-        assertEquals(listOf("rexpocket.apk"), cached())
+        assertEquals(listOf("/releases", "/download/v0.1.5-preview.13/$wanted"), requested)
+        assertEquals(listOf(wanted), cached())
     }
 
     @Test
@@ -158,10 +167,30 @@ class UpdaterTest {
     }
 
     @Test
-    fun theUpdaterNeverTakesTheDebugOrTheNetbirdApkOfTheDefaultBuild() {
-        assertTrue(isUpdateAsset("rexpocket.apk"))
+    fun theVariantsAssetIsNeverTheDebugBuild() {
         assertFalse(isUpdateAsset("rexpocket-debug.apk"))
-        assertFalse(isUpdateAsset("rexpocket-netbird.apk"))
         assertFalse(isUpdateAsset("rexpocket-netbird-addon.apk"))
+    }
+
+    @Test
+    fun aFileThatIsNotAnApkReadsAsNothing() {
+        val junk = File(context.cacheDir, "junk.apk").apply { writeBytes(ByteArray(4096) { 3 }) }
+        assertNull(readApkIdentity(context.packageManager, junk))
+    }
+
+    @Test
+    @Suppress("DEPRECATION")
+    fun theInstalledSignersAreTheFingerprintsOfTheInstalledCertificates() {
+        val cert = byteArrayOf(1, 2, 3, 4)
+        val info = android.content.pm.PackageInfo().apply {
+            packageName = "me.leaver.rexpocket.fake"
+            signatures = arrayOf(android.content.pm.Signature(cert))
+            signingInfo = Shadow.newInstanceOf(android.content.pm.SigningInfo::class.java).also {
+                Shadow.extract<ShadowSigningInfo>(it).setSignatures(arrayOf(android.content.pm.Signature(cert)))
+            }
+        }
+        shadowOf(context.packageManager).installPackage(info)
+        assertEquals(listOf(certificateSha256(cert)), installedSigners(context.packageManager, "me.leaver.rexpocket.fake"))
+        assertNull(installedSigners(context.packageManager, "not.installed"))
     }
 }

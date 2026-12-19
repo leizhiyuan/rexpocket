@@ -49,4 +49,12 @@ class AddonUpdatesTest {
     fun theAppUpdaterStillTakesTheAppNotTheAddon() {
         assertEquals("rexpocket.apk", AppRelease.parseFeed(feed, ::isUpdateAsset).first().apk?.name)
     }
+
+    @Test
+    fun theDefaultBuildTakesOnlyTheAppApkNeverDebugNetbirdOrTheAddon() {
+        assertEquals(true, isUpdateAsset("rexpocket.apk"))
+        assertEquals(false, isUpdateAsset("rexpocket-debug.apk"))
+        assertEquals(false, isUpdateAsset("rexpocket-netbird.apk"))
+        assertEquals(false, isUpdateAsset(NetbirdAddon.APK_NAME))
+    }
 }
