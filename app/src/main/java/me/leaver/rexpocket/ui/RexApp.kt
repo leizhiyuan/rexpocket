@@ -89,6 +89,7 @@ fun RexPocketApp(model: RexViewModel) {
     val autocorrect by model.autocorrect.collectAsState()
     val keyBarShift by model.keyBarShift.collectAsState()
     val keyBarAlt by model.keyBarAlt.collectAsState()
+    val keyBarCtrlC by model.keyBarCtrlC.collectAsState()
     val keyboardDoubleTap by model.keyboardDoubleTap.collectAsState()
     val keyBar by model.keyBar.collectAsState()
     val upload by model.upload.collectAsState()
@@ -237,6 +238,7 @@ fun RexPocketApp(model: RexViewModel) {
                     keyboardDoubleTap = keyboardDoubleTap,
                     keyBarShift = keyBarShift,
                     keyBarAlt = keyBarAlt,
+                    keyBarCtrlC = keyBarCtrlC,
                     state = pocket,
                     fontScale = font,
                     terminalTypeface = terminalTypeface,
@@ -371,6 +373,7 @@ fun RexPocketApp(model: RexViewModel) {
                 onFontScale = model::setFont,
                 keyBarShift = keyBarShift,
                 keyBarAlt = keyBarAlt,
+                keyBarCtrlC = keyBarCtrlC,
                 voiceTyping = voiceTyping,
                 keyboardDoubleTap = keyboardDoubleTap,
                 onKeyboardDoubleTap = model::setKeyboardDoubleTap,
@@ -379,6 +382,7 @@ fun RexPocketApp(model: RexViewModel) {
                 onAutocorrect = model::setAutocorrect,
                 onKeyBarShift = model::setKeyBarShift,
                 onKeyBarAlt = model::setKeyBarAlt,
+                onKeyBarCtrlC = model::setKeyBarCtrlC,
                 keyBar = keyBar,
                 onKeyBar = model::setKeyBar,
                 onFontSettings = { fontSettingsOpen = true },

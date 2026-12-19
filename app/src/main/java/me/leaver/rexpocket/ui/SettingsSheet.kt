@@ -39,6 +39,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import me.leaver.rexpocket.BuildConfig
 import me.leaver.rexpocket.R
+import me.leaver.rexpocket.core.CtrlCKey
 import me.leaver.rexpocket.core.PocketState
 import me.leaver.rexpocket.core.TailscaleMode
 import me.leaver.rexpocket.core.UpdateChannel
@@ -97,6 +98,8 @@ internal fun SettingsSheet(
     keyBarAlt: Boolean,
     onKeyBarShift: (Boolean) -> Unit,
     onKeyBarAlt: (Boolean) -> Unit,
+    keyBarCtrlC: CtrlCKey,
+    onKeyBarCtrlC: (CtrlCKey) -> Unit,
     /** True when the key bar is kept on screen with a keyboard attached, which is not the default. */
     keyBar: Boolean,
     onKeyBar: (Boolean) -> Unit,
@@ -572,6 +575,19 @@ internal fun SettingsSheet(
                             detail = stringResource(if (keyBarAlt) R.string.keybar_visible else R.string.keybar_hidden),
                             keepOpen = true,
                             onClick = { onKeyBarAlt(!keyBarAlt) },
+                        )
+                        SheetItem(
+                            label = stringResource(R.string.keybar_ctrl_c),
+                            icon = R.drawable.ic_keyboard,
+                            detail = stringResource(
+                                when (keyBarCtrlC) {
+                                    CtrlCKey.Tap -> R.string.keybar_ctrl_c_tap
+                                    CtrlCKey.Hold -> R.string.keybar_ctrl_c_hold
+                                    CtrlCKey.Hidden -> R.string.keybar_hidden
+                                },
+                            ),
+                            keepOpen = true,
+                            onClick = { onKeyBarCtrlC(keyBarCtrlC.next()) },
                         )
                         SheetItem(
                             label = stringResource(R.string.keyboard_activation_title),
