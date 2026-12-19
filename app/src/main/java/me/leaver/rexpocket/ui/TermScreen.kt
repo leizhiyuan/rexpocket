@@ -89,9 +89,11 @@ import kotlinx.coroutines.flow.Flow
 import kotlin.math.roundToInt
 import me.leaver.rexpocket.R
 import me.leaver.rexpocket.core.BlockInfo
+import me.leaver.rexpocket.core.DeskKey
 import me.leaver.rexpocket.core.KeyModifiers
 import me.leaver.rexpocket.core.KeyPress
 import me.leaver.rexpocket.core.keyPressFor
+import me.leaver.rexpocket.core.metaState
 import me.leaver.rexpocket.core.Phase
 import me.leaver.rexpocket.core.PocketSession
 import me.leaver.rexpocket.core.PanePlacement
@@ -270,6 +272,17 @@ internal fun TermScreen(
     fun press(key: KeyPress, own: String = "") {
         keyboard?.finishInput()
         sendKeyPress(key, own)
+    }
+
+    /**
+     * Home, Page Up, F5 and the rest, as a keyboard on the desk sends them: the pane's terminal
+     * encodes the key in the modes the program set, with the modifiers the key row holds.
+     */
+    fun pressDesk(key: DeskKey) {
+        val terminal = termSession ?: return
+        keyboard?.finishInput()
+        terminal.encodeKey(key.keyCode, false, mods.metaState(), null)?.let(terminal::send)
+        mods = mods.consume()
     }
 
     /**
@@ -567,6 +580,7 @@ internal fun TermScreen(
                                 mods = mods.tap(it, SystemClock.uptimeMillis())
                             },
                             onKey = { key, own -> press(key, own) },
+                            onDeskKey = { pressDesk(it) },
                             showShift = keyBarShift,
                             showAlt = keyBarAlt,
                             onNewLine = { press(KeyPress("enter", 0), "shift") },

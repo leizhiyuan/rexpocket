@@ -45,7 +45,8 @@ sends with the window, so a pane that spans two rows is drawn that way.
   programs are exactly as on the desk.
 - **Made for the phone.** Typing goes straight into the pane. A floating dock holds the keyboard,
   Return and a key row: `esc`, `C-c`, arrows that repeat while held, Tab, Return, `ctrl`, paste, a paperclip and `/`.
-  Settings → Terminal can show optional `Shift` and `Alt` keys; both are hidden by default. Hold `ctrl` for
+  Settings → Terminal can show optional `Shift` and `Alt` keys; both are hidden by default. `Fn` pins a panel of Home, End, PgUp, PgDn, Ins, Del and F1-F12 and the symbols `` | ~ ` \ / - _ ``; the
+  modifiers held in the row apply to them. Hold `ctrl` for
   `C-c` `C-d` `C-z` `C-r` `C-l` `C-a` `C-e` `C-w` `C-j`. Hold Tab and slide to `S-Tab`, `C-Tab` or `C-S-Tab`
   to send Shift+Tab, Ctrl+Tab or Ctrl+Shift+Tab. A split shows one pane at a time, with a bar to move between
   them, and for a moment after a switch a small map of where that
