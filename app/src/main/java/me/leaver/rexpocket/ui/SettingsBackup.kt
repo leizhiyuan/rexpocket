@@ -219,7 +219,13 @@ class SettingsBackupper(
     fun open() {
         _step.value = BackupStep.Menu()
         scope.launch {
-            _identityLines.value = identitySupports(Connections.of(app))
+            // Without the node library (a JVM test, never a phone) nothing is said of identity support.
+            _identityLines.value = try {
+                identitySupports(Connections.of(app))
+            } catch (e: LinkageError) {
+                Diagnostics.event(TAG, "identity support unknown: ${e.javaClass.simpleName}")
+                emptyList()
+            }
             val retry = withContext(Dispatchers.IO) { retryHosts() }
             (_step.value as? BackupStep.Menu)?.let { _step.value = it.copy(retryHosts = retry) }
         }
@@ -401,7 +407,7 @@ class SettingsBackupper(
         val json = type == "application/json" || file.name.endsWith(".json", ignoreCase = true)
         // A Files app may hand a .json over as a plain byte stream: its content says what it is.
         val bytes = type == null || type == "application/octet-stream" || type == "*/*"
-        if (!json && !bytes && type?.startsWith("text/") != true) return false
+        if (!json && !bytes && !type.startsWith("text/")) return false
         readUri(file.uri, otherwise)
         return true
     }
@@ -415,7 +421,8 @@ class SettingsBackupper(
             is SettingsParse.Parsed -> {
                 // A font this version's list does not have is a newer app's: left as the phone has it. A
                 // tailnet's setup for a backend this build does not run cannot pre-fill its join flow.
-                val runs = Connections.of(app).nodes.available.map { it.storageKey }.toSet()
+                // Asked only when a file has a setup: the nodes' own library is needed to say what a build runs.
+                val runs = if (parse.backup.tailnets.orEmpty().any { it.setup != null }) Connections.of(app).nodes.available.map { it.storageKey }.toSet() else emptySet()
                 val backup = parse.backup.let { b ->
                     val font = b.terminalFont
                     val fontOk = if (font != null && font != SYSTEM_FONT && FontCatalog.find(font) == null) b.copy(terminalFont = null) else b

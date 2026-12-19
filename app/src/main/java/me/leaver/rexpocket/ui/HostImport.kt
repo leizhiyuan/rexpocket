@@ -183,7 +183,7 @@ class HostImporter(
         val json = type == "application/json" || file.name.endsWith(".json", ignoreCase = true)
         // A Files app may hand a .json over as a plain byte stream: its content says what it is.
         val bytes = type == null || type == "application/octet-stream" || type == "*/*"
-        if (!json && !bytes && type?.startsWith("text/") != true) return false
+        if (!json && !bytes && !type.startsWith("text/")) return false
         readUri(file.uri) { otherwise(request) }
         return true
     }
