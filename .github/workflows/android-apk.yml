@@ -262,13 +262,17 @@ jobs:
       # The debug APK stays an artifact: the updater must never meet a debuggable build in the feed.
       - name: Check the files to publish have exactly the permanent signer
         run: |
-          set -euo pipefail
-          APKSIGNER=$(ls -d "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)
+          set -eu
+          # The same build-tools as the apk job's own check, not whichever the runner image ships.
+          SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SDKMANAGER" --licenses >/dev/null
+          "$SDKMANAGER" "build-tools;36.1.0" >/dev/null
+          APKSIGNER="$ANDROID_HOME/build-tools/36.1.0/apksigner"
           for apk in out/rexpocket.apk out/rexpocket-netbird.apk out/rexpocket-netbird-addon.apk; do
             CERTS=$("$APKSIGNER" verify --print-certs "$apk")
             GOT=$(awk '/^Signer #[0-9]+ certificate SHA-256 digest:/ {print $NF}' <<< "$CERTS")
             echo "$apk $GOT"
-            [ "$GOT" = "$REXPOCKET_SIGNER_SHA256" ] || { echo "::error::$apk does not have exactly the permanent signer"; exit 1; }
+            [ "$GOT" = "$REXPOCKET_SIGNER_SHA256" ] || { echo "$CERTS"; echo "::error::$apk does not have exactly the permanent signer"; exit 1; }
           done
 
       - name: Publish the release
