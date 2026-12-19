@@ -3,6 +3,7 @@ package me.leaver.rexpocket.data
 import android.content.Context
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import me.leaver.rexpocket.core.CtrlCKey
 import me.leaver.rexpocket.core.TailscaleMode
 import org.json.JSONArray
 import org.json.JSONObject
@@ -253,6 +254,13 @@ class HostStore(context: Context) {
         prefs.edit().putBoolean(KEY_KEY_BAR_ALT, on).apply()
     }
 
+    /** How the C-c key behaves; a tap sends it unless the person chose otherwise. */
+    fun keyBarCtrlC(): CtrlCKey = CtrlCKey.fromPref(prefs.getString(KEY_KEY_BAR_CTRL_C, null))
+
+    fun setKeyBarCtrlC(choice: CtrlCKey) {
+        prefs.edit().putString(KEY_KEY_BAR_CTRL_C, choice.pref).apply()
+    }
+
     fun keyboardDoubleTap(): Boolean = prefs.getBoolean(KEY_KEYBOARD_DOUBLE_TAP, false)
 
     fun setKeyboardDoubleTap(enabled: Boolean) {
@@ -326,6 +334,7 @@ class HostStore(context: Context) {
         private const val KEY_AUTOCORRECT = "autocorrect"
         private const val KEY_KEY_BAR_SHIFT = "keybar_shift"
         private const val KEY_KEY_BAR_ALT = "keybar_alt"
+        private const val KEY_KEY_BAR_CTRL_C = "keybar_ctrl_c"
         private const val KEY_KEYBOARD_DOUBLE_TAP = "keyboard_double_tap"
         private const val KEY_TAILSCALE_MODE = "tailscale_mode"
         private const val KEY_TAILSCALE_ENABLED = "tailscale_enabled"

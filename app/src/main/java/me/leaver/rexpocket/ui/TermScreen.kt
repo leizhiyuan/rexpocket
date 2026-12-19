@@ -89,6 +89,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlin.math.roundToInt
 import me.leaver.rexpocket.R
 import me.leaver.rexpocket.core.BlockInfo
+import me.leaver.rexpocket.core.CtrlCKey
 import me.leaver.rexpocket.core.DeskKey
 import me.leaver.rexpocket.core.KeyModifiers
 import me.leaver.rexpocket.core.KeyPress
@@ -212,6 +213,7 @@ internal fun TermScreen(
     keyboardDoubleTap: Boolean = false,
     keyBarShift: Boolean = false,
     keyBarAlt: Boolean = false,
+    keyBarCtrlC: CtrlCKey = CtrlCKey.Tap,
     /** True when this pane shares the window with the list, which is then the way back. */
     embedded: Boolean = false,
     /** Display label of the host this terminal belongs to, shown in the session grid switcher. */
@@ -583,6 +585,7 @@ internal fun TermScreen(
                             onDeskKey = { pressDesk(it) },
                             showShift = keyBarShift,
                             showAlt = keyBarAlt,
+                            ctrlC = keyBarCtrlC,
                             onNewLine = { press(KeyPress("enter", 0), "shift") },
                             onPaste = { pasteClipboard() },
                             onAttach = { filePicker.launch("*/*") },

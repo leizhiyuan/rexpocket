@@ -142,6 +142,25 @@ const val META_SHIFT_ON = 0x1
 const val META_ALT_ON = 0x2
 const val META_CTRL_ON = 0x1000
 
+/**
+ * How the C-c key behaves: a tap sends it, as it always has; it needs a hold unless the program
+ * is working or waiting, so a stray tap cannot wipe a half-written prompt; or it is not on the bar
+ * at all, and Ctrl then `c` sends it.
+ */
+enum class CtrlCKey(val pref: String) {
+    Tap("tap"), Hold("hold"), Hidden("hidden");
+
+    /** The next choice, in the order the settings row steps through them. */
+    fun next(): CtrlCKey = entries[(ordinal + 1) % entries.size]
+
+    /** True when a plain tap sends C-c; otherwise the tap only says to hold it. */
+    fun tapSends(busy: Boolean): Boolean = this == Tap || busy
+
+    companion object {
+        fun fromPref(value: String?): CtrlCKey = entries.firstOrNull { it.pref == value } ?: Tap
+    }
+}
+
 /** True for an http or https link with a host: the only kind the app hands to a browser. */
 fun isWebLink(url: String): Boolean {
     val uri = runCatching { URI(url.trim()) }.getOrNull() ?: return false

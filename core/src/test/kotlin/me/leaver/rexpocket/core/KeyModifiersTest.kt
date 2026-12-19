@@ -1,7 +1,9 @@
 package me.leaver.rexpocket.core
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class KeyModifiersTest {
@@ -182,6 +184,30 @@ class KeyModifiersTest {
             assertEquals("F${i + 1}", key.name)
             assertEquals(131 + i, key.keyCode)
         }
+    }
+
+    @Test
+    fun ctrlCKeyStepsThroughItsChoicesAndDefaultsToATap() {
+        assertEquals(CtrlCKey.Tap, CtrlCKey.fromPref(null))
+        assertEquals(CtrlCKey.Tap, CtrlCKey.fromPref("nonsense"))
+        for (choice in CtrlCKey.entries) assertEquals(choice, CtrlCKey.fromPref(choice.pref))
+        assertEquals(CtrlCKey.Hold, CtrlCKey.Tap.next())
+        assertEquals(CtrlCKey.Hidden, CtrlCKey.Hold.next())
+        assertEquals(CtrlCKey.Tap, CtrlCKey.Hidden.next())
+    }
+
+    @Test
+    fun ctrlCKeyReadsTheValuesStoredUnderItsPreference() {
+        assertEquals(CtrlCKey.Tap, CtrlCKey.fromPref("tap"))
+        assertEquals(CtrlCKey.Hold, CtrlCKey.fromPref("hold"))
+        assertEquals(CtrlCKey.Hidden, CtrlCKey.fromPref("hidden"))
+    }
+
+    @Test
+    fun aHeldCtrlCKeyStillStopsABusyProgramWithATap() {
+        assertTrue(CtrlCKey.Tap.tapSends(busy = false))
+        assertFalse(CtrlCKey.Hold.tapSends(busy = false))
+        assertTrue(CtrlCKey.Hold.tapSends(busy = true))
     }
 
     @Test

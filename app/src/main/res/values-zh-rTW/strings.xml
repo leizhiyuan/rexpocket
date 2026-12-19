@@ -358,4 +358,8 @@
     <string name="key_page_down">PgDn</string>
     <string name="key_insert">Ins</string>
     <string name="key_delete">Del</string>
+    <string name="keybar_ctrl_c">C-c 鍵</string>
+    <string name="keybar_ctrl_c_tap">輕觸即傳送</string>
+    <string name="keybar_ctrl_c_hold">閒置時需長按</string>
+    <string name="key_ctrl_c_hold_hint">長按 C-c 傳送，或先按 Ctrl 再按 c</string>
 </resources>

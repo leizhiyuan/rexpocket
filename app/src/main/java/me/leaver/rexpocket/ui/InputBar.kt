@@ -58,6 +58,7 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalViewConfiguration
@@ -83,6 +84,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import me.leaver.rexpocket.R
+import me.leaver.rexpocket.core.CtrlCKey
 import me.leaver.rexpocket.core.DeskKey
 import me.leaver.rexpocket.core.KeyModifiers
 import me.leaver.rexpocket.core.KeyPress
@@ -100,9 +102,11 @@ import kotlin.math.abs
  *
  * The pill starts with what an agent asks for most: back out, interrupt, complete, accept, `ctrl`.
  * Paste, the paperclip and a slash for pi's command menu follow off the edge. C-c is red while the
- * program works or waits. `ctrl` applies to the next key, from this row or from the phone keyboard;
- * a quick second tap keeps it on, and holding it opens the other control chords. Return held is
- * shift-Return: a new line in an agent's prompt.
+ * program works or waits; Settings can make it wait for a hold while the program is idle, where a
+ * stray tap would wipe a half-written prompt, or take it off the bar, leaving Ctrl then `c`. `ctrl`
+ * applies to the next key, from this row or from the phone keyboard; a quick second tap keeps it on,
+ * and holding it opens the other control chords. Return held is shift-Return: a new line in an
+ * agent's prompt.
  *
  * Fn pins a panel of the rest of a desk keyboard - Home, End, the page keys, Insert, Delete and
  * F1 to F12 - and the symbols a phone keyboard keeps a page away, above the bar. The modifiers held
@@ -133,8 +137,11 @@ internal fun KeyBar(
     onKeyboard: () -> Unit,
     showShift: Boolean = false,
     showAlt: Boolean = false,
+    ctrlC: CtrlCKey = CtrlCKey.Tap,
 ) {
     val haptics = LocalHapticFeedback.current
+    val context = LocalContext.current
+    val holdHint = stringResource(R.string.key_ctrl_c_hold_hint)
     val scroll = rememberScrollState()
     val pill = RoundedCornerShape(50)
     Row(
@@ -173,9 +180,25 @@ internal fun KeyBar(
                 CtrlKey(mods[Mod.Ctrl], key, onTap = { onMod(Mod.Ctrl) }) { letter ->
                     onKey(KeyPress("key_$letter", letter.code, text = letter.toString()), "ctrl")
                 }
-                // Always named for the chord it sends; red says the program would take it as a stop.
-                Key(stringResource(R.string.key_ctrl_c), key, color = if (busy) Colors.danger else Colors.ink) {
-                    onKey(KeyPress("key_c", 'c'.code, text = "c"), "ctrl")
+                if (ctrlC != CtrlCKey.Hidden) {
+                    // Always named for the chord it sends; red says the program would take it as a stop.
+                    val interrupt = { onKey(KeyPress("key_c", 'c'.code, text = "c"), "ctrl") }
+                    Key(
+                        stringResource(R.string.key_ctrl_c),
+                        key,
+                        color = if (busy) Colors.danger else Colors.ink,
+                        onLongClick = if (ctrlC == CtrlCKey.Hold) {
+                            {
+                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                interrupt()
+                            }
+                        } else {
+                            null
+                        },
+                    ) {
+                        // Held unless the program is busy: then a tap is still the quick stop.
+                        if (ctrlC.tapSends(busy)) interrupt() else toast(context, holdHint)
+                    }
                 }
                 for (mod in listOfNotNull(if (showAlt) Mod.Alt else null, if (showShift) Mod.Shift else null)) {
                     val isShift = mod == Mod.Shift
@@ -688,7 +711,8 @@ private fun StickFace(direction: String?, knob: Offset, deadZone: Float) {
 /**
  * The control chords a shell and an agent use, behind a held `ctrl`: end of input, suspend, history
  * search, clear, line start and end, delete a word, delete to the line start, and a newline.
- * Interrupt is not here: C-c has a key of its own in the row.
+ * Interrupt is not here: C-c has a key of its own in the row, and with that key turned off in
+ * Settings, a tap on `ctrl` and then `c` from the phone keyboard sends it.
  */
 internal val CTRL_CHORDS = listOf('d', 'z', 'r', 'l', 'a', 'e', 'w', 'u', 'j')
 

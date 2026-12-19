@@ -362,4 +362,8 @@
     <string name="key_page_down">PgDn</string>
     <string name="key_insert">Ins</string>
     <string name="key_delete">Del</string>
+    <string name="keybar_ctrl_c">C-c key</string>
+    <string name="keybar_ctrl_c_tap">Tap to send</string>
+    <string name="keybar_ctrl_c_hold">Hold unless busy</string>
+    <string name="key_ctrl_c_hold_hint">Hold C-c to send it, or use Ctrl then c</string>
 </resources>
