@@ -54,7 +54,7 @@ internal object GhosttyVt {
 
     /**
      * The ANSI colours a program names by number, as ARGB whose alpha is ignored: up to 16, with the
-     * library's own left in place for the rest of the 256-colour palette.
+     * library's built-in defaults for the remaining entries. An empty array resets the default palette.
      */
     @JvmStatic external fun nativeSetPalette(handle: Long, argb: IntArray): Int
 

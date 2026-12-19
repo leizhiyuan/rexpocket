@@ -90,7 +90,8 @@ int rp_write(RpTerminal *t, const uint8_t *bytes, size_t len, size_t *consumed,
              const RpWriteCallbacks *callbacks, void *userdata);
 int rp_resize(RpTerminal *t, uint16_t cols, uint16_t rows, uint32_t cw, uint32_t ch);
 int rp_color(RpTerminal *t, int which, const uint8_t *rgb);
-// count <= 16 RGB triples for the first palette entries; the rest keep the library's defaults.
+// count <= 16 RGB triples for the first palette entries; the rest keep the library's built-in
+// defaults. Passing NULL or count == 0 resets the whole default palette.
 int rp_palette(RpTerminal *t, const uint8_t *rgb, size_t count);
 void rp_scroll(RpTerminal *t, int32_t lines, int bottom);
 int rp_wheel(RpTerminal *t, int down, int col, int row, uint32_t cw, uint32_t ch, uint8_t *out, size_t capacity, size_t *len);

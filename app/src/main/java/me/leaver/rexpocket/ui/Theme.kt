@@ -530,6 +530,6 @@ internal fun terminalTheme(): TerminalTheme {
         background = c.background.toArgb(),
         cursor = c.cursor.toArgb(),
         selection = c.selection.toArgb(),
-        palette = c.palette.map { it.toArgb() }.toIntArray(),
+        palette = c.palette.map { it.toArgb() },
     )
 }

@@ -399,13 +399,14 @@ int rp_color(RpTerminal *t, int which, const uint8_t *rgb) {
 
 // The first `count` entries of the 256-colour palette, so the ones a program names by number
 // (0-15 for the ANSI colours) come out in the colours the app's theme asks for. The rest keep the
-// library's own, read back from the terminal before the sixteen are replaced. A NULL rgb resets the
-// whole palette.
+// library's built-in defaults; resetting first ensures prior custom or snapshot defaults do not
+// leak into unmentioned slots while preserving OSC 4 overrides. NULL or count == 0 resets all 256.
 int rp_palette(RpTerminal *t, const uint8_t *rgb, size_t count) {
-  if (count > 16) return GHOSTTY_INVALID_VALUE;
-  if (!rgb) return ghostty_terminal_set(t->terminal, GHOSTTY_TERMINAL_OPT_COLOR_PALETTE, NULL);
+  if (count > 16 || (count > 0 && !rgb)) return GHOSTTY_INVALID_VALUE;
+  int r = ghostty_terminal_set(t->terminal, GHOSTTY_TERMINAL_OPT_COLOR_PALETTE, NULL);
+  if (r != 0 || count == 0) return r;
   GhosttyColorRgb palette[256];
-  int r = ghostty_terminal_get(t->terminal, GHOSTTY_TERMINAL_DATA_COLOR_PALETTE_DEFAULT, palette);
+  r = ghostty_terminal_get(t->terminal, GHOSTTY_TERMINAL_DATA_COLOR_PALETTE_DEFAULT, palette);
   if (r != 0) return r;
   for (size_t i = 0; i < count; i++) {
     palette[i].r = rgb[i * 3];
