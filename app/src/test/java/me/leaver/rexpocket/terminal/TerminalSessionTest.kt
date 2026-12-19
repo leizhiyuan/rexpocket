@@ -70,12 +70,78 @@ class TerminalSessionTest {
         session.theme = TerminalTheme(
             0xFF111111.toInt(), 0xFF000000.toInt(), 0xFF0000FF.toInt(), 0xFFCCCCCC.toInt(),
             // Slot 1 only: the bright red a program names as 91 keeps the library's own.
-            intArrayOf(0xFF1E1E2E.toInt(), 0xFFF38BA8.toInt()),
+            listOf(0xFF1E1E2E.toInt(), 0xFFF38BA8.toInt()),
         )
         val frame = session.frameOf()
 
         assertEquals(0xFFF38BA8.toInt(), frame.fg[frame.index(1, 0)])
         assertNotEquals(0xFFF38BA8.toInt(), frame.fg[frame.index(2, 0)])
+    }
+
+    @Test
+    fun switchingToAnEmptyPaletteThemeResetsAnsiSlotsToLibraryDefaultsAndPreservesOsc4Overrides() {
+        // Slot 1 uses default palette; slot 3 is explicitly overridden by the program via OSC 4.
+        val session = terminal(10, 1, "\u001b]4;3;rgb:11/22/33\u0007\u001b[31mr\u001b[32mg\u001b[33my")
+        val initial = session.frameOf()
+        val defaultRed = initial.fg[initial.index(0, 0)]
+        val defaultGreen = initial.fg[initial.index(1, 0)]
+        assertEquals(0xFF112233.toInt(), initial.fg[initial.index(2, 0)])
+
+        session.theme = TerminalTheme(
+            0xFFCDD6F4.toInt(), 0xFF1E1E2E.toInt(), 0xFFCDD6F4.toInt(), 0xFF45475A.toInt(),
+            listOf(0xFF1E1E2E.toInt(), 0xFFF38BA8.toInt(), 0xFFA6E3A1.toInt(), 0xFFF9E2AF.toInt()),
+        )
+        val custom = session.frameOf()
+        assertEquals(0xFFF38BA8.toInt(), custom.fg[custom.index(0, 0)])
+        assertEquals(0xFFA6E3A1.toInt(), custom.fg[custom.index(1, 0)])
+        assertEquals(0xFF112233.toInt(), custom.fg[custom.index(2, 0)])
+
+        // Switching to a theme without a custom palette restores libghostty's built-in slots
+        // without clobbering the program's OSC 4 override on slot 3.
+        session.theme = TerminalTheme(0xFF1C1C1E.toInt(), 0xFFFAF9F6.toInt(), 0xFF0A62E8.toInt(), 0xFFDCE7FB.toInt())
+        val reset = session.frameOf()
+        assertEquals(defaultRed, reset.fg[reset.index(0, 0)])
+        assertEquals(defaultGreen, reset.fg[reset.index(1, 0)])
+        assertEquals(0xFF112233.toInt(), reset.fg[reset.index(2, 0)])
+    }
+
+    @Test
+    fun aShorterPaletteResetsUnmentionedSlotsToLibraryDefaults() {
+        val session = terminal(10, 1, "\u001b[31mr\u001b[32mg")
+        val defaultGreen = session.frameOf().let { it.fg[it.index(1, 0)] }
+
+        session.theme = TerminalTheme(
+            0xFFCDD6F4.toInt(), 0xFF1E1E2E.toInt(), 0xFFCDD6F4.toInt(), 0xFF45475A.toInt(),
+            listOf(0xFF1E1E2E.toInt(), 0xFFF38BA8.toInt(), 0xFFA6E3A1.toInt()),
+        )
+        // Only slots 0..1 are named now; slot 2 must return to libghostty's built-in default, not stay 0xFFA6E3A1.
+        session.theme = TerminalTheme(
+            0xFFCDD6F4.toInt(), 0xFF1E1E2E.toInt(), 0xFFCDD6F4.toInt(), 0xFF45475A.toInt(),
+            listOf(0xFF1E1E2E.toInt(), 0xFF123456.toInt()),
+        )
+        val frame = session.frameOf()
+        assertEquals(0xFF123456.toInt(), frame.fg[frame.index(0, 0)])
+        assertEquals(defaultGreen, frame.fg[frame.index(1, 0)])
+    }
+
+    @Test
+    fun terminalThemeComparesByValueAndRejectsOversizedPalettes() {
+        val emptyA = TerminalTheme(1, 2, 3, 4)
+        val emptyB = TerminalTheme(1, 2, 3, 4)
+        assertEquals(emptyA, emptyB)
+        assertEquals(emptyA.hashCode(), emptyB.hashCode())
+
+        val customA = TerminalTheme(1, 2, 3, 4, listOf(0xFF111111.toInt(), 0xFF222222.toInt()))
+        val customB = TerminalTheme(1, 2, 3, 4, listOf(0xFF111111.toInt(), 0xFF222222.toInt()))
+        assertEquals(customA, customB)
+        assertEquals(customA.hashCode(), customB.hashCode())
+
+        try {
+            TerminalTheme(1, 2, 3, 4, List(TerminalTheme.MAX_PALETTE_COLORS + 1) { 0 })
+            throw AssertionError("expected IllegalArgumentException for oversized palette")
+        } catch (_: IllegalArgumentException) {
+            // expected
+        }
     }
 
     @Test
