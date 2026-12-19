@@ -14,11 +14,15 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
 import me.leaver.rexpocket.BuildConfig
+import me.leaver.rexpocket.core.ApkIdentity
+import me.leaver.rexpocket.core.ApkVerdict
 import me.leaver.rexpocket.core.AppRelease
 import me.leaver.rexpocket.core.AppVersion
+import me.leaver.rexpocket.core.ForkRelease
 import me.leaver.rexpocket.core.UpdateApk
 import me.leaver.rexpocket.core.UpdateChannel
 import me.leaver.rexpocket.core.defaultChannel
+import me.leaver.rexpocket.core.judgeUpdateApk
 import me.leaver.rexpocket.core.newestFor
 import me.leaver.rexpocket.diagnostics.Diagnostics
 import me.leaver.rexpocket.net.addon.isUpdateAsset
@@ -59,6 +63,9 @@ enum class UpdateFailure {
 
     /** The APK was not the size or the SHA-256 the feed gave. */
     Checksum,
+
+    /** The APK is not the fork's: another package, another signer than the permanent key, or not newer. */
+    Signer,
     Other,
 }
 
@@ -68,10 +75,14 @@ internal class HttpStatusException(val code: Int, what: String) : IOException("$
 /** The download is not the file the feed describes. */
 internal class ChecksumException(message: String) : IOException(message)
 
+/** The download is whole but is not an APK this app may install: see [judgeUpdateApk]. */
+internal class SignerException(message: String) : IOException(message)
+
 /** What [e] means for the person: no network, GitHub's limit, a bad download, or something else. */
 internal fun updateFailure(e: IOException): UpdateFailure = when (e) {
     is HttpStatusException -> if (e.code == 403 || e.code == 429) UpdateFailure.RateLimited else UpdateFailure.Other
     is ChecksumException -> UpdateFailure.Checksum
+    is SignerException -> UpdateFailure.Signer
     is java.net.UnknownHostException, is java.net.SocketException, is java.net.SocketTimeoutException,
     is javax.net.ssl.SSLException,
     -> UpdateFailure.Offline
@@ -97,14 +108,36 @@ enum class InstallResult {
  * takes the newest one published, pre-releases included. A build that has never chosen follows what
  * it came from - an alpha keeps the previews, a finished build the finished ones. A check only says
  * what is published - once a day when the app starts, and whenever the settings row is tapped.
- * Nothing is downloaded until it is asked for, and the APK is then checked against the size and the
- * SHA-256 the feed gives before Android's installer is offered it.
+ * Nothing is downloaded until it is asked for. The APK is then checked against the size and the
+ * SHA-256 the feed gives, and Android is asked who signed it: only an APK of this package, signed by
+ * exactly the fork's permanent key (and by the installed copy's key) and carrying a higher
+ * versionCode is ever handed to Android's installer. Anything else is deleted and reported as a
+ * signer problem, so the person is never offered an update the phone would refuse. The feed is the
+ * fork's own ([ForkRelease.FEED]); see docs/design/signing.md for how CI publishes to it.
  */
-class Updater(context: Context) {
+class Updater internal constructor(
+    context: Context,
+    private val feed: String,
+    private val runningName: String,
+    private val runningCode: Long,
+    private val pinnedSigner: String,
+    private val inspect: (File) -> ApkIdentity?,
+    private val installedSigner: () -> List<String>?,
+) {
+    constructor(context: Context) : this(
+        context,
+        ForkRelease.FEED,
+        BuildConfig.VERSION_NAME,
+        BuildConfig.VERSION_CODE.toLong(),
+        ForkRelease.SIGNER_SHA256,
+        { readApkIdentity(context.applicationContext.packageManager, it) },
+        { installedSigners(context.applicationContext.packageManager, context.applicationContext.packageName) },
+    )
+
     private val app = context.applicationContext
     private val prefs = app.getSharedPreferences("rexpocket", Context.MODE_PRIVATE)
     private val dir = File(app.cacheDir, "updates")
-    private val current: AppVersion? = AppVersion.parse(BuildConfig.VERSION_NAME)
+    private val current: AppVersion? = AppVersion.parse(runningName)
     // Built at the first check or download, on its IO thread: the process's first OkHttpClient sets
     // up TLS, which the view model's constructor on the main thread should not wait for.
     private val client by lazy {
@@ -145,7 +178,7 @@ class Updater(context: Context) {
     suspend fun check(force: Boolean = false) = withContext(Dispatchers.IO) {
         val running = current
         if (running == null) {
-            Diagnostics.event(TAG, "running version is not a version: ${BuildConfig.VERSION_NAME}")
+            Diagnostics.event(TAG, "running version is not a version: $runningName")
             _state.value = UpdateState.Failed("unreadable version")
             return@withContext
         }
@@ -158,9 +191,10 @@ class Updater(context: Context) {
 
         _state.value = UpdateState.Checking
         val release = try {
-            val feed = get(FEED)
-            if (!feed.isSuccessful) throw HttpStatusException(feed.code, "releases")
-            AppRelease.parseFeed(feed.body?.string().orEmpty(), ::isUpdateAsset).newestFor(running, _channel.value)
+            get(feed).use { answer ->
+                if (!answer.isSuccessful) throw HttpStatusException(answer.code, "releases")
+                AppRelease.parseFeed(answer.body?.string().orEmpty(), ::isUpdateAsset).newestFor(running, _channel.value)
+            }
         } catch (e: IOException) {
             // Offline or GitHub is down: nothing to say while it is only the app starting up.
             Diagnostics.event(TAG, "check failed: ${e.javaClass.simpleName}: ${e.message}")
@@ -246,6 +280,12 @@ class Updater(context: Context) {
             }
             val file = File(dir, apk.name)
             if (!part.renameTo(file)) throw IOException("cannot keep the download")
+            // Only after the download is whole: who signed it, and is it an update Android will take.
+            val verdict = verdictFor(file)
+            if (verdict != ApkVerdict.Accepted) {
+                file.delete()
+                throw SignerException("${release.tag} refused: $verdict")
+            }
             Diagnostics.event(TAG, "downloaded ${release.tag} to ${file.name}")
             _state.value = UpdateState.Ready(release.tag, file)
         } catch (e: CancellationException) {
@@ -259,6 +299,12 @@ class Updater(context: Context) {
             Diagnostics.event(TAG, "download failed: ${e.javaClass.simpleName}: ${e.message}")
             _state.value = UpdateState.Failed(e.message ?: "download failed", updateFailure(e))
         }
+    }
+
+    /** Whether Android's reading of [file] says it is an update this app may install. */
+    private fun verdictFor(file: File): ApkVerdict {
+        val identity = inspect(file) ?: return ApkVerdict.WrongSigner
+        return judgeUpdateApk(identity, app.packageName, pinnedSigner, installedSigner(), runningCode)
     }
 
     private fun get(url: String): okhttp3.Response =
@@ -290,7 +336,6 @@ class Updater(context: Context) {
         const val TAG = "Update"
         const val APK_MIME = "application/vnd.android.package-archive"
         const val USER_AGENT = "RexPocket"
-        const val FEED = "https://api.github.com/repos/leizhiyuan/rexpocket/releases?per_page=10"
         const val KEY_CHECKED_AT = "update.checkedAt"
         const val KEY_UP_TO_DATE_AT = "update.upToDateAt"
         const val KEY_CHANNEL = "update.channel"

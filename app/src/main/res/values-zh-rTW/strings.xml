@@ -392,6 +392,7 @@
     <string name="update_failed_offline">沒有網路。輕觸以重試</string>
     <string name="update_failed_rate_limited">GitHub 暫時限制了請求。輕觸以重試</string>
     <string name="update_failed_checksum">下載的檔案校驗不符。輕觸以重試</string>
+    <string name="update_failed_signer">更新檔不是以 RexPocket 的金鑰簽署的，已捨棄。輕觸以重試</string>
     <string name="update_available_title">RexPocket %1$s 已推出</string>
     <string name="update_available_body">這個版本已發布在 GitHub 上。下載不會安裝任何東西：APK 會先經過校驗，Android 在取代任何內容前還會再詢問一次。</string>
     <string name="update_download">下載</string>

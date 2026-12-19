@@ -22,8 +22,11 @@ fun requiredSigningSetting(name: String): String =
 // The add-on carries RexPocket's version, so a release's add-on and app match by name and the app
 // can tell an add-on older than itself (docs/design/tailnet-backends.md, "Versions").
 val appBuild = rootProject.file("app/build.gradle.kts").readText()
-val appVersionName = Regex("""versionName = "([^"]+)"""").find(appBuild)?.groupValues?.get(1) ?: "0"
-val appVersionCode = Regex("""versionCode = (\d+)""").find(appBuild)?.groupValues?.get(1)?.toInt() ?: 1
+val baseVersionName = Regex("""val baseVersionName = "([^"]+)"""").find(appBuild)?.groupValues?.get(1) ?: "0"
+val baseVersionCode = Regex("""val baseVersionCode = (\d+)""").find(appBuild)?.groupValues?.get(1)?.toInt() ?: 1
+// CI's overrides, the same ones the app takes, so a release's add-on and app carry one version.
+val appVersionName = (findProperty("rexpocket.versionName") as String?) ?: baseVersionName
+val appVersionCode = (findProperty("rexpocket.versionCode") as String?)?.toInt() ?: baseVersionCode
 
 // What the add-on speaks (NetbirdAddon.VERSION and REVISION). Only the device tests set these, to
 // build an add-on of an older revision or another version and check how RexPocket meets it.

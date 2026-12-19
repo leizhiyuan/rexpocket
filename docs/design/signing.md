@@ -64,9 +64,78 @@ mismatch must stop publication: never generate a replacement key, restore a sign
 Actions cache, or fall back to a runner's debug key. Ordinary local debug builds without that
 property retain the machine's normal debug signing; they are not the published fork signer.
 
-The in-app updater currently reads the upstream `leizhiyuan` GitHub release feed. A fork CI APK
-in `rexpocket-apks` is **not auto-discovered** there. Download the fork artifact explicitly; an
-upstream update signed by another key cannot update this fork installation.
+## How updates flow
+
+The in-app updater reads **this fork's** GitHub releases, `bauchdj/rexpocket`
+(`ForkRelease.FEED`, newest 30). It no longer reads upstream's feed, whose APKs are signed with
+another key and could never install over the fork.
+
+### What CI publishes
+
+The `release` job of the [android-apk workflow](../../.github/workflows/android-apk.yml) runs only
+after the `apk` job is green, and only for the working branch or a version tag. It is the one job
+with `contents: write`; the `apk` job and the rest of the workflow keep `contents: read`. The
+release job holds no signing secrets: it downloads the very `rexpocket-apks` artifact the `apk` job
+built, re-checks with `apksigner verify --print-certs` that `rexpocket.apk`,
+`rexpocket-netbird.apk` and `rexpocket-netbird-addon.apk` have exactly the permanent signer
+(`d98c73b2…55c5bb`), and attaches those three files to a release. The debug APK is never
+published, so a debuggable build cannot appear in the feed. The release is created as a draft and
+published after every asset is attached, so the updater never sees it half uploaded.
+
+| Trigger | Release | Channel | `versionName` | `versionCode` |
+| --- | --- | --- | --- | --- |
+| green push (or dispatch) on `ccr-30ee0e05-w78lcg` | pre-release `v<base>-preview.<run>` | Preview | `<base>-preview.<run>` | `1000 + run` |
+| pushed tag `v<major>.<minor>.<patch>` | finished release `v<base>`, marked latest | Stable and Preview | `<base>` | `1000 + run` |
+
+`<base>` is `baseVersionName` in `app/build.gradle.kts`; `<run>` is the workflow's run number,
+which only ever grows (a re-run of the same run reuses it, and a rerun of an already published tag
+is refused: a release's APK is never replaced). The `versionCode` of every CI build is
+`1000 + run`, always above upstream's own codes (57 at upstream 0.3.9, the fork's local default 28)
+and never reset by history rewrites or a rebase onto upstream, which a commit count would be.
+Local builds without CI's `-Prexpocket.versionCode` keep `baseVersionCode` (28); they are signed
+with a machine key anyway and are not meant to update over a CI build.
+
+The updater orders by `versionName`, Android by `versionCode`. Both rise together within a base.
+A finished `v<base>` ranks above every `<base>-preview.N`, so after tagging a release **raise
+`baseVersionName`** (CI refuses a preview build while `v<base>` already exists, with that message).
+A stable tag must equal `v` + `baseVersionName`, or the run fails before building. To cut a release:
+commit the base, push the commit, `git tag v0.1.4 && git push origin v0.1.4`, then raise the base
+to the next version. The tag build rebuilds the commit (new run, new `versionCode`) rather than
+promoting a preview, and goes through the same signer checks.
+
+Only the ten newest `v*-preview.N` pre-releases are kept; older ones and their tags are deleted
+so a finished release always stays inside the feed's page. Finished releases are never deleted.
+
+### What the app does with it
+
+- **Channel.** Settings → Updates has the channel row. *Stable* is offered finished releases only;
+  *Preview* is offered the newest release by version, pre-releases included. A build that never
+  chose follows what it is: `0.1.4-preview.N` starts on Preview, `0.1.4` on Stable. Only newer
+  versions are offered; switching to Stable never offers an older build.
+- **Asset.** The default build takes `rexpocket.apk` (never `-debug`, `-netbird`, or the add-on);
+  the embedded-Netbird build takes `rexpocket-netbird.apk`. The Netbird add-on updates from the same
+  release by exact name.
+- **Verification.** After the download matches the feed's size and SHA-256, the updater asks
+  Android to read the APK (`PackageManager.getPackageArchiveInfo` with signing certificates, which
+  verifies the signature block) and accepts it only if its package is RexPocket's, it carries
+  **exactly one** signing certificate equal to the permanent signer, the installed copy has that same
+  signer, and its `versionCode` is higher than the running app's. Otherwise the file is deleted, the
+  row says "The update is not signed with RexPocket's key, so it was discarded", and the installer
+  is never opened (`UpdateFailure.Signer`). The add-on download gets the same package and signer
+  check. The signer cannot be read before the download, so the *offer* ("v… is available") rests
+  on the feed; what is offered for **installation** is only ever a verified file.
+- **Checks.** Once a day at start, and whenever the row is tapped.
+
+### One reinstall, then in place
+
+The phone's current app has the lost cache key, so one uninstall/reinstall is needed (see above and
+[settings-backup.md](settings-backup.md)): export settings, uninstall, install `rexpocket.apk` from
+the newest release at <https://github.com/bauchdj/rexpocket/releases> (the Netbird add-on too if
+used), import. From then on every release is signed with the same key and the app updates itself in
+place.
+
+The updater's tests are `ForkUpdateTest` (core: the fork's feed shape, channels, version order, signer
+verdicts) and `UpdaterTest` (app: the updater against a fake feed, wrong signer refused).
 
 ## Private custody and encrypted backup
 

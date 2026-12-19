@@ -283,11 +283,18 @@ machine and `REX_SSH_KEY` or `REX_SSH_PASSWORD` gives a credential; `REX_SSH_POR
 ### Releasing
 
 The app updates itself from its GitHub releases, and Android only installs an update signed by the
-same key as the installed app. So **every release is signed with one key, whatever computer builds
-it**; a release signed with another key cannot be installed over the last, only after uninstalling,
-which erases the app's hosts and tailnet login.
+same key as the installed app. In this fork CI does the releasing: every green `android-apk` run on the
+working branch publishes a pre-release `v<base>-preview.<run>`, and pushing a tag `v<major>.<minor>.<patch>`
+(equal to `baseVersionName` in `app/build.gradle.kts`) publishes a finished release, both signed with the
+fork's permanent key, from the repository's signing secrets. Raise `baseVersionName` after tagging. The
+updater reads `bauchdj/rexpocket`'s releases. The details, the version scheme and what the updater
+verifies before installing are in [docs/design/signing.md](docs/design/signing.md#how-updates-flow).
+Never publish by hand an APK signed with another key: the updater refuses it, and a phone cannot install
+it over the last without uninstalling, which erases the app's hosts and tailnet login.
 
-1. Tell Gradle where the release key is, in the untracked `local.properties` (or as Gradle properties or
+To build a release APK on your own computer (for testing, not for publishing):
+
+1. Tell Gradle where a release key is, in the untracked `local.properties` (or as Gradle properties or
    environment variables). A relative path is from the project root:
    ```properties
    REXPOCKET_KEYSTORE=release.keystore
@@ -295,15 +302,9 @@ which erases the app's hosts and tailnet login.
    REXPOCKET_KEY_ALIAS=...
    REXPOCKET_KEY_PASSWORD=...
    ```
-2. Raise `versionCode` and `versionName` in `app/build.gradle.kts`, and commit it as
-   `build: release <version>`.
-3. `./gradlew :app:assembleRelease`. The build stops if the key is not set; it never falls back to the
+2. `./gradlew :app:assembleRelease`. The build stops if the key is not set; it never falls back to the
    debug key. Check the result with `apksigner verify --print-certs app/build/outputs/apk/release/app-release.apk`.
    Keep `app/build/outputs/mapping/release/mapping.txt` with the release, to retrace its stack traces.
-4. Publish a GitHub release tagged `v<version>` with that one APK attached, named
-   `RexPocket-<version>.apk`. Mark it a pre-release for an alpha, beta or rc: an installed pre-release
-   follows pre-releases, an installed finished build only takes finished ones. Do not replace the APK of
-   a published release - a new fix is a new version.
 
 ## Acknowledgements
 

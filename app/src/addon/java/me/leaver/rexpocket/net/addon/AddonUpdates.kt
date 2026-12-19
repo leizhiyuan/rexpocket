@@ -15,9 +15,14 @@ import kotlinx.coroutines.launch
 import me.leaver.rexpocket.BuildConfig
 import me.leaver.rexpocket.core.AppRelease
 import me.leaver.rexpocket.core.AppVersion
+import me.leaver.rexpocket.core.ApkVerdict
+import me.leaver.rexpocket.core.ForkRelease
+import me.leaver.rexpocket.core.judgeUpdateApk
 import me.leaver.rexpocket.diagnostics.Diagnostics
 import me.leaver.rexpocket.net.LOG_TAG
 import me.leaver.rexpocket.netbird.api.NetbirdAddon
+import me.leaver.rexpocket.update.installedSigners
+import me.leaver.rexpocket.update.readApkIdentity
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
@@ -94,7 +99,7 @@ internal object AddonUpdates {
     }
 
     private fun run(app: Context): State {
-        val feed = get(FEED).use { response ->
+        val feed = get(ForkRelease.FEED).use { response ->
             if (!response.isSuccessful) throw IOException("releases answered HTTP ${response.code}")
             response.body?.string().orEmpty()
         }
@@ -143,6 +148,16 @@ internal object AddonUpdates {
         }
         val file = File(dir, apk.name)
         if (!part.renameTo(file)) throw IOException("cannot keep the download")
+        // Android's reading of who signed it, as for the app: only the fork's key, and the installed
+        // add-on's too, ever reaches the installer (the add-on has no version rule of its own).
+        val identity = readApkIdentity(app.packageManager, file)
+        val verdict = identity?.let {
+            judgeUpdateApk(it, NetbirdAddon.PACKAGE, ForkRelease.SIGNER_SHA256, installedSigners(app.packageManager, NetbirdAddon.PACKAGE), null)
+        } ?: ApkVerdict.WrongSigner
+        if (verdict != ApkVerdict.Accepted) {
+            file.delete()
+            throw IOException("the add-on APK was refused: $verdict")
+        }
         Diagnostics.event(LOG_TAG, "Netbird add-on update: ${release.tag} downloaded; installer opened")
         val uri = FileProvider.getUriForFile(app, "${app.packageName}.fileprovider", file)
         val install = Intent(Intent.ACTION_VIEW)
@@ -158,7 +173,4 @@ internal object AddonUpdates {
 
     private fun get(url: String): okhttp3.Response =
         client.newCall(Request.Builder().url(url).header("User-Agent", "RexPocket").build()).execute()
-
-    /** The releases feed the app's own updater reads. */
-    private const val FEED = "https://api.github.com/repos/leizhiyuan/rexpocket/releases?per_page=10"
 }

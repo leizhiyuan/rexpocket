@@ -21,6 +21,17 @@ fun requiredSigningSetting(name: String): String =
     signingSetting(name)?.takeIf { it.isNotBlank() }
         ?: throw GradleException("$name must be set with -Prexpocket.debugKeystore")
 
+// The version of the next finished release. CI builds previews of it (`<base>-preview.<run>`) and,
+// for a `v<base>` tag, the release itself; it passes -Prexpocket.versionName and
+// -Prexpocket.versionCode, which also reach :netbirdaddon. A local build uses the base as it is.
+// The versionCode only ever grows: CI uses 1000 + the workflow's run number, above upstream's own
+// codes. After tagging a release, raise the base name, or later previews would rank below it.
+// See docs/design/signing.md, "How updates flow".
+val baseVersionName = "0.1.4"
+val baseVersionCode = 28
+val releaseVersionName = (findProperty("rexpocket.versionName") as String?) ?: baseVersionName
+val releaseVersionCode = (findProperty("rexpocket.versionCode") as String?)?.toInt() ?: baseVersionCode
+
 android {
     namespace = "me.leaver.rexpocket"
     compileSdk = 36
@@ -30,8 +41,8 @@ android {
         applicationId = "me.leaver.rexpocket"
         minSdk = 26
         targetSdk = 35
-        versionCode = 28
-        versionName = "0.1.3"
+        versionCode = releaseVersionCode
+        versionName = releaseVersionName
 
         // The tailnet and Ghostty libraries are built for arm64 only, so the APK must not claim the other ABIs either.
         // The device tests on an x86_64 emulator build both libraries for x86_64 and pass

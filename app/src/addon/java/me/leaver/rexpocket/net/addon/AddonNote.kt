@@ -18,6 +18,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import me.leaver.rexpocket.BuildConfig
 import me.leaver.rexpocket.R
+import me.leaver.rexpocket.core.ForkRelease
 import me.leaver.rexpocket.core.TailnetBackend
 import me.leaver.rexpocket.netbird.api.NetbirdAddon
 import me.leaver.rexpocket.ui.Colors
@@ -28,11 +29,8 @@ import me.leaver.rexpocket.ui.TextStyles
 import me.leaver.rexpocket.ui.labelLeading
 import me.leaver.rexpocket.ui.openLink
 
-/**
- * Where the add-on's APK is published: the releases the app's updater reads, and each CI run's
- * rexpocket-debug-apks artifact, which carries it beside rexpocket.apk.
- */
-internal const val NETBIRD_ADDON_URL = "https://github.com/leizhiyuan/rexpocket/releases"
+/** Where the add-on's APK is published: the fork's GitHub releases, which the app's updater reads. */
+internal const val NETBIRD_ADDON_URL = ForkRelease.RELEASES_PAGE
 
 /** The tag of the add-on's Update row and button, for the screen tests. */
 internal const val ADDON_UPDATE_TAG = "netbird-addon-update"

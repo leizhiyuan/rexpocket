@@ -24,6 +24,7 @@ internal fun updateDetail(state: UpdateState): String? = when (state) {
             UpdateFailure.Offline -> R.string.update_failed_offline
             UpdateFailure.RateLimited -> R.string.update_failed_rate_limited
             UpdateFailure.Checksum -> R.string.update_failed_checksum
+            UpdateFailure.Signer -> R.string.update_failed_signer
             UpdateFailure.Other -> R.string.update_failed
         },
     )
