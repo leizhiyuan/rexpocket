@@ -26,6 +26,9 @@ class NetbirdBox(context: Context) : TailnetBox(context) {
 
     override val stateDirectory: File get() = File(context.filesDir, "netbird")
 
+    // The registration: the WireGuard private key and the peer's config. state.json is only DNS state.
+    override val identityFile: String get() = "config.json"
+
     // On Android Netbird has no network monitor ("not supported on mobile platforms", and off under
     // netstack): a control connection that failed on a blocked or changed network can stay down,
     // the node "Starting" with a management DeadlineExceeded. The control restarts it.

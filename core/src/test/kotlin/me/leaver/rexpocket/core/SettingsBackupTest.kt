@@ -348,6 +348,9 @@ class SettingsBackupTest {
         assertEquals(secret, credentialsFor(bare, all))
         assertNull(credentialsFor(signed, all))
         assertNull(credentialsFor(fresh, emptyMap()))
+        // A host whose key an earlier import made, for lack of the file's sealed keys: the file's own replaces it.
+        assertEquals(secret, credentialsFor(signed, all, replaceable = setOf("2")))
+        assertNull("another host's key is never replaced", credentialsFor(signed, all, replaceable = setOf("9")))
     }
 
     @Test

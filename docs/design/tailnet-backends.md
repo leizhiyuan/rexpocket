@@ -69,7 +69,9 @@ its node with `Netbird.startPrivate`, which opens no SOCKS5 proxy: nothing liste
 node), `stop`, `state` and `ping` (the JSON the Go library already reports, so `TailnetStage` and the
 status screens work unchanged), `dialError`, `dial(host, port, timeout)`, a listener for state
 changes, and `keepRunning`; since revision 2 (see "Versions" below) also `revision`,
-`startProfile(profile, …)` and `forgetProfile(profile)`, for accounts. A failure is an
+`startProfile(profile, …)` and `forgetProfile(profile)`, for accounts; since revision 3 also
+`exportIdentity(profile)` and `importIdentity(profile, config)`, for the settings backup's tailnet identity
+(below). A failure is an
 `IllegalStateException` with the node's own words, which Binder carries.
 
 **Dialing.** `dial` returns a `ParcelFileDescriptor`: one end of a Unix socket pair, whose other end
@@ -99,7 +101,19 @@ a close shuts the socket down first, which wakes a blocked read.
 | | Add-on of revision 1 (the first) | Add-on of revision 2 |
 | --- | --- | --- |
 | RexPocket of revision 1 (exact `VERSION == 1` check) | everything | everything: `version()` is still 1, and the new calls are never made |
-| This RexPocket | the first account only: Accounts are hidden, a second account's start fails with "too old for a second account", and the page and the Tailnet dialog offer Update the add-on | everything |
+| This RexPocket | the first account only: Accounts are hidden, a second account's start fails with "too old for a second account", and the page and the Tailnet dialog offer Update the add-on | accounts, but not the identity: the backup says "update the Netbird add-on" for it and exports setup info only, and the add-on is offered the update (revision 3 is this app's) |
+
+**Revision 3: the node's identity.** The add-on keeps its registration (`config.json`, with the
+WireGuard private key) in its own storage, which RexPocket cannot read, so the settings backup
+(settings-backup.md, "Tailnet identity") asks the add-on: `exportIdentity(profile)` returns the
+account's `config.json` text, or "" when there is none; `importIdentity(profile, config)` writes
+it for an account that has none and does not run (a running account, or one with a non-empty
+`config.json`, is refused with the add-on's words), atomically through a temporary file and a
+rename, and only for text that is a JSON-looking object with a `PrivateKey` and at most 32 KiB.
+Both calls check the caller's signature like every call; RexPocket binds the add-on for the call
+only (as it does for a removal), makes them only when the add-on's revision is 3 or more, and never
+logs the text. The embedded Netbird and Tailscale nodes keep the same files in their own account
+directories, which `TailnetBox.readIdentity`/`restoreIdentity` read and write the same way.
 
 The add-on now carries RexPocket's version name and code (read from `app/build.gradle.kts`), so a
 release's two APKs match by name, and an add-on is "older than RexPocket" when its revision is

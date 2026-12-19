@@ -233,6 +233,7 @@ class HostStore(context: Context, private val secrets: SecretBox = SecretBox()) 
         write(list().filter { it.id != id })
         if (prefs.contains(KEY_CONNECTED_HOSTS)) setConnectedHosts(connectedHosts() - id)
         prefs.edit().remove(lastKey(id)).remove(panesKey(id)).remove(sessionsKey(id)).remove(routeKey(id)).apply()
+        importKeyHosts().takeIf { id in it }?.let { setImportKeyHosts(it - id) }
     }
 
     /**
@@ -305,6 +306,30 @@ class HostStore(context: Context, private val secrets: SecretBox = SecretBox()) 
     }
 
     fun find(id: String): SavedHost? = list().firstOrNull { it.id == id }
+
+    /**
+     * The hosts a settings import gave a fresh key because the file's sealed keys were not
+     * unlocked, each with a SHA-256 of that key (never the key): the same file unlocked later may
+     * replace exactly these keys, and only while they are still the ones the import made.
+     */
+    fun importKeyHosts(): Map<String, String> {
+        val raw = prefs.getString(KEY_IMPORT_KEY_HOSTS, null) ?: return emptyMap()
+        val o = runCatching { JSONObject(raw) }.getOrNull() ?: return emptyMap()
+        return o.keys().asSequence().associateWith { o.optString(it) }.filterValues { it.isNotEmpty() }
+    }
+
+    fun setImportKeyHosts(hosts: Map<String, String>) {
+        val edit = prefs.edit()
+        if (hosts.isEmpty()) edit.remove(KEY_IMPORT_KEY_HOSTS) else edit.putString(KEY_IMPORT_KEY_HOSTS, JSONObject(hosts).toString())
+        edit.apply()
+    }
+
+    /** The ids of [importKeyHosts] whose key in [hosts] is still the one the import made. */
+    fun keysToRetry(hosts: List<SavedHost>): Set<String> {
+        val made = importKeyHosts()
+        if (made.isEmpty()) return emptySet()
+        return hosts.filter { h -> h.sshPrivateKey.isNotBlank() && made[h.id] == keyDigest(h.sshPrivateKey) }.mapTo(HashSet()) { it.id }
+    }
 
     /** The pane the phone last showed in [sessionId], so reopening the session goes back to it. */
     fun lastPane(hostId: String, sessionId: String): String? =
@@ -581,6 +606,11 @@ class HostStore(context: Context, private val secrets: SecretBox = SecretBox()) 
         private const val KEY_REOPEN_LAST_TAB = "reopen_last_tab"
         private const val KEY_LAST_HOST = "last_host"
         private const val KEY_CONNECTED_HOSTS = "connected_hosts"
+        private const val KEY_IMPORT_KEY_HOSTS = "import_key_hosts"
+
+        /** What is kept of a key to recognise it later: a SHA-256, so the record holds nothing to sign in with. */
+        fun keyDigest(privateKey: String): String =
+            java.security.MessageDigest.getInstance("SHA-256").digest(privateKey.toByteArray()).joinToString("") { "%02x".format(it) }
         private const val KEY_FONT = "font_scale"
         private const val KEY_ALERTS = "background_alerts"
         private const val KEY_ALERT_WAITING = "alerts.waiting"

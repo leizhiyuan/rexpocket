@@ -3,6 +3,7 @@ package me.leaver.rexpocket.net.addon
 import android.os.IBinder
 import android.os.ParcelFileDescriptor
 import android.os.RemoteException
+import me.leaver.rexpocket.core.IdentityGap
 import me.leaver.rexpocket.core.TailnetBackend
 import me.leaver.rexpocket.net.TailnetException
 import me.leaver.rexpocket.netbird.api.INetbirdNode
@@ -10,6 +11,7 @@ import me.leaver.rexpocket.netbird.api.INetbirdNodeListener
 import me.leaver.rexpocket.netbird.api.NetbirdAddon
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
@@ -28,6 +30,7 @@ class AddonClientTest {
         addonOlder = { addon, app -> "add-on $addon older than app $app" },
         addonNewer = { addon, app -> "add-on $addon newer than app $app" },
         accountsNeedUpdate = "update for accounts",
+        identityNeedsUpdate = "update for identity",
     )
 
     /**
@@ -76,6 +79,20 @@ class AddonClientTest {
             if (revision < 2) return
             call("forgetProfile $profile")
             refuseForget?.let { throw IllegalStateException(it) }
+        }
+        /** The registration the add-on keeps for each account: what exportIdentity gives and importIdentity writes. */
+        val registrations = mutableMapOf<String, String>()
+        var refuseImport: String? = null
+        override fun exportIdentity(profile: String): String {
+            if (revision < 3) return ""
+            call("exportIdentity $profile")
+            return registrations[profile].orEmpty()
+        }
+        override fun importIdentity(profile: String, config: String) {
+            if (revision < 3) return
+            call("importIdentity $profile")
+            refuseImport?.let { throw IllegalStateException(it) }
+            registrations[profile] = config
         }
         override fun asBinder(): IBinder? = null
     }
@@ -222,6 +239,57 @@ class AddonClientTest {
     }
 
     @Test
+    fun aNodesIdentityIsReadAndPutBackThroughTheAddonAndTheBindingLetGo() {
+        val node = FakeNode()
+        val link = FakeLink(node)
+        val client = client(link)
+        assertNull(client.identityGap())
+        assertNull("an account with no registration has no identity", client.exportIdentity("netbird-addon-work"))
+        client.importIdentity("netbird-addon-work", """{"PrivateKey":"k"}""")
+        assertEquals("""{"PrivateKey":"k"}""", client.exportIdentity("netbird-addon-work"))
+        assertEquals(
+            listOf("exportIdentity netbird-addon-work", "importIdentity netbird-addon-work", "exportIdentity netbird-addon-work"),
+            node.calls.filter { it.contains("Identity") },
+        )
+        assertEquals("bound for each call only", link.binds, link.unbinds)
+    }
+
+    @Test
+    fun anIdentityTheAddonRefusesToPutBackIsTheAddonsWords() {
+        val node = FakeNode().apply { refuseImport = "the account is running" }
+        val client = client(FakeLink(node))
+        try {
+            client.importIdentity("netbird-addon-work", "{}")
+            fail("the add-on refused it")
+        } catch (e: TailnetException) {
+            assertEquals("the account is running", e.message)
+        }
+        assertTrue(node.registrations.isEmpty())
+    }
+
+    @Test
+    fun anAddonOfRevisionTwoCannotHandItsIdentityOver() {
+        val node = FakeNode(revision = 2)
+        val link = FakeLink(node)
+        val client = client(link)
+        assertEquals(IdentityGap.AddonOld, client.identityGap())
+        try {
+            client.exportIdentity("netbird-addon-work")
+            fail("asked a revision 2 add-on for an identity")
+        } catch (e: TailnetException) {
+            assertEquals("update for identity", e.message)
+        }
+        assertTrue("no identity call reached it", node.calls.none { it.contains("Identity") })
+        assertEquals(link.binds, link.unbinds)
+    }
+
+    @Test
+    fun identityNeedsAnAddonThatIsThereAndOurs() {
+        assertEquals(IdentityGap.AddonMissing, client(FakeLink(FakeNode(), installed = false)).identityGap())
+        assertEquals(IdentityGap.AddonUntrusted, client(FakeLink(FakeNode(), trusted = false)).identityGap())
+    }
+
+    @Test
     fun anAddonSignedWithAnotherKeyIsNeverBound() {
         val link = FakeLink(FakeNode(), trusted = false)
         try {
@@ -237,6 +305,8 @@ class AddonClientTest {
     @Test
     fun anOlderAddonWantsUpdating() {
         assertTrue(AddonPackage(installed = true, versionName = "0.1.3", revision = 1).olderThan("0.1.3"))
+        // Revision 2 has accounts but not the node's identity: older, so the add-on is offered an update.
+        assertTrue(AddonPackage(installed = true, versionName = "0.1.3", revision = NetbirdAddon.REVISION_ACCOUNTS).olderThan("0.1.3"))
         assertTrue(AddonPackage(installed = true, versionName = "0.1.2", revision = NetbirdAddon.REVISION).olderThan("0.1.3"))
         assertFalse(AddonPackage(installed = true, versionName = "0.1.3", revision = NetbirdAddon.REVISION).olderThan("0.1.3"))
         assertFalse(AddonPackage(installed = true, versionName = "0.1.4", revision = NetbirdAddon.REVISION).olderThan("0.1.3"))

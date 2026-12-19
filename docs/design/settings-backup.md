@@ -7,6 +7,12 @@ for the same identity, and it would bring back SSH passwords and keys sealed by 
 did not travel, so they could not be opened. **Settings › Backup › Export and import settings** is
 the way to move a phone's setup instead: one file the person makes, keeps and opens on purpose.
 
+Two things about a tailnet do go in, and neither is a sign-in. Every export carries each tailnet
+account's **setup info** (its backend and name, the node's name, a Netbird management server), so
+a new phone's join flow is already filled in and asks only for a fresh setup key or sign-in.
+**Include tailnet identity** is opt-in and adds the node's identity itself, sealed like the SSH
+keys, for a reinstall of this app on this same phone ("Tailnet identity", below).
+
 ## What is in it
 
 | Part | From | Notes |
@@ -23,13 +29,12 @@ the way to move a phone's setup instead: one file the person makes, keeps and op
 | `home` | the Home | `filter` (`All`, `Activity`, `NeedsYou`, `Running`), `reopenLastTab`, `activityBySession` and `includeIdle` (the Activity view's arrangement and Include idle; optional, added without a new format: a file without them leaves the phone's as they are), `hostOrder`, `folded` and `unfolded` (host names) |
 | `hosts` | the saved hosts | a `rexpocket-hosts/1` list, below |
 | `quickReplies` | Settings › Quick replies | the replies and prompts in order, at most 20 of at most 2,000 characters; an import replaces the list |
-| `tailnets.accounts[]` | each tailnet account's page | `backend` (`tailscale`), `name`, `first` (the backend's first account, matched whatever its name), `use` (`open`, `needed`), `stopAfterMs` (60000, 300000, 900000, or null for Never), `keep` (`follow`, `always`, `off`), `notify`; optional, added without a new format |
+| `tailnets.accounts[]` | each tailnet account's page | `backend` (`tailscale`, `netbird`, `netbird-addon`), `name`, `first` (the backend's first account, matched whatever its name), `use` (`open`, `needed`), `stopAfterMs` (60000, 300000, 900000, or null for Never), `keep` (`follow`, `always`, `off`), `notify`, and `setup` (below); optional, added without a new format |
 | `tiles[]` | the Quick Settings tiles | `slot` (1 to 3) and either `host` (a host's name in this file) or `tailnet` (its backend); optional, added without a new format |
-| `secrets` | SSH passwords and keys | only with **Include SSH keys**, sealed |
+| `secrets` | SSH passwords and keys, tailnet node identities | only with **Include SSH keys** and/or **Include tailnet identity**, sealed |
 
-Never in it: the tailnet's state (joined, disconnected by hand), its node key, its login or setup
-key, the management server (a
-host names its tailnet account by the account's name only, below); the session and pane a host had
+Never in it in the clear: a tailnet's login or setup key, its node's keys (they go only sealed, with
+**Include tailnet identity**); the session and pane a host had
 open; seen marks; the update channel; the font files themselves (only the font's id). Session folds
 are left out: a session's id is the Rex's, so it means nothing on a phone that has not connected
 yet.
@@ -88,6 +93,17 @@ preview lists each account whose choices change ("Tailnet Tailscale · Work": ol
 account, no sign-in yet") and each tile that changes ("Quick Settings tile 3": free, then agents).
 A file without these parts changes none of them.
 
+**Setup info.** Each account's optional `setup` is `hostname` (the node's name in the admin
+console, at most 100 characters, no control characters), `managementUrl` (Netbird only: an http or
+https address with a host, at most 200 characters, nothing like a login in it; on Tailscale it is
+dropped) and `joined` (true on the one account the phone was joined to and using; two accounts
+cannot both be joined, which refuses the file). The app keeps one node name and one management
+server per backend, so every account of the exported backend carries them. Nothing in it is a
+secret: no key, no sign-in, no setup key. An import on a phone whose tailnet is not joined puts it
+in the join flow (the preview lists "Tailnet join setup": backend, node name, server) and activates
+the file's joined account without running it; a phone that is already joined keeps its own. A file
+without `setup` changes none of it.
+
 ### The hosts
 
 `hosts` is a host list (host-import.md) with three widenings, because a backup keeps every host the
@@ -141,15 +157,66 @@ host twice, or a key that is not PEM text, fails the whole import.
 Derivation takes about 0.2 s on a laptop and a second or more on a phone; it runs off the main
 thread, with the sheet saying it is working. There is no recovery without the passphrase.
 
+## Include tailnet identity
+
+Off by default, next to Include SSH keys. It exports each tailnet account's **node identity**, the
+one thing that lets a reinstalled app come back as the same node: no new setup key, no sign-in, the
+same name and tailnet IP. It uses the same passphrase scheme as the SSH keys and the same single
+`secrets` box (one passphrase asked for twice, the same key derivation, cipher and associated
+data); `secrets.tailnets` is the count of identities, shown before the box is opened. The plaintext
+gains `"tailnets":[{"backend","name","first","data"}]` (`data` the backend's file in base64, at most
+32 KiB, at most 8 accounts), always beside `hosts` so an older app still opens the box. Without a
+passphrase an identity is never written; with a passphrase and the option off, none is in the box.
+
+**Warning**, shown with the option, in the passphrase dialog, after an export and again on import:
+
+> Restore this only on this same phone after a reinstall. Restoring it on a second device while
+> this one runs makes both fight over one node.
+
+**What each backend can do:**
+
+| Backend | Identity | How |
+| --- | --- | --- |
+| Tailscale (embedded) | yes | `tailscaled.state` of the account's directory (the node and machine keys) |
+| Netbird, embedded (`-Prexpocket.netbird=true`) | yes | `config.json` of the account's directory (the WireGuard private key and the peer's config) |
+| Netbird add-on | yes with an add-on of API revision 3 or later, installed and signed with the app's key | the add-on keeps its files in its own storage, so it hands them over (`exportIdentity`) and takes them back (`importIdentity`) through its API; an older add-on is offered the update |
+
+A backend that cannot (the backend is not in this build, the add-on is missing, of another key or
+too old) is said so in the export sheet, with why, and exports its setup info only; nothing is
+faked. Netbird's `state.json` (DNS state) is not an identity and is never read.
+
+**Import.** With a box in the file, Unlock also opens the identities. The preview lists each one
+with what will happen: *can be restored on this phone*, *in use in this app now* (its backend's
+tailnet is on, or its node runs: **refused**), *this phone already holds a login for it*
+(**refused**: never overwritten) or *cannot be restored here* (setup info is used instead). Only
+when at least one can be restored the preview shows the warning and a **Restore tailnet identity**
+switch, off; the identities are put back only with it on, and Import confirms as for the rest. The
+same checks are made again as it is applied, so an account that went active in between is still
+refused, and the node itself refuses an account that runs or already has an identity file. A
+restored identity is written atomically (a temporary file, then a rename), the account is added by
+its name if the phone lacks it, and it is joined again if the file said it was joined.
+
+Never logged: an identity's content, only counts and account names.
+
 ## Import
 
 The same steps as Import hosts: **read and check all of it → plan → preview → one confirm → apply**.
 
 - **Sources:** Settings › Backup › Choose a file (the system picker) or the clipboard; a file opened
-  with RexPocket ("Open with"); a share. A share or an opened file is a backup when its text, or its
-  first 64 KiB, names `rexpocket-settings/`; otherwise it goes on to Import hosts, and then to the
-  share sheet, as before. A backup also names `rexpocket-hosts/1` (its list), so it is looked for
-  first.
+  with RexPocket ("Open with"); a share. **Every source takes both formats.** A file is a backup
+  when its whole text (not just its start) names `rexpocket-settings/`: it then always runs this
+  import (preview, Unlock, confirm), never the hosts-only one. A backup also names
+  `rexpocket-hosts/1` (its list), so it is looked for first. A file that is only a host list
+  (`rexpocket-hosts/1`, what Import hosts' Export writes) goes to Import hosts from every source,
+  and the app says "That file is a host list, not a settings backup, so it has no settings and no
+  SSH keys." Anything else goes on to the share sheet from a share, as before. A file handed over
+  as `application/octet-stream` (or with no type) is read by its content, not refused by its
+  type; the picker offers JSON, text and octet-stream files.
+- **Formats.** The backup format has always been `rexpocket-settings/1`, and later versions have only
+  added optional fields, so every file an earlier version wrote imports. A refused file says what it
+  is and what to do: a `rexpocket-settings/N` with N > 1 "was made by a newer RexPocket: update this
+  app"; a `rexpocket-hosts/1` or another format says which it is and to export again with Settings ›
+  Backup; a file with no `format` says it does not say what it is.
 - **All or nothing.** The whole file is read and checked before the preview: one bad value, one name
   that is not one of the file's hosts, one bad host entry, imports nothing, and the sheet says where
   (`appearance.app`, `background.hosts[2].name`, or the host entry's number and name).
@@ -168,7 +235,17 @@ The same steps as Import hosts: **read and check all of it → plan → preview 
   (kept sealed by the keystore, as a pasted one is) instead of getting a fresh key; a saved host that
   has its own keeps it. Not unlocked, the import goes on without them, and Import hosts' rule
   applies: every SSH host that needs one gets a fresh Ed25519 key of its own, shown afterwards on
-  the new keys' page.
+  the new keys' page. **The preview says so plainly** before the confirm ("This file has SSH keys
+  and passwords for N hosts, sealed. They are NOT restored until you unlock them: those hosts get
+  new keys.") and, after, a message says how many hosts got a new key.
+- **Retry unlocking SSH keys.** The hosts given a new key for lack of the file's sealed keys are
+  remembered (their ids and a SHA-256 of the key, never the key). While any is still on its new key,
+  Settings › Backup shows **Retry unlocking SSH keys**: choose the same file, **Unlock** it, import
+  again, and the file's keys replace exactly those new keys (a host whose key you changed since, or
+  that had its own, is never touched). A host that takes the file's keys is forgotten; deleting a
+  host forgets it too. Sealing is by passphrase only (PBKDF2 and AES-GCM): nothing of the old
+  install (its Android Keystore, its signing key) is needed, so a file unlocks on a new install, a new
+  signer or another phone; what the new install stores is sealed by its own keystore.
 - **Background mode** is turned on only where Android lets the app post notifications; otherwise
   it stays off and the app says to allow notifications and turn it on in Background and
   notifications. An always-connected host connects when its choice is written, as the switch does.
@@ -177,9 +254,35 @@ The same steps as Import hosts: **read and check all of it → plan → preview 
 ## Export
 
 Settings › Backup › Save to a file (the system's create-document picker) or Share (the share sheet,
-as text). Include SSH keys asks for the passphrase first. The sheet then says how many hosts went in,
-how many hosts' sign-ins were sealed, and names the hosts left out, by why (a name Rex's rule
-refuses; a second host of one name, with "rename one to keep both").
+as text). Include SSH keys or Include tailnet identity asks for the passphrase first. The sheet then
+says how many hosts went in, how many hosts' sign-ins and how many tailnet identities were sealed,
+which backends could not give an identity (and why), and names the hosts left out, by why (a name
+Rex's rule refuses; a second host of one name, with "rename one to keep both").
+
+## Reinstall without surprises
+
+What the screens do, in order. Check each before going on.
+
+1. **Export first, with both options on** (Settings › Backup › Export and import settings): Include
+   SSH keys, and Include tailnet identity for a reinstall on the same phone. Pick a passphrase
+   (8+ characters, twice) and **Save to a file**. The sheet lists how many hosts and sign-ins went in;
+   "0 sign-ins" means the keys are **not** in the file.
+2. **Keep the file outside the app and keep the passphrase apart**. A file from Import hosts'
+   Export is only a host list: it has no settings and no keys.
+3. **Uninstall, install, open the app.** Do not remove the phone's device entry from the tailnet
+   admin console for a tailnet whose identity you exported.
+4. **Import**: Settings › Backup › Choose a file, or open the file with RexPocket. Either way it is the
+   same import. A host list says it is a host list and opens in Import hosts.
+5. **Read the preview.** If it says "This file has SSH keys and passwords for N hosts, sealed. They are
+   NOT restored until you unlock them", tap **Unlock sealed items** and enter the passphrase. The rows
+   then say "signs in with the backup's key". Only then confirm; a wrong passphrase is said and
+   nothing changes.
+6. **If keys were not restored**, a message after the import says N hosts got new keys, and
+   Settings › Backup shows **Retry unlocking SSH keys**: choose the same file, unlock, import again.
+   Until then the hosts must be given the new public keys (the keys page) or their `sshd` will log
+   `Auth fail for methods 'publickey'`.
+7. **Tailnet identity**: read the warning, turn on **Restore tailnet identity**, and confirm; a
+   backend that cannot restore it says why and comes back with its setup info only.
 
 ## One-time reinstall after the fork's signing-key recovery
 
@@ -192,29 +295,39 @@ Download the new APKs before removing the old app. Check their signer against
 the replacement APKs available outside the app's storage.
 
 1. In the installed app, open **Settings › Backup › Export and import settings**.
-   Turn on **Include SSH keys** if you want to keep SSH passwords/private keys, choose a passphrase
-   of at least eight characters twice, then **Save to a file**. Keep the file outside RexPocket's
-   app storage (for example, Documents) and keep the passphrase separately. Check the export's
-   host/sign-in counts and any hosts left out before continuing.
-2. Before uninstalling, securely record each tailnet's phone node name and identify its existing
-   device entry. For Netbird, keep the management server address and a usable setup key available
-   (obtain a fresh one if needed). These are **not in the backup**. Make sure you can sign in to
-   Tailscale/Netbird and reach the admin console without this phone's current node.
+   Turn on **Include SSH keys** if you want to keep SSH passwords/private keys, and **Include
+   tailnet identity** if you want each tailnet node back as it is (this is the same phone, so it is
+   the case it is for). Choose a passphrase of at least eight characters twice, then **Save to a
+   file**. Keep the file outside RexPocket's app storage (for example, Documents) and keep the
+   passphrase separately. Check the export's host, sign-in and identity counts, and any hosts or
+   backends left out, before continuing.
+2. Before uninstalling, check what the export says of each tailnet: a backend with an identity
+   needs nothing more; one the sheet says cannot hand it over (an old or missing Netbird add-on)
+   comes back as a new node, so record its phone node name and keep a usable setup key available
+   (obtain a fresh one if needed). The node name and the management server are in the backup as
+   setup info, so the join flow is filled in. Make sure you can sign in to Tailscale/Netbird and
+   reach the admin console.
 3. Uninstall RexPocket. If you use the separate Netbird add-on, uninstall that too: its signature
    must match RexPocket's, and the old add-on cannot be updated with the new key either.
-   Remove only this old phone's device entry from the Tailscale admin console or Netbird dashboard;
-   removing it before joining again allows the new node to reuse the name without a suffix.
+   **Do not remove this phone's device entry** from the Tailscale admin console or Netbird
+   dashboard for a tailnet whose identity you exported: the restored node is that entry. Remove it
+   only for a tailnet that will rejoin as a new node, so the new node can reuse the name without a
+   suffix.
 4. Install the variant you used from the fork's **rexpocket-apks** artifact: **rexpocket.apk** for
    the usual app, or **rexpocket-netbird.apk** for embedded Netbird. For the usual app's separate
    Netbird add-on, also install **rexpocket-netbird-addon.apk** from the same artifact.
    Do not mix the old and new signers.
 5. Open **Settings › Backup › Choose a file**, select the saved backup, and review the preview.
-   Choose **Unlock SSH keys** and enter the export passphrase before confirming if the backup
-   includes sign-ins. Otherwise SSH hosts may receive fresh keys rather than keep their old ones.
-6. Confirm the import. Rejoin Tailscale/Netbird with the saved node name and, for Netbird, management
-   server/setup key: node keys and sign-ins are never exported, so this creates a new node.
-   Do not assume its previous tailnet IP is preserved. Recheck notification permission/background
-   mode, update channel, and the font download; these may need restoring or downloading.
+   Choose **Unlock** and enter the export passphrase before confirming if the backup includes
+   sign-ins or identities. Otherwise SSH hosts may receive fresh keys rather than keep their old
+   ones, and the tailnets come back as new nodes.
+6. Read the identity warning, turn on **Restore tailnet identity**, and confirm the import. Each
+   restored tailnet is the same node again, with the tailnet IP it had, and the old phone is not
+   running it (it was uninstalled). A tailnet with no identity (or a backend that could not restore
+   one) is added with its setup info filled in: give it a fresh setup key or sign in, and it joins
+   as a new node; do not assume its previous tailnet IP is preserved. Recheck notification
+   permission/background mode, update channel, and the font download; these may need restoring or
+   downloading.
 
 Keep the backup securely until the hosts connect successfully, then remove temporary export
 copies you no longer need. Later APKs signed with the permanent fork key install normally as
@@ -230,6 +343,14 @@ updates; this export/uninstall/import is not a routine update step.
 - `app/…/ui/SettingsBackup.kt`: `SettingsBackupper` (export, the sources, the plan, unlock, apply)
   and the sheet; `RexViewModel.writeSettings` writes each setting through its own setter.
   `MainActivity` routes "Open with" and shares to it before Import hosts.
+- `core/…/TailnetIdentity.kt`: `TailnetIdentity`, `TailnetIdentityRules` (what a file must be),
+  `IdentityGap`, `IdentitySupport`, `planIdentities` (ready, in use, held, unsupported).
+  `TailnetBackup.kt` carries `TailnetSetup` and `joinPrefill`.
+- `app/…/net/TailnetNode.kt` and `TailnetBox.kt`: a node's `identitySupport`, `hasIdentity`,
+  `readIdentity`, `restoreIdentity` (files of the account's directory); the Netbird add-on's
+  `NetbirdAddonBox` goes through `AddonClient` to the add-on's API revision 3
+  (`INetbirdNode.exportIdentity`, `importIdentity`; see tailnet-backends.md).
+  `app/…/ui/TailnetBackup.kt` gathers, plans and restores them, and writes the join setup.
 
 ## Tests
 
@@ -247,12 +368,31 @@ updates; this export/uninstall/import is not a routine update step.
 - `SettingsBackupScreenTest` (app, JVM and emulator): a backup read back puts every setting back and
   removes no host; a bad file imports nothing and says where, and never opens Import hosts; a plain
   host list still goes to Import hosts; sealed keys come in only with their passphrase.
+- `BackupRoutesTest` (core): a backup and a host list are told apart (and a backup carries both
+  names); an unreadable format is refused naming the format found (`rexpocket-settings/2`,
+  `rexpocket-hosts/1`, none, not JSON); a backup as the first version wrote it loads; the box
+  opens with its passphrase and the file's bytes alone.
+- `ReinstallRoutesTest` (app, JVM and emulator): a host list chosen in Settings, pasted, or handed over
+  as a byte stream opens in Import hosts; a backup opened with the app, handed over as a byte
+  stream, or with its format past the first 64 KiB runs the full import; a newer format's message
+  names the format and the fix; keys left sealed are said not to be restored and remembered for a
+  retry. `HostStoreTest` covers the remembered keys (kept as a digest, a changed key is never
+  replaced, a deleted host forgotten).
 - `BackupPartsTest` (core): the font, key bar, gestures and Security round-trip (export, import, and
   no change on the phone that wrote it), at their defaults too; each host's whole ordered list of
   other addresses, Try other addresses and account round-trip, and a host list file carries them
   with `uri` still the first; a backup exactly as the first version wrote it still loads and changes
   none of the new parts; a newer app's key name is left out and each bad value refused with where;
   why each host was left out; no tailnet secret in the file.
+- `TailnetIdentityTest` (core): setup info round-trips with no secret, is validated (a login in the
+  management URL, two joined accounts) and pre-fills the join flow; identities round-trip through
+  the sealed box with the SSH credentials, a wrong passphrase opens none, an account in use or one
+  that holds a login is refused, an unsupported backend says why; an older file (no `setup`, a box
+  with no `tailnets`) still imports; an assertion over every string of the JSON that no identity
+  byte or key is there unless the export opted in, and then only sealed.
+- `AddonClientTest`, `NodesTest`, `InterfaceTest` (add-on): identity read and put back through the
+  binding, the add-on's words when it refuses, a revision 2 add-on is offered an update, the
+  add-on never overwrites a running or existing account.
 - `HostsAndSecurityTest` (app, JVM and emulator): the key bar, gestures, Security and a host's other
   addresses and Try other addresses come back from a backup on the real view model and store; a
   backup's lock stays off on a phone with no screen lock.

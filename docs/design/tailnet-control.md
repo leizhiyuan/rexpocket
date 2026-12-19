@@ -189,7 +189,7 @@ id is the backend's, so the choices made before accounts carry over.
 
 **Keys.** Only names and ids are stored with the settings; logins and node keys stay in each
 account's directory, which the app's backup never reads (`allowBackup` is false and the export
-lists hosts and settings only; each account's name and choices are in it, never its sign-in).
+lists hosts and settings only; each account's name, choices and join setup are in it, never its sign-in). The one exception is opt-in: **Include tailnet identity** reads the node's identity file into the export's sealed box and restores it on request (settings-backup.md, "Tailnet identity"); nothing else reads those files.
 Removing an account, or Leave and forget sign-in, deletes its directory, under the node's lock
 and only once no node runs on it, and logs only that a login was removed. A host's account is not
 in the export: a restored host follows the account in use.

@@ -69,4 +69,20 @@ interface INetbirdNode {
      * running and for the first one; an account with nothing kept is no failure.
      */
     void forgetProfile(String profile);
+
+    // Revision 3 (NetbirdAddon.REVISION_IDENTITY): the node's identity, for RexPocket's settings backup.
+
+    /**
+     * Account profile's registration file (the node's config, with its WireGuard private key) as
+     * the add-on keeps it, or "" when the account has none. Secret: RexPocket seals it with the
+     * person's passphrase and never logs it. Refused for a name NetbirdAddon.profileDirectory rejects.
+     */
+    String exportIdentity(String profile);
+
+    /**
+     * Puts back a registration file exportIdentity gave, so the account comes back as the same
+     * node. Refused for the account running, for an account that already has a registration (it is
+     * never overwritten), and for a config that is not a node's.
+     */
+    void importIdentity(String profile, String config);
 }

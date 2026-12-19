@@ -9,8 +9,9 @@ import org.json.JSONTokener
  * Settings › Backup: the phone's settings as one `rexpocket-settings/1` file, and that file read
  * back onto a phone. The hosts in it are a `rexpocket-hosts/1` list and go through Import hosts'
  * own plan and trust rules ([ImportPlan]); everything else is a preference, each shown as old → new
- * before anything changes. Never a tailnet's state or node key. SSH passwords and keys only when
- * the person asks, sealed with their passphrase ([BackupCrypto]).
+ * before anything changes. A tailnet's setup (name, management server) goes in; its sign-in and node
+ * key never do, unless the person asks for the node's identity, which is sealed with their
+ * passphrase like the SSH passwords and keys ([BackupCrypto]).
  *
  * This file reads, checks, writes and plans; it changes nothing. See docs/design/settings-backup.md.
  */
@@ -352,7 +353,9 @@ object SettingsFormat {
         val data = (s.opt("data") as? String)?.let(BackupCrypto::unb64)
             ?.takeIf { it.size > BackupCrypto.TAG_BITS / 8 && it.size <= BackupCrypto.MAX_SEALED_BYTES } ?: bad("data")
         val count = (s.opt("hosts") as? Number)?.toInt()?.takeIf { it >= 0 } ?: 0
-        return SealedSecrets(SealedBox(iterations.toInt(), salt, nonce, data), count)
+        // Added without a new format: a box from before it names none.
+        val tailnets = (s.opt("tailnets") as? Number)?.toInt()?.takeIf { it >= 0 } ?: 0
+        return SealedSecrets(SealedBox(iterations.toInt(), salt, nonce, data), count, tailnets)
     }
 
     /**
@@ -391,10 +394,37 @@ object SettingsFormat {
                 if (password == null && key == null) return bad("privateKey")
                 out[host.name] = HostSecret(host.name, password, key, passphraseOfKey)
             }
-            return OpenedSecrets.Opened(out)
+            val identities = readIdentities(root) ?: return OpenedSecrets.Failed(SettingsProblem(SettingsProblem.Kind.BadSecrets, "secrets.tailnets"))
+            return OpenedSecrets.Opened(out, identities)
         } finally {
             plain.fill(0)
         }
+    }
+
+    /**
+     * The tailnet identities of a box's plaintext, or null for a part that is not what it should
+     * be: each names an account once, in a backend whose identity file it is. An identity of a
+     * backend this version does not know is a newer app's and is left out.
+     */
+    private fun readIdentities(root: JSONObject): List<TailnetIdentity>? {
+        val v = root.opt("tailnets")
+        if (v == null || v == JSONObject.NULL) return emptyList()
+        val arr = v as? JSONArray ?: return null
+        if (arr.length() > TailnetIdentityRules.MAX_ACCOUNTS) return null
+        val out = ArrayList<TailnetIdentity>()
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: return null
+            val backend = o.opt("backend") as? String ?: return null
+            val name = (o.opt("name") as? String)?.trim()?.takeIf { it.isNotEmpty() && it.length <= 64 } ?: return null
+            val first = o.opt("first") as? Boolean ?: false
+            val data = (o.opt("data") as? String)?.let(BackupCrypto::unb64) ?: return null
+            if (TailnetBackend.entries.none { it.storageKey == backend }) continue
+            if (!TailnetIdentityRules.valid(backend, data)) return null
+            val identity = TailnetIdentity(backend, name, first, data)
+            if (out.any { it.sameAccount(TailnetChoices(backend, name, first, TailnetPolicy())) }) return null
+            out += identity
+        }
+        return out
     }
 
     /**
@@ -467,11 +497,20 @@ object SettingsFormat {
         }
         if (templates.length() > 0) root.put("templates", templates)
         var sealedCount = 0
+        var sealedTailnets = 0
         if (passphrase != null) {
             // Only an SSH host signs in: a Rex port has nothing to carry.
             val sshNames = snapshot.hosts.filter { it.address.ssh && it.name in written }.map { it.name }.toSet()
             val secrets = snapshot.secrets.filter { it.name in sshNames && it.usable }
-            val plain = JSONObject().put(
+            // A node's identity file that is not one (half written, too large) is not exported.
+            val identities = snapshot.identities.filter { TailnetIdentityRules.valid(it.backend, it.data) }
+                .distinctBy { it.backend to if (it.first) "" else it.account.trim().lowercase() }
+                .take(TailnetIdentityRules.MAX_ACCOUNTS)
+            val plain = JSONObject().put("tailnets", JSONArray().apply {
+                identities.forEach { i ->
+                    put(JSONObject().put("backend", i.backend).put("name", i.account).put("first", i.first).put("data", BackupCrypto.b64(i.data)))
+                }
+            }).put(
                 "hosts",
                 JSONArray().apply {
                     secrets.forEach { s ->
@@ -490,6 +529,7 @@ object SettingsFormat {
                 plain.fill(0)
             }
             sealedCount = secrets.size
+            sealedTailnets = identities.size
             root.put(
                 "secrets",
                 JSONObject()
@@ -499,10 +539,11 @@ object SettingsFormat {
                     .put("cipher", BackupCrypto.CIPHER)
                     .put("nonce", BackupCrypto.b64(box.nonce))
                     .put("hosts", sealedCount)
+                    .put("tailnets", sealedTailnets)
                     .put("data", BackupCrypto.b64(box.data)),
             )
         }
-        return SettingsExport(root.toString(2), hostExport.written, hostExport.left, sealedCount, hostExport.reasons)
+        return SettingsExport(root.toString(2), hostExport.written, hostExport.left, sealedCount, hostExport.reasons, sealedTailnets)
     }
 
     private fun section(root: JSONObject, key: String): JSONObject? {
@@ -580,9 +621,12 @@ data class SettingsBackup(
     val templates: Map<String, List<LaunchTemplate>> = emptyMap(),
 )
 
-/** The sealed credentials of a file, and how many hosts it says they are for (shown before it is opened). */
-class SealedSecrets(val box: SealedBox, val hosts: Int) {
-    override fun toString(): String = "SealedSecrets($hosts hosts)"
+/**
+ * The sealed credentials of a file, and how many hosts' sign-ins and tailnet identities it says
+ * they are (shown before it is opened).
+ */
+class SealedSecrets(val box: SealedBox, val hosts: Int, val tailnets: Int = 0) {
+    override fun toString(): String = "SealedSecrets($hosts hosts, $tailnets tailnets)"
 }
 
 /** One host's credentials. Its [toString] names the host only. */
@@ -598,8 +642,8 @@ class HostSecret(val name: String, val password: String?, val privateKey: String
 }
 
 sealed interface OpenedSecrets {
-    /** By host name, as [SettingsBackup.hosts] spells it. */
-    data class Opened(val hosts: Map<String, HostSecret>) : OpenedSecrets
+    /** By host name, as [SettingsBackup.hosts] spells it; [tailnets] are the node identities the box holds. */
+    data class Opened(val hosts: Map<String, HostSecret>, val tailnets: List<TailnetIdentity> = emptyList()) : OpenedSecrets
     data class Failed(val problem: SettingsProblem) : OpenedSecrets
 }
 
@@ -619,6 +663,8 @@ data class SettingsSnapshot(
     val security: SecurityPrefs? = null,
     /** Written only when a passphrase is given. */
     val secrets: List<HostSecret> = emptyList(),
+    /** Written only when a passphrase is given, sealed with [secrets]. */
+    val identities: List<TailnetIdentity> = emptyList(),
     val tailnets: List<TailnetChoices>? = null,
     /** By host name (as in [hosts]) or tailnet; a tile whose host is not written is left out. */
     val tiles: List<TileBinding>? = null,
@@ -626,17 +672,18 @@ data class SettingsSnapshot(
     val templates: Map<String, List<LaunchTemplate>> = emptyMap(),
 )
 
-/** A written settings file: its text, the hosts in it and those left out (each with why), and how many hosts' credentials went in sealed. */
+/** A written settings file: its text, the hosts in it and those left out (each with why), and how many hosts' credentials and tailnet identities went in sealed. */
 data class SettingsExport(
     val text: String,
     val hosts: List<String>,
     val left: List<String>,
     val sealedHosts: Int,
     val reasons: Map<String, HostListExport.Reason> = emptyMap(),
+    val sealedTailnets: Int = 0,
 ) {
     fun leftFor(reason: HostListExport.Reason): List<String> = left.filter { reasons[it] == reason }
 
-    override fun toString(): String = "SettingsExport(${hosts.size} hosts, ${left.size} left out, $sealedHosts sealed)"
+    override fun toString(): String = "SettingsExport(${hosts.size} hosts, ${left.size} left out, $sealedHosts sealed, $sealedTailnets identities)"
 }
 
 data class SettingsProblem(
@@ -680,6 +727,8 @@ data class CurrentSettings(
     val quickReplies: List<String> = QuickReplies.DEFAULTS,
     /** The phone's tailnet accounts and their choices. */
     val tailnets: List<TailnetChoices> = emptyList(),
+    /** The phone's join setup: what an import would pre-fill, and whether it is joined. */
+    val tailnetJoin: TailnetJoinNow = TailnetJoinNow(),
     /** The phone's tiles, a host's by its name. */
     val tiles: List<TileBinding> = emptyList(),
     /** Each host's launch templates, by host id. */
@@ -699,6 +748,12 @@ enum class SettingKey {
 
     /** One tailnet account's choices: [SettingChange.host] names the account, old and new are [TailnetPolicy] (old null for a new account). */
     TailnetChoices,
+
+    /**
+     * What an import pre-fills the join flow with: old and new are [TailnetJoin]; [SettingChange.host]
+     * names the account. Not offered while the phone's tailnet is joined.
+     */
+    TailnetSetup,
 
     /** One tile's binding: [SettingChange.host] is its slot, old and new are [TileBinding] (old null for a free tile). */
     Tile,
@@ -758,6 +813,18 @@ fun settingChanges(backup: SettingsBackup, current: CurrentSettings, plan: Impor
     backup.tailnets?.forEach { t ->
         val now = current.tailnets.firstOrNull { it.sameAccount(t) }
         if (now?.policy != t.policy) add(SettingChange(SettingKey.TailnetChoices, now?.policy, t.policy, host = t.label(backendName(t.backend))))
+    }
+    // The join flow's pre-fill: only a phone that is not joined takes it, and only what differs is shown.
+    joinPrefill(backup.tailnets)?.let { p ->
+        val setup = p.setup ?: return@let
+        val now = current.tailnetJoin
+        val old = TailnetJoin(now.backend, now.account, now.hostname, now.managementUrl)
+        val new = TailnetJoin(p.backend, p.account, setup.hostname, setup.managementUrl)
+        // The account counts too: an import makes the file's the one its backend runs, whatever else matches.
+        val sameAccount = now.account.isEmpty() || p.sameAccount(p.copy(backend = now.backend, account = now.account, first = now.accountFirst))
+        if (!now.joined && (old.backend != new.backend || old.hostname != new.hostname || old.managementUrl != new.managementUrl || !sameAccount)) {
+            add(SettingChange(SettingKey.TailnetSetup, old, new, host = p.label(backendName(p.backend))))
+        }
     }
     backup.tiles?.forEach { t ->
         val now = current.tiles.firstOrNull { it.slot == t.slot }
@@ -819,12 +886,14 @@ fun <H> inFileOrder(hosts: List<H>, name: (H) -> String, order: List<String>): L
 
 /**
  * The credentials [secrets] give [host]: only to an SSH host that is new, or the phone's with
- * nothing to sign in with. A saved host keeps its password or key, as in Import hosts.
+ * nothing to sign in with. A saved host keeps its password or key, as in Import hosts, unless its
+ * id is in [replaceable]: its key is one an earlier import made because the file's sealed keys were
+ * not unlocked, and the same file, unlocked now, gives the real one.
  */
-fun credentialsFor(host: PlannedHost, secrets: Map<String, HostSecret>): HostSecret? {
+fun credentialsFor(host: PlannedHost, secrets: Map<String, HostSecret>, replaceable: Set<String> = emptySet()): HostSecret? {
     if (!host.imported.address.ssh) return null
     val existing = host.existing
-    if (existing != null && existing.hasCredentials && existing.address.ssh) return null
+    if (existing != null && existing.hasCredentials && existing.address.ssh && existing.id !in replaceable) return null
     return secrets[host.imported.name]?.takeIf { it.usable }
 }
 

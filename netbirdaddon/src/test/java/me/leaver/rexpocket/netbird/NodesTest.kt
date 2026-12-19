@@ -141,4 +141,61 @@ class NodesTest {
         nodes.forget("work")
         assertFalse(File(tmp.root, "netbird-profiles/work").exists())
     }
+    private val config = """{"PrivateKey":"cHJpdmF0ZQ==","ManagementURL":{"Host":"nb.example"}}"""
+
+    @Test
+    fun anAccountsRegistrationIsHandedOverAndPutBackAsTheSameNode() {
+        val nodes = nodes()
+        assertNull("an account that never ran has none", nodes.exportIdentity("work"))
+        nodes.importIdentity("work", config)
+        assertEquals(config, nodes.exportIdentity("work"))
+        assertEquals(config, File(tmp.root, "netbird-profiles/work/config.json").readText())
+        assertFalse("no half-written file is left", File(tmp.root, "netbird-profiles/work/config.json.restore").exists())
+        // The first account keeps its directory.
+        nodes.importIdentity(NetbirdAddon.FIRST_PROFILE, config)
+        assertTrue(File(tmp.root, "netbird/config.json").isFile)
+    }
+
+    @Test
+    fun aRegistrationIsNeverPutOverOneTheAccountHasOrOverAccountThatRuns() {
+        val nodes = nodes()
+        nodes.start("work", "phone", "KEY", "")
+        for (profile in listOf("work")) {
+            try {
+                nodes.importIdentity(profile, config)
+                fail("overwrote a running account")
+            } catch (e: IllegalStateException) {
+                assertTrue(e.message!!.contains("running"))
+            }
+        }
+        nodes.stop()
+        // It still holds its registration from the run: not overwritten.
+        try {
+            nodes.importIdentity("work", config)
+            fail("overwrote a registration")
+        } catch (e: IllegalStateException) {
+            assertTrue(e.message!!.contains("already has"))
+        }
+        assertEquals("{}", File(tmp.root, "netbird-profiles/work/config.json").readText())
+    }
+
+    @Test
+    fun aFileThatIsNotANodesRegistrationIsRefused() {
+        val nodes = nodes()
+        for (bad in listOf("", "not json", "{}", """{"PrivateKey":"k"""" + " ".repeat(40_000) + "}")) {
+            try {
+                nodes.importIdentity("work", bad)
+                fail("took a bad registration")
+            } catch (e: IllegalStateException) {
+                assertTrue(e.message!!.contains("not a node"))
+            }
+        }
+        assertFalse(File(tmp.root, "netbird-profiles/work").exists())
+        try {
+            nodes.importIdentity("../", config)
+            fail("took a name outside the accounts")
+        } catch (e: IllegalStateException) {
+            assertTrue(e.message!!.contains("not an account name"))
+        }
+    }
 }

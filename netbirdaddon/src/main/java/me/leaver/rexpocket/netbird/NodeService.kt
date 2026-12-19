@@ -128,12 +128,26 @@ class NodeService : Service() {
             Log.i(TAG, "an account's registration was removed")
         }
 
+        override fun exportIdentity(profile: String): String {
+            enforce()
+            val config = failing { nodes.exportIdentity(profile) }.orEmpty()
+            // Counted, never the file: it holds the node's private key.
+            Log.i(TAG, "an account's registration was read (${if (config.isEmpty()) "none" else "kept"})")
+            return config
+        }
+
+        override fun importIdentity(profile: String, config: String) {
+            enforce()
+            failing { nodes.importIdentity(profile, config) }
+            Log.i(TAG, "an account's registration was put back")
+        }
+
         // An add-on built as an older revision (the tests' -Prexpocket.addonRevision) has none of the
         // later calls, as a real one of that revision: such a call is not answered.
         override fun onTransact(code: Int, data: Parcel, reply: Parcel?, flags: Int): Boolean {
-            if (BuildConfig.ADDON_REVISION < NetbirdAddon.REVISION_ACCOUNTS && code in FIRST_REVISION_2_CALL..IBinder.LAST_CALL_TRANSACTION) {
-                return false
-            }
+            val revision = BuildConfig.ADDON_REVISION
+            if (revision < NetbirdAddon.REVISION_ACCOUNTS && code in FIRST_REVISION_2_CALL..IBinder.LAST_CALL_TRANSACTION) return false
+            if (revision < NetbirdAddon.REVISION_IDENTITY && code in FIRST_REVISION_3_CALL..IBinder.LAST_CALL_TRANSACTION) return false
             return super.onTransact(code, data, reply, flags)
         }
     }
@@ -244,6 +258,9 @@ class NodeService : Service() {
 
         /** The transaction code of revision 2's first call, revision(): after revision 1's nine. */
         const val FIRST_REVISION_2_CALL = IBinder.FIRST_CALL_TRANSACTION + 9
+
+        /** The transaction code of revision 3's first call, exportIdentity(): after revision 2's three. */
+        const val FIRST_REVISION_3_CALL = IBinder.FIRST_CALL_TRANSACTION + 12
     }
 }
 

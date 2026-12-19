@@ -195,4 +195,20 @@ class HostStoreTest {
         writers.forEach { it.join() }
         assertEquals(80, working().list().size)
     }
+
+    @Test
+    fun aKeyAnImportMadeIsRecognisedUntilTheHostChangesItOrGoes() {
+        val made = "-----BEGIN OPENSSH PRIVATE KEY-----\nmade\n"
+        val store = working()
+        store.upsert(desk.copy(sshPrivateKey = made))
+        store.setImportKeyHosts(mapOf("desk-id" to HostStore.keyDigest(made)))
+        assertEquals(setOf("desk-id"), store.keysToRetry(store.listWithSecrets()))
+        // Another key, put there by the person: never replaced.
+        store.upsert(store.opened("desk-id").copy(sshPrivateKey = "-----BEGIN OPENSSH PRIVATE KEY-----\nmine\n"))
+        assertEquals(emptySet<String>(), store.keysToRetry(store.listWithSecrets()))
+        // The record keeps a digest, never the key, and goes with the host.
+        assertTrue(store.importKeyHosts().values.none { it.contains("PRIVATE") })
+        store.delete("desk-id")
+        assertEquals(emptyMap<String, String>(), store.importKeyHosts())
+    }
 }

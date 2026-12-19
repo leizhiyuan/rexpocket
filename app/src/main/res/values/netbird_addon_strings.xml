@@ -21,4 +21,5 @@
     <string name="netbird_addon_update_permission">Allow RexPocket to install apps, then tap Update the add-on again.</string>
     <string name="netbird_addon_update_none">No release carries the add-on for this version: the releases page is open.</string>
     <string name="netbird_addon_update_failed">The add-on could not be downloaded: %1$s</string>
+    <string name="netbird_addon_identity_update">This Netbird add-on is too old to hand over its node\'s identity. Update the add-on.</string>
 </resources>

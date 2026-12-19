@@ -78,6 +78,16 @@ internal class FakeTailnetNode : TailnetNode {
         forgotten += profile
     }
 
+    /** What the node says it can do of an identity, and the identity each account holds. */
+    @Volatile var identityCan: me.leaver.rexpocket.core.IdentitySupport = me.leaver.rexpocket.core.IdentitySupport.Yes
+    val identities = java.util.concurrent.ConcurrentHashMap<String, ByteArray>()
+    override fun identitySupport() = identityCan
+    override fun hasIdentity(profile: String): Boolean = identities.containsKey(profile)
+    override fun readIdentity(profile: String): ByteArray? = identities[profile]?.copyOf()
+    override fun restoreIdentity(profile: String, data: ByteArray) {
+        if (identities.putIfAbsent(profile, data.copyOf()) != null) throw TailnetException("already holds an identity")
+    }
+
     /** Whether the node can keep accounts now; a test turns it off as an older helper app would. */
     val accountsKept = MutableStateFlow(true)
     override val keepsAccounts: StateFlow<Boolean> = accountsKept

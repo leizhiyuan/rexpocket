@@ -82,8 +82,51 @@ internal class Nodes(
         if (dir.exists() && !dir.deleteRecursively()) throw IllegalStateException("the account's registration could not be removed")
     }
 
+    /**
+     * Account [profile]'s registration file as the add-on keeps it (the node's config, with its
+     * WireGuard private key), or null when the account has none. A secret: it goes to RexPocket,
+     * which seals it for the person's backup; nothing of it is logged.
+     */
+    fun exportIdentity(profile: String): String? = synchronized(lock) {
+        val file = File(directoryFor(profile), CONFIG)
+        if (!file.isFile) null else file.readText(Charsets.UTF_8).takeIf { it.isNotBlank() }
+    }
+
+    /**
+     * Puts back a registration file [exportIdentity] gave, so account [profile] comes back as the
+     * same node. Never for the account that runs, and never over a registration the account has
+     * already: that one would be lost.
+     */
+    fun importIdentity(profile: String, config: String) = synchronized(lock) {
+        val dir = directoryFor(profile)
+        if (node != null && running?.directory == dir) throw IllegalStateException("the account is running")
+        val file = File(dir, CONFIG)
+        if (file.isFile && file.length() > 0) throw IllegalStateException("the account already has a registration")
+        // RexPocket checks the file properly before it sends it; this is only the shape of a node's config.
+        if (config.length > MAX_IDENTITY || !config.trimStart().startsWith("{") || !config.contains("\"PrivateKey\"")) {
+            throw IllegalStateException("that is not a node's registration")
+        }
+        if (!dir.isDirectory && !dir.mkdirs()) throw IllegalStateException("the account's directory could not be made")
+        // Whole or not at all: a half-written registration would stop the node starting.
+        val temp = File(dir, "$CONFIG.restore")
+        try {
+            temp.writeText(config, Charsets.UTF_8)
+            if (!temp.renameTo(file)) throw IllegalStateException("the registration could not be written")
+        } finally {
+            temp.delete()
+        }
+    }
+
     /** The running node, or a failure that says there is none. */
     fun running(): EngineNode = node ?: throw IllegalStateException("the Netbird node is not running")
+
+    private companion object {
+        /** The registration the node keeps in its directory. */
+        const val CONFIG = "config.json"
+
+        /** A node's config is a few KiB. */
+        const val MAX_IDENTITY = 32 * 1024
+    }
 
     private fun closeLocked() {
         val current = node ?: return

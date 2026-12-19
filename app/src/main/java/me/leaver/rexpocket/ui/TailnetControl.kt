@@ -16,6 +16,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import me.leaver.rexpocket.core.IdentityGap
+import me.leaver.rexpocket.core.IdentitySupport
 import me.leaver.rexpocket.core.NodeWatchdog
 import me.leaver.rexpocket.core.TailnetPlan
 import me.leaver.rexpocket.core.TailnetPolicies
@@ -27,6 +29,7 @@ import me.leaver.rexpocket.core.transientStartFailure
 import me.leaver.rexpocket.core.watchdogBackoffMs
 import me.leaver.rexpocket.diagnostics.Diagnostics
 import me.leaver.rexpocket.net.TailnetConfig
+import me.leaver.rexpocket.net.TailnetException
 import me.leaver.rexpocket.net.TailnetNode
 
 // When each tailnet's node runs: by hand, while the app is open or only when a host needs it, in
@@ -409,6 +412,41 @@ class TailnetControl(
                     .onFailure { Diagnostics.event(CONN_TAG, "tailnet $id: forgetting a sign-in failed: ${it.javaClass.simpleName}") }
             }
         }
+    }
+
+    /**
+     * What backend [id]'s node says of identity here: what it supports, and for the account whether
+     * it holds one (null: it cannot say). Under the node's lock, so it is not read mid-start.
+     */
+    suspend fun identityState(id: String, profile: String): Pair<IdentitySupport, Boolean?>? {
+        val spec = spec(id) ?: return null
+        return withContext(Dispatchers.IO) {
+            lock(id).withLock {
+                val support = runCatching { spec.node.identitySupport() }.getOrElse { IdentitySupport.No(IdentityGap.NotInBuild) }
+                support to if (support is IdentitySupport.Yes) runCatching { spec.node.hasIdentity(profile) }.getOrNull() else null
+            }
+        }
+    }
+
+    /** Account [profile]'s node identity, or null: none, or the node could not hand it over. A secret. Runs on IO under the node's lock. */
+    suspend fun readIdentity(id: String, profile: String): ByteArray? {
+        val spec = spec(id) ?: return null
+        return withContext(Dispatchers.IO) {
+            lock(id).withLock {
+                runCatching { spec.node.readIdentity(profile) }
+                    .onFailure { Diagnostics.event(CONN_TAG, "tailnet $id: reading an identity failed: ${it.javaClass.simpleName}") }
+                    .getOrNull()
+            }
+        }
+    }
+
+    /**
+     * Puts [data] back as account [profile]'s node identity, under the node's lock. Throws
+     * [TailnetException] for an account that runs or already holds one.
+     */
+    suspend fun restoreIdentity(id: String, profile: String, data: ByteArray) {
+        val spec = spec(id) ?: throw TailnetException("no such tailnet")
+        withContext(Dispatchers.IO) { lock(id).withLock { spec.node.restoreIdentity(profile, data) } }
     }
 
     private fun stop(spec: TailnetSpec, why: String) {

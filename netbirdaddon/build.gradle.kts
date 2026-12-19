@@ -47,7 +47,7 @@ android {
         buildConfigField("int", "ADDON_VERSION", addonVersion?.toString() ?: "me.leaver.rexpocket.netbird.api.NetbirdAddon.VERSION")
         buildConfigField("int", "ADDON_REVISION", addonRevision?.toString() ?: "me.leaver.rexpocket.netbird.api.NetbirdAddon.REVISION")
         // The revision RexPocket reads without binding: the service's meta-data.
-        manifestPlaceholders["addonRevision"] = (addonRevision ?: 2).toString()
+        manifestPlaceholders["addonRevision"] = (addonRevision ?: 3).toString()
         // As the app: arm64 only, unless the device tests ask for x86_64.
         ndk.abiFilters += (findProperty("rexpocket.abi") as String?) ?: "arm64-v8a"
     }

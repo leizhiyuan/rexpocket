@@ -214,6 +214,7 @@ class RexViewModel @JvmOverloads constructor(
         write = { writeSettings(it) },
         onHostsChanged = { hosts.value = store.list() },
         showKeys = { hostImport.showKeys(it) },
+        hostList = hostImport,
         backgroundMode = { Alerts.enabled.value },
     )
 
@@ -856,6 +857,16 @@ class RexViewModel @JvmOverloads constructor(
             val lock = next.lock && AppLockGate.deviceSecure(getApplication())
             if (next.lock && !lock) toast(getApplication(), getApplication<Application>().getString(R.string.security_backup_lock_not_on))
             setSecurity(next.copy(lock = lock))
+        }
+        w.tailnetJoin?.let { j ->
+            if (j.join) {
+                // Its identity was put back: the node comes up as itself, with no setup key or sign-in.
+                joinTailnet(j.backend, j.hostname, j.managementUrl)
+            } else {
+                // Only the join flow's pre-fill: the person gives the key or signs in.
+                store.setTailnet(TailnetSettings(j.backend, enabled = false, hostname = j.hostname.trim(), managementUrl = j.managementUrl.trim()))
+                tailnet.value = store.tailnet()
+            }
         }
         val on = w.backgroundMode ?: return true
         if (on == Alerts.enabled.value) return true

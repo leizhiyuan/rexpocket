@@ -658,6 +658,24 @@ class Connections private constructor(private val app: Application, val nodes: T
         return id
     }
 
+    /** The id of [backend]'s account named [name] ([first]: its first account), or null when the phone has none: nothing is added. */
+    fun findAccount(backend: TailnetBackend, name: String, first: Boolean): String? {
+        val all = profiles.value
+        // As [accountFor] looks: a phone whose first account was removed has the file's named one.
+        if (first) all.of(backend).firstOrNull { it.isFirst }?.let { return it.id }
+        return all.named(backend, name)?.id
+    }
+
+    /**
+     * Makes account [id] the one its backend runs, without starting or stopping a node: a settings
+     * import on a phone whose tailnet is off, so the join that follows is for that account.
+     */
+    fun activateAccount(id: String) {
+        val p = profiles.value.find(id) ?: return
+        if (accountOf(p.backend) == id) return
+        setProfiles(profiles.value.activate(id))
+    }
+
     /** Switches made by connecting a host on another account, for the home's snackbar and its Undo. */
     val accountSwitches = MutableSharedFlow<AccountSwitch>(extraBufferCapacity = 4)
 

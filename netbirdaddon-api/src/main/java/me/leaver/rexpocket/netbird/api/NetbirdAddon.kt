@@ -28,10 +28,13 @@ object NetbirdAddon {
     const val VERSION = 1
 
     /** The newest revision of [INetbirdNode] this side speaks; see the class. */
-    const val REVISION = 2
+    const val REVISION = 3
 
     /** The revision that added accounts: `startProfile` and `forgetProfile`. */
     const val REVISION_ACCOUNTS = 2
+
+    /** The revision that added the node's identity: `exportIdentity` and `importIdentity`. */
+    const val REVISION_IDENTITY = 3
 
     /**
      * The service's meta-data naming its revision, so RexPocket knows what an installed add-on

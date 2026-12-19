@@ -9,6 +9,7 @@ import android.os.IBinder
 import android.os.ParcelFileDescriptor
 import android.os.RemoteException
 import me.leaver.rexpocket.core.AppVersion
+import me.leaver.rexpocket.core.IdentityGap
 import me.leaver.rexpocket.diagnostics.Diagnostics
 import me.leaver.rexpocket.net.LOG_TAG
 import me.leaver.rexpocket.net.TailnetException
@@ -128,6 +129,8 @@ internal class AddonTexts(
     val addonNewer: (addon: Int, app: Int) -> String,
     /** The add-on is of a revision without accounts, and an account other than the first runs. */
     val accountsNeedUpdate: String,
+    /** The add-on is of a revision that cannot hand its node's identity over or take it back. */
+    val identityNeedsUpdate: String,
 ) {
     companion object {
         fun of(context: Context) = AddonTexts(
@@ -138,6 +141,7 @@ internal class AddonTexts(
             addonOlder = { addon, app -> context.getString(me.leaver.rexpocket.R.string.netbird_addon_version, addon, app) },
             addonNewer = { addon, app -> context.getString(me.leaver.rexpocket.R.string.netbird_addon_version_newer, addon, app) },
             accountsNeedUpdate = context.getString(me.leaver.rexpocket.R.string.netbird_addon_accounts_update),
+            identityNeedsUpdate = context.getString(me.leaver.rexpocket.R.string.netbird_addon_identity_update),
         )
     }
 }
@@ -403,6 +407,48 @@ internal class AddonClient(
             Diagnostics.event(LOG_TAG, "Netbird add-on: an account's registration is removed once the add-on is back")
         } finally {
             // Bound only for this: let go again, as nothing runs on it.
+            if (idle) synchronized(lock) {
+                if (wanted == null) {
+                    link.unbind()
+                    bound = false
+                    node = null
+                    revision = 0
+                }
+            }
+        }
+    }
+
+    /**
+     * Why the add-on cannot hand a node's identity over or take it back now: not installed, not
+     * signed with this app's key, or of a revision without the calls. Null when it can. Binds nothing.
+     */
+    fun identityGap(): IdentityGap? {
+        val pkg = link.inspect()
+        return when {
+            !pkg.installed -> IdentityGap.AddonMissing
+            !pkg.trusted -> IdentityGap.AddonUntrusted
+            revision() < NetbirdAddon.REVISION_IDENTITY -> IdentityGap.AddonOld
+            else -> null
+        }
+    }
+
+    /** Account [profile]'s registration as the add-on keeps it, or null when it has none. A secret. Blocking. */
+    fun exportIdentity(profile: String): String? = withNode { it.exportIdentity(profile) }.takeIf { it.isNotEmpty() }
+
+    /** Has the add-on put back [config] as account [profile]'s registration. It refuses a running account and one that has a registration. Blocking. */
+    fun importIdentity(profile: String, config: String) = withNode { it.importIdentity(profile, config) }
+
+    /**
+     * Runs [block] on the bound add-on of a revision with the identity calls, binding it first and,
+     * when nothing runs on it, letting go again: bound only for this.
+     */
+    private fun <T> withNode(block: (INetbirdNode) -> T): T {
+        val idle = synchronized(lock) { wanted == null && !bound }
+        try {
+            val node = connect()
+            if (synchronized(lock) { revision } < NetbirdAddon.REVISION_IDENTITY) throw TailnetException(texts.identityNeedsUpdate)
+            return remote { block(node) }
+        } finally {
             if (idle) synchronized(lock) {
                 if (wanted == null) {
                     link.unbind()

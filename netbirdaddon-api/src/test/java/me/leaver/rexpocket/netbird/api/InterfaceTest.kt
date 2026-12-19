@@ -27,6 +27,9 @@ class InterfaceTest {
             INetbirdNode.Stub.TRANSACTION_revision,
             INetbirdNode.Stub.TRANSACTION_startProfile,
             INetbirdNode.Stub.TRANSACTION_forgetProfile,
+            // Revision 3.
+            INetbirdNode.Stub.TRANSACTION_exportIdentity,
+            INetbirdNode.Stub.TRANSACTION_importIdentity,
         )
         assertEquals((0 until codes.size).map { IBinder.FIRST_CALL_TRANSACTION + it }, codes)
     }
@@ -34,8 +37,9 @@ class InterfaceTest {
     @Test
     fun theBaseVersionStaysWhileCallsAreOnlyAdded() {
         assertEquals(1, NetbirdAddon.VERSION)
-        assertEquals(2, NetbirdAddon.REVISION)
-        assertEquals(NetbirdAddon.REVISION, NetbirdAddon.REVISION_ACCOUNTS)
+        assertEquals(3, NetbirdAddon.REVISION)
+        assertEquals(2, NetbirdAddon.REVISION_ACCOUNTS)
+        assertEquals(NetbirdAddon.REVISION, NetbirdAddon.REVISION_IDENTITY)
     }
 
     @Test

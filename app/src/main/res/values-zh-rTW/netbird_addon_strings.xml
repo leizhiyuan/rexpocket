@@ -21,4 +21,5 @@
     <string name="netbird_addon_update_permission">請允許 RexPocket 安裝 App，然後再次輕觸「更新附加元件」。</string>
     <string name="netbird_addon_update_none">沒有發布版本為此版本提供附加元件：已開啟發布頁面。</string>
     <string name="netbird_addon_update_failed">無法下載附加元件：%1$s</string>
+    <string name="netbird_addon_identity_update">此 Netbird 附加元件版本太舊，無法交出節點身分。請更新附加元件。</string>
 </resources>
