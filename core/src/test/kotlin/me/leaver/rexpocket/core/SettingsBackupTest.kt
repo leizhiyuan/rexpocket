@@ -354,6 +354,33 @@ class SettingsBackupTest {
     }
 
     @Test
+    fun aReimportOffersToOverwriteOnlyHostsThatSignInDifferentlyHere() {
+        val agents = ImportedHost("agents", ssh.address, emptyList(), null, null)
+        val desk = ImportedHost("desk", ssh.address, emptyList(), null, null)
+        val plain = ImportedHost("plain", ssh.address, emptyList(), null, null)
+        val fresh = ImportedHost("fresh", ssh.address, emptyList(), null, null)
+        val hosts = listOf(
+            PlannedHost(agents, known("1", "agents", ssh.address, creds = true), emptyList(), KeyChange.Kept),
+            PlannedHost(desk, known("2", "desk", ssh.address, creds = true), emptyList(), KeyChange.Kept),
+            PlannedHost(plain, known("3", "plain", ssh.address, creds = false), emptyList(), KeyChange.Kept),
+            PlannedHost(fresh, null, emptyList(), KeyChange.Kept),
+        )
+        val secrets = mapOf(
+            "agents" to HostSecret("agents", "new-pw", null, null),
+            "desk" to HostSecret("desk", "same-pw", null, null),
+            "plain" to HostSecret("plain", "pw", null, null),
+            "fresh" to HostSecret("fresh", "pw", null, null),
+        )
+        // This phone already holds desk's password: nothing to offer there. A host with nothing, or a new one, takes the file's without being offered.
+        val offered = overwritableHosts(hosts, secrets) { known, secret -> known.id == "2" && secret.password == "same-pw" }
+        assertEquals(listOf("agents"), offered.map { it.imported.name })
+        // Ticked, it is replaced; unticked, left exactly as it was.
+        assertNull(credentialsFor(hosts[0], secrets))
+        assertEquals(secrets["agents"], credentialsFor(hosts[0], secrets, replaceable = setOf("1")))
+        assertTrue(overwritableHosts(hosts, emptyMap()) { _, _ -> false }.isEmpty())
+    }
+
+    @Test
     fun aBoxWhoseHostsAreNotTheFilesIsRefused() {
         val other = snapshot.copy(secrets = listOf(HostSecret("Desk mac", "pw", null, null)))
         val text = SettingsFormat.write(other, passphrase = "correct horse battery", iterations = fast).text

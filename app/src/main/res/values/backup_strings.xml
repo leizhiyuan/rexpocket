@@ -85,4 +85,13 @@
     <string name="backup_problem_newer">This file is a settings backup in format %1$s, and this RexPocket reads %2$s. It was made by a newer RexPocket: update this app and import again.</string>
     <string name="backup_problem_not_backup">This file is %1$s, not a settings backup (%2$s). Export again from the app that made it, with Settings › Backup.</string>
     <string name="backup_problem_no_format">This file does not say what it is (it has no \"format\"); a settings backup says \"%1$s\". Export again with Settings › Backup.</string>
+    <string name="import_is_backup">That file is a settings backup, not a host list. It opens in Settings › Backup, where its SSH keys can be unlocked.</string>
+    <string name="backup_skip_keys">Import without SSH keys</string>
+    <string name="backup_skip_keys_body">Hosts with no key here get a new one, and the file can still be unlocked later with Retry unlocking SSH keys.</string>
+    <string name="backup_skip_identity">Import without tailnet identity</string>
+    <string name="backup_skip_identity_body">The tailnets come back as setup info only: a new node each.</string>
+    <string name="backup_choose_first">Unlock the SSH keys, or choose to import without them</string>
+    <string name="backup_group_overwrite">Replace saved hosts\' keys</string>
+    <string name="backup_overwrite_row">Signs in differently here. Tick to replace its key or password with the backup\'s.</string>
+    <string name="backup_overwrite_all">Replace all of these</string>
 </resources>

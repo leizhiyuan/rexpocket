@@ -897,5 +897,19 @@ fun credentialsFor(host: PlannedHost, secrets: Map<String, HostSecret>, replacea
     return secrets[host.imported.name]?.takeIf { it.usable }
 }
 
+/**
+ * The saved SSH hosts the file's [secrets] could overwrite: each already signs in with something
+ * ([KnownHost.hasCredentials]) and the file holds a usable, different sign-in for it - [same] says
+ * whether this phone's is already the file's. The import offers these, ticked by the person, with
+ * a preview; [credentialsFor] replaces nothing that was not ticked.
+ */
+fun overwritableHosts(hosts: List<PlannedHost>, secrets: Map<String, HostSecret>, same: (KnownHost, HostSecret) -> Boolean): List<PlannedHost> =
+    hosts.filter { p ->
+        val existing = p.existing ?: return@filter false
+        if (!p.imported.address.ssh || !existing.address.ssh || !existing.hasCredentials) return@filter false
+        val secret = secrets[p.imported.name]?.takeIf { it.usable } ?: return@filter false
+        !same(existing, secret)
+    }
+
 /** A backend's name as the screens show it, from its storage key. */
 internal fun backendName(key: String): String = TailnetBackend.entries.firstOrNull { it.storageKey == key }?.displayName ?: key

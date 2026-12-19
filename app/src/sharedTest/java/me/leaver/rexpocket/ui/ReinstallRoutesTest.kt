@@ -158,12 +158,93 @@ class ReinstallRoutesTest {
         compose.awaitThat { seen(string(R.string.backup_locked, 1)) }
         assertTrue(string(R.string.backup_locked, 1).contains("NOT"))
 
-        // Imported without unlocking: the host got a new key, and the app remembers it is waiting for the file's.
+        // Imported without unlocking, by an explicit choice: the host got a new key, and the app remembers it is waiting for the file's.
+        compose.runOnUiThread { m.settingsBackup.skipSealed() }
         tap(string(R.string.backup_apply))
         compose.awaitThat { m.settingsBackup.step.value == null }
         val saved = store.list().single { it.label == "fresh" }
         assertEquals(listOf(saved.id), store.importKeyHosts().keys.toList())
         // What is kept is a digest, never a key.
         assertTrue(store.importKeyHosts().values.none { it.contains("PRIVATE") })
+    }
+
+    private fun sealedText(): String {
+        val key = SshKeys.generate("rexpocket:fresh")
+        return SettingsFormat.write(
+            SettingsSnapshot(hosts = listOf(fresh), secrets = listOf(HostSecret("fresh", null, key.privateKey, null))),
+            passphrase = "correct horse battery",
+        ).text
+    }
+
+    @Test
+    fun aBackupWithSealedKeysAsksForThePassphraseAndNeverSkipsThemByDefault() {
+        val m = start()
+        compose.runOnUiThread { m.settingsBackup.readText(sealedText()) }
+        // The passphrase is asked for as part of the flow, without a tap.
+        compose.awaitThat { seen(string(R.string.backup_unlock_body)) }
+        // Import waits for the choice: the apply item says so, and applying changes nothing.
+        compose.awaitThat { seen(string(R.string.backup_choose_first)) }
+        compose.runOnUiThread { m.settingsBackup.apply() }
+        compose.waitForIdle()
+        assertTrue(m.settingsBackup.step.value is BackupStep.Preview)
+        assertTrue(store.list().none { it.label == "fresh" })
+        // Skipping is its own explicit choice, offered beside Unlock.
+        assertTrue(seen(string(R.string.backup_skip_keys)))
+        compose.runOnUiThread { m.settingsBackup.skipSealed() }
+        compose.awaitThat { seen(string(R.string.backup_apply)) }
+        tap(string(R.string.backup_apply))
+        compose.awaitThat { m.settingsBackup.step.value == null }
+        assertTrue(store.list().any { it.label == "fresh" })
+    }
+
+    @Test
+    fun unlockingTheSealedKeysAlsoEndsTheWait() {
+        val m = start()
+        compose.runOnUiThread { m.settingsBackup.readText(sealedText()) }
+        compose.awaitThat { (m.settingsBackup.step.value as? BackupStep.Preview)?.needsChoice == true }
+        compose.runOnUiThread { m.settingsBackup.unlock("correct horse battery") }
+        compose.awaitThat { (m.settingsBackup.step.value as? BackupStep.Preview)?.secrets is BackupSecrets.Opened }
+        assertEquals(false, (m.settingsBackup.step.value as BackupStep.Preview).needsChoice)
+        // A tick to overwrite a saved host's sign-in is the person's, per host or for all.
+        compose.runOnUiThread { m.settingsBackup.overwriteKey("agents-id", true) }
+        assertTrue("agents-id" in (m.settingsBackup.step.value as BackupStep.Preview).replaceKeys)
+        compose.runOnUiThread { m.settingsBackup.overwriteKey("agents-id", false) }
+        assertTrue((m.settingsBackup.step.value as BackupStep.Preview).replaceKeys.isEmpty())
+    }
+
+    @Test
+    fun aSettingsBackupPickedInImportHostsGoesToTheBackupImportNotAFormatError() {
+        val m = start()
+        compose.runOnUiThread { m.hostImport.open() }
+        compose.runOnUiThread { m.hostImport.readUri(file("again.json", backupText)) }
+        compose.awaitThat { m.settingsBackup.step.value is BackupStep.Preview }
+        assertNull(m.hostImport.step.value)
+        compose.runOnUiThread { m.settingsBackup.close() }
+        compose.runOnUiThread { m.hostImport.open() }
+        compose.runOnUiThread { m.hostImport.readText(backupText) }
+        compose.awaitThat { m.settingsBackup.step.value is BackupStep.Preview }
+        assertNull(m.hostImport.step.value)
+    }
+
+    @Test
+    fun aBackupWithItsFormatPastTheHostListLimitIsStillTheBackupInImportHosts() {
+        val m = start()
+        val whole = JSONObject(backupText)
+        val late = JSONObject().put("padding", "x".repeat(400_000))
+        whole.keys().forEach { k -> late.put(k, whole.get(k)) }
+        compose.runOnUiThread { m.hostImport.open() }
+        compose.runOnUiThread { m.hostImport.readUri(file("big.json", late.toString())) }
+        compose.awaitThat { m.settingsBackup.step.value is BackupStep.Preview }
+        assertNull(m.hostImport.step.value)
+    }
+
+    @Test
+    fun aBoxWhoseHeaderCountsNothingStillWaitsForTheChoice() {
+        val m = start()
+        val sealed = JSONObject(sealedText())
+        // A writer that left the counts out: the box is still there, so the choice is still the person's.
+        sealed.getJSONObject("secrets").remove("hosts")
+        compose.runOnUiThread { m.settingsBackup.readText(sealed.toString()) }
+        compose.awaitThat { (m.settingsBackup.step.value as? BackupStep.Preview)?.needsChoice == true }
     }
 }

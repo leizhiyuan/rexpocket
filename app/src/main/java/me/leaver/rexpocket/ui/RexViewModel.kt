@@ -172,20 +172,22 @@ class RexViewModel @JvmOverloads constructor(
     val hosts = MutableStateFlow(store.list())
 
     /** Import hosts, from a host list or a connected Rex's; see HostImport.kt. */
-    val hostImport = HostImporter(
+    val hostImport: HostImporter = HostImporter(
         app,
         store,
         viewModelScope,
         onChanged = { hosts.value = store.list() },
         rexHosts = { id -> connections[id]?.session?.hostList() },
         profiles = { connections.profiles.value },
+        toBackupFile = { uri -> settingsBackup.readUri(uri) },
+        toBackupText = { text -> settingsBackup.readText(text) },
     )
 
     /**
      * Settings › Backup: every setting and host to one file, and back; see SettingsBackup.kt. Its
      * hosts go through Import hosts' plan, and its new keys to Import hosts' keys page.
      */
-    val settingsBackup = SettingsBackupper(
+    val settingsBackup: SettingsBackupper = SettingsBackupper(
         app,
         store,
         viewModelScope,

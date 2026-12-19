@@ -84,4 +84,13 @@
     <string name="backup_problem_newer">此文件是格式为 %1$s 的设置备份，而此 RexPocket 读取 %2$s。它由更新版本的 RexPocket 生成：请更新此应用后重新导入。</string>
     <string name="backup_problem_not_backup">此文件是 %1$s，不是设置备份（%2$s）。请在生成它的应用里用“设置 › 备份”重新导出。</string>
     <string name="backup_problem_no_format">此文件没有说明自己是什么（没有“format”）；设置备份写的是“%1$s”。请用“设置 › 备份”重新导出。</string>
+    <string name="import_is_backup">该文件是设置备份，不是主机列表。它会在“设置 › 备份”中打开，可以在那里解锁其中的 SSH 密钥。</string>
+    <string name="backup_skip_keys">不导入 SSH 密钥</string>
+    <string name="backup_skip_keys_body">此处没有密钥的主机会得到新密钥；之后仍可用“重试解锁 SSH 密钥”解锁该文件。</string>
+    <string name="backup_skip_identity">不导入 tailnet 身份</string>
+    <string name="backup_skip_identity_body">tailnet 只带回设置信息：每个都是新节点。</string>
+    <string name="backup_choose_first">请解锁 SSH 密钥，或选择不导入它们</string>
+    <string name="backup_group_overwrite">替换已保存主机的密钥</string>
+    <string name="backup_overwrite_row">此处的登录方式不同。勾选后用备份中的密钥或密码替换。</string>
+    <string name="backup_overwrite_all">全部替换</string>
 </resources>

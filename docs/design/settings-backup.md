@@ -209,7 +209,9 @@ The same steps as Import hosts: **read and check all of it → plan → preview 
   `rexpocket-hosts/1` (its list), so it is looked for first. A file that is only a host list
   (`rexpocket-hosts/1`, what Import hosts' Export writes) goes to Import hosts from every source,
   and the app says "That file is a host list, not a settings backup, so it has no settings and no
-  SSH keys." Anything else goes on to the share sheet from a share, as before. A file handed over
+  SSH keys." The other way round too: Import hosts' picker or clipboard given a settings backup
+  hands it to this import ("That file is a settings backup, not a host list"), never a format
+  error. Anything else goes on to the share sheet from a share, as before. A file handed over
   as `application/octet-stream` (or with no type) is read by its content, not refused by its
   type; the picker offers JSON, text and octet-stream files.
 - **Formats.** The backup format has always been `rexpocket-settings/1`, and later versions have only
@@ -230,6 +232,17 @@ The same steps as Import hosts: **read and check all of it → plan → preview 
 - **Order.** `home.hostOrder` lays the file's order onto the hosts it names, in the places those
   hosts take; every other host keeps its place. New hosts come after the phone's, as in Import hosts,
   before the order is laid on.
+- **Sealed keys ask for the passphrase as part of the flow.** When the file holds sealed SSH keys (or
+  identities) the passphrase dialog opens by itself on the preview, and **Import waits**: its item
+  reads "Unlock the SSH keys, or choose to import without them" and does nothing until the keys are
+  unlocked or the person taps **Import without SSH keys** - an explicit choice, never the default.
+  Cancelling the dialog leaves both choices on the page.
+- **Re-import onto existing hosts is not a no-op.** Unlocked, every saved host that signs in with
+  something else than the file's (a different key or password) is listed under **Replace saved
+  hosts' keys**, each unticked, with **Replace all of these**. A ticked host takes the file's key or
+  password (and, as always, the file's other settings and address changes); an unticked one is left
+  exactly as it was. The preview's sign-in count and Import follow the ticks, so importing the same
+  file again can bring its keys in without deleting any host.
 - **Sign-ins.** With a box in the file, the preview offers **Unlock SSH keys**. Unlocked, an SSH host
   that is new, or saved with nothing to sign in with, signs in with the backup's password or key
   (kept sealed by the keystore, as a pasted one is) instead of getting a fresh key; a saved host that
@@ -271,12 +284,12 @@ What the screens do, in order. Check each before going on.
    Export is only a host list: it has no settings and no keys.
 3. **Uninstall, install, open the app.** Do not remove the phone's device entry from the tailnet
    admin console for a tailnet whose identity you exported.
-4. **Import**: Settings › Backup › Choose a file, or open the file with RexPocket. Either way it is the
-   same import. A host list says it is a host list and opens in Import hosts.
-5. **Read the preview.** If it says "This file has SSH keys and passwords for N hosts, sealed. They are
-   NOT restored until you unlock them", tap **Unlock sealed items** and enter the passphrase. The rows
-   then say "signs in with the backup's key". Only then confirm; a wrong passphrase is said and
-   nothing changes.
+4. **Import**: Settings › Backup › Choose a file, Import hosts' picker, or open the file with RexPocket.
+   Every route is the same import. A host list says it is a host list and opens in Import hosts.
+5. **Enter the passphrase when asked.** A file with sealed keys asks for it on the preview, and
+   Import waits until you unlock them or tap **Import without SSH keys**. The rows then say "signs in
+   with the backup's key"; a wrong passphrase is said and nothing changes. Hosts already on the phone
+   with another key are listed under **Replace saved hosts' keys**: tick the ones to overwrite.
 6. **If keys were not restored**, a message after the import says N hosts got new keys, and
    Settings › Backup shows **Retry unlocking SSH keys**: choose the same file, unlock, import again.
    Until then the hosts must be given the new public keys (the keys page) or their `sshd` will log
@@ -359,7 +372,8 @@ updates; this export/uninstall/import is not a routine update step.
   box opens with its passphrase only, a changed byte and a wrong passphrase both fail; 600,000 rounds
   and NFC; PBKDF2 against RFC 7914 and the JVM; unknown fields ignored; each kind of bad file refused
   with where; a box outside the rules refused; the preview's changes; the file's order; who gets the
-  backup's sign-in.
+  backup's sign-in; which saved hosts a re-import offers to overwrite (only those that sign in
+  differently here) and that nothing is replaced unticked.
 - `TailnetBackupTest` (core): accounts and tiles round-trip with no sign-in in the file; an older
   file without them loads and changes none of them; a backend this build lacks is left out; each
   kind of bad value refused with where; the preview's changed choices, new accounts and tiles.
@@ -372,7 +386,10 @@ updates; this export/uninstall/import is not a routine update step.
   names); an unreadable format is refused naming the format found (`rexpocket-settings/2`,
   `rexpocket-hosts/1`, none, not JSON); a backup as the first version wrote it loads; the box
   opens with its passphrase and the file's bytes alone.
-- `ReinstallRoutesTest` (app, JVM and emulator): a host list chosen in Settings, pasted, or handed over
+- `ReinstallRoutesTest` (app, JVM and emulator): sealed keys ask for the passphrase on their own and
+  Import does nothing until they are unlocked or skipped by choice; the ticks to overwrite a saved
+  host's sign-in; a settings backup picked or pasted in Import hosts goes to the backup import;
+  a host list chosen in Settings, pasted, or handed over
   as a byte stream opens in Import hosts; a backup opened with the app, handed over as a byte
   stream, or with its format past the first 64 KiB runs the full import; a newer format's message
   names the format and the fix; keys left sealed are said not to be restored and remembered for a

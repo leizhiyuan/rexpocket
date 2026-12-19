@@ -67,6 +67,7 @@ import me.leaver.rexpocket.core.TextSize
 import me.leaver.rexpocket.core.WrongPassphraseException
 import me.leaver.rexpocket.core.applyTo
 import me.leaver.rexpocket.core.credentialsFor
+import me.leaver.rexpocket.core.overwritableHosts
 import me.leaver.rexpocket.core.inFileOrder
 import me.leaver.rexpocket.core.settingChanges
 import me.leaver.rexpocket.core.CtrlCKey
@@ -182,10 +183,26 @@ sealed interface BackupStep {
         val identityPlan: List<PlannedIdentity> = emptyList(),
         /** The person confirmed putting the identities back, on this phone after a reinstall. */
         val restoreIdentity: Boolean = false,
-        /** The saved hosts whose key is one an earlier import made for lack of the file's sealed keys: unlocked, this file replaces it. */
+        /**
+         * The saved hosts whose sign-in the file replaces, by id: ticked by the person, or a key an
+         * earlier import made for lack of the file's sealed keys (the same file, unlocked now, gives the real one).
+         */
         val replaceKeys: Set<String> = emptySet(),
-    ) : BackupStep
+        /** The saved hosts with a sign-in of their own that the unlocked file would overwrite: offered, never done unticked. */
+        val overwritable: List<OverwriteKey> = emptyList(),
+        /** The person's explicit choice to import without the file's sealed SSH keys (or identities), not unlocking them. */
+        val skipSealed: Boolean = false,
+    ) : BackupStep {
+        /**
+         * The file has a sealed box (whatever its header counts say) and the person has neither
+         * unlocked it nor chosen to go without: the import waits for that choice, and never skips it by default.
+         */
+        val needsChoice: Boolean get() = secrets is BackupSecrets.Locked && !skipSealed
+    }
 }
+
+/** A saved host whose own sign-in the unlocked file would overwrite. */
+data class OverwriteKey(val id: String, val name: String)
 
 /**
  * Settings › Backup: every setting and host to one `rexpocket-settings/1` file, and such a file
@@ -503,15 +520,43 @@ class SettingsBackupper(
             }
             // What this phone says of each identity now: in use, already held, or not supported here.
             val plan = (opened as? OpenedSecrets.Opened)?.let { planIdentityRestore(Connections.of(app), it.tailnets) }.orEmpty()
-            val now = _step.value as? BackupStep.Preview ?: return@launch
+            val saved = if (opened is OpenedSecrets.Opened) withContext(Dispatchers.IO) { store.listWithSecrets() }.associateBy { it.id } else emptyMap()
+            // The preview as it is now, after every wait: closed, or another file, and this answer is not for it.
+            val now = (_step.value as? BackupStep.Preview)?.takeIf { it.backup == preview.backup } ?: return@launch
+            // The saved hosts that already sign in with something else: offered for overwriting, none ticked.
+            val overwritable = (opened as? OpenedSecrets.Opened)?.let { o ->
+                overwritableHosts(now.plan.hosts, o.hosts) { known, secret ->
+                    val h = saved[known.id]
+                    h != null && h.sshPassword == secret.password.orEmpty() && h.sshPrivateKey == secret.privateKey.orEmpty() && h.sshPassphrase == secret.passphrase.orEmpty()
+                }.map { OverwriteKey(it.existing!!.id, it.imported.name) }
+            }.orEmpty()
             _step.value = when (opened) {
                 null -> now.copy(secrets = BackupSecrets.Locked(sealed.hosts, sealed.tailnets, wrong = true))
-                is OpenedSecrets.Opened -> now.copy(secrets = BackupSecrets.Opened(opened.hosts, opened.tailnets), identityPlan = plan, restoreIdentity = false)
+                is OpenedSecrets.Opened -> now.copy(secrets = BackupSecrets.Opened(opened.hosts, opened.tailnets), identityPlan = plan, restoreIdentity = false, overwritable = overwritable)
                 // A box that opens and holds the wrong things is a bad file: nothing of it is imported.
                 is OpenedSecrets.Failed -> BackupStep.Menu(problem = opened.problem)
             }
             Diagnostics.event(TAG, "keys ${if (opened is OpenedSecrets.Opened) "opened (${opened.hosts.size} hosts, ${opened.tailnets.size} identities)" else "not opened"}")
         }
+    }
+
+    /** The explicit choice to import without the file's sealed SSH keys: those hosts get new keys, and the file can still be unlocked later. */
+    fun skipSealed() {
+        val preview = _step.value as? BackupStep.Preview ?: return
+        _step.value = preview.copy(skipSealed = true)
+    }
+
+    /** Ticks (or unticks) replacing the saved host [id]'s own sign-in with the file's. */
+    fun overwriteKey(id: String, on: Boolean) {
+        val preview = _step.value as? BackupStep.Preview ?: return
+        _step.value = preview.copy(replaceKeys = if (on) preview.replaceKeys + id else preview.replaceKeys - id)
+    }
+
+    /** Ticks (or unticks) every saved host the file's sign-ins would overwrite. */
+    fun overwriteAllKeys(on: Boolean) {
+        val preview = _step.value as? BackupStep.Preview ?: return
+        val all = preview.overwritable.map { it.id }.toSet()
+        _step.value = preview.copy(replaceKeys = if (on) preview.replaceKeys + all else preview.replaceKeys - all)
     }
 
     /** The person's confirm to put the file's tailnet identities back, which they only do on this phone after a reinstall. */
@@ -527,6 +572,8 @@ class SettingsBackupper(
     /** The one confirm: the hosts by Import hosts' rules, then every setting the preview showed. */
     fun apply() {
         val preview = _step.value as? BackupStep.Preview ?: return
+        // Sealed keys are unlocked, or left out on purpose: never skipped by a tap on Import alone.
+        if (preview.needsChoice) return
         val result = preview.plan.confirm(preview.confirmed)
         val secrets = (preview.secrets as? BackupSecrets.Opened)?.hosts.orEmpty()
         val replace = preview.replaceKeys
@@ -812,8 +859,38 @@ internal fun SettingsBackupSheet(
                         opens = true,
                         enabled = !s.opening,
                     ) { unlocking = true }
+                    // Skipping is its own explicit choice, never what Import does by default.
+                    SheetItem(
+                        label = stringResource(if (s.tailnets > 0 && s.hosts == 0) R.string.backup_skip_identity else R.string.backup_skip_keys),
+                        icon = R.drawable.ic_close,
+                        supporting = stringResource(if (s.tailnets > 0 && s.hosts == 0) R.string.backup_skip_identity_body else R.string.backup_skip_keys_body),
+                        detail = stringResource(if (step.skipSealed) R.string.alerts_on else R.string.alerts_off),
+                        checked = step.skipSealed,
+                        keepOpen = true,
+                        enabled = !s.opening,
+                    ) { backupper.skipSealed() }
                 }
                 is BackupSecrets.Opened -> {
+                    if (step.overwritable.isNotEmpty()) Group(stringResource(R.string.backup_group_overwrite)) {
+                        step.overwritable.forEach { k ->
+                            SheetItem(
+                                label = k.name,
+                                icon = R.drawable.ic_lock,
+                                supporting = stringResource(R.string.backup_overwrite_row),
+                                detail = stringResource(if (k.id in step.replaceKeys) R.string.alerts_on else R.string.alerts_off),
+                                checked = k.id in step.replaceKeys,
+                                keepOpen = true,
+                            ) { backupper.overwriteKey(k.id, k.id !in step.replaceKeys) }
+                        }
+                        val all = step.overwritable.all { it.id in step.replaceKeys }
+                        SheetItem(
+                            label = stringResource(R.string.backup_overwrite_all),
+                            icon = R.drawable.ic_check,
+                            detail = stringResource(if (all) R.string.alerts_on else R.string.alerts_off),
+                            checked = all,
+                            keepOpen = true,
+                        ) { backupper.overwriteAllKeys(!all) }
+                    }
                     if (s.hosts.isNotEmpty() || s.tailnets.isEmpty()) Group(stringResource(R.string.backup_group_keys)) {
                         SheetItem(stringResource(R.string.backup_unlocked, signIns), icon = R.drawable.ic_check, color = Colors.ok, keepOpen = true, enabled = false) {}
                     }
@@ -856,12 +933,20 @@ internal fun SettingsBackupSheet(
             val any = result.creates.isNotEmpty() || result.updates.isNotEmpty() || step.changes.isNotEmpty() || signIns > 0 ||
                 (step.restoreIdentity && step.identityPlan.any { it.status == IdentityStatus.Ready })
             Group {
+                // Nothing is imported until sealed keys are unlocked or left out by choice.
+                val ready = any && !step.needsChoice
                 SheetItem(
-                    stringResource(if (any) R.string.backup_apply else R.string.import_nothing),
-                    if (any) Colors.accent else Colors.muted,
+                    stringResource(
+                        when {
+                            step.needsChoice -> R.string.backup_choose_first
+                            any -> R.string.backup_apply
+                            else -> R.string.import_nothing
+                        },
+                    ),
+                    if (ready) Colors.accent else Colors.muted,
                     icon = R.drawable.ic_check,
                     keepOpen = true,
-                    enabled = any,
+                    enabled = ready,
                     onClick = backupper::apply,
                 )
             }
@@ -879,6 +964,11 @@ internal fun SettingsBackupSheet(
             export(to, passphrase)
         }
     }
+    // A backup with sealed keys asks for its passphrase as part of the flow, once per file; Cancel leaves the explicit choices.
+    val prompt = (step as? BackupStep.Preview)?.takeIf { it.needsChoice }?.backup
+    LaunchedEffect(prompt) { if (prompt != null) unlocking = true }
+    val choosing = (step as? BackupStep.Preview)?.needsChoice == true
+    LaunchedEffect(choosing) { if (!choosing) unlocking = false }
     if (unlocking && step is BackupStep.Preview) {
         PassphraseDialog(
             title = stringResource(R.string.backup_unlock),

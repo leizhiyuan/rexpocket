@@ -54,6 +54,7 @@ import me.leaver.rexpocket.core.HostImportParse
 import me.leaver.rexpocket.core.HostImportPlan
 import me.leaver.rexpocket.core.HostListExport
 import me.leaver.rexpocket.core.HostListFormat
+import me.leaver.rexpocket.core.SettingsFormat
 import me.leaver.rexpocket.core.ImportAddress
 import me.leaver.rexpocket.core.ImportField
 import me.leaver.rexpocket.core.ImportPlan
@@ -109,6 +110,9 @@ class HostImporter(
     private val rexHosts: suspend (hostId: String) -> HostImportParse?,
     /** The tailnet accounts, to name a host's account in a list and find it again. */
     private val profiles: () -> TailnetProfiles = { TailnetProfiles() },
+    /** A file or text that is a settings backup, not a host list, goes to Settings › Backup (its settings, its sealed keys, its Unlock). */
+    private val toBackupFile: (Uri) -> Unit = {},
+    private val toBackupText: (String) -> Unit = {},
 ) {
     private val _step = MutableStateFlow<HostImportStep?>(null)
     val step: StateFlow<HostImportStep?> = _step
@@ -132,7 +136,14 @@ class HostImporter(
 
     /** A list as text: pasted, or shared from another app. */
     fun readText(text: String) {
-        plan(HostListFormat.parse(text), ImportFrom.File)
+        if (SettingsFormat.mentionsFormat(text)) handOver { toBackupText(text) } else plan(HostListFormat.parse(text), ImportFrom.File)
+    }
+
+    /** What was chosen here is a settings backup, not a host list: it goes to Settings › Backup, and the person is told. */
+    private fun handOver(open: () -> Unit) {
+        _step.value = null
+        toast(app, app.getString(R.string.import_is_backup))
+        open()
     }
 
     /**
@@ -147,7 +158,8 @@ class HostImporter(
                     app.contentResolver.openInputStream(uri)?.use { input ->
                         val out = java.io.ByteArrayOutputStream()
                         val buf = ByteArray(8192)
-                        while (out.size() <= HostListFormat.MAX_BYTES) {
+                        // As far as a settings backup may go: whichever it is is told from the whole file.
+                        while (out.size() <= SettingsFormat.MAX_BYTES) {
                             val n = input.read(buf)
                             if (n < 0) break
                             out.write(buf, 0, n)
@@ -157,6 +169,11 @@ class HostImporter(
                 }.getOrNull()
             }
             val head = bytes?.let { String(it, 0, minOf(it.size, HostListFormat.MAX_BYTES), Charsets.UTF_8) }
+            // A settings backup names its own format; it carries a host list too, so it is looked for first.
+            if (bytes != null && SettingsFormat.mentionsFormat(String(bytes, Charsets.UTF_8))) {
+                handOver { toBackupFile(uri) }
+                return@launch
+            }
             if (otherwise != null && (head == null || !HostListFormat.mentionsFormat(head))) {
                 otherwise()
                 return@launch
