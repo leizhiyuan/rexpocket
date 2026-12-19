@@ -192,6 +192,8 @@ sealed interface BackupStep {
         val overwritable: List<OverwriteKey> = emptyList(),
         /** The person's explicit choice to import without the file's sealed SSH keys (or identities), not unlocking them. */
         val skipSealed: Boolean = false,
+        /** The passphrase dialog is open: it opens by itself on a file with a sealed box, and again from Unlock. */
+        val asking: Boolean = false,
     ) : BackupStep {
         /**
          * The file has a sealed box (whatever its header counts say) and the person has neither
@@ -460,6 +462,8 @@ class SettingsBackupper(
                             changes,
                             secrets = backup.secrets?.let { BackupSecrets.Locked(it.hosts, it.tailnets) } ?: BackupSecrets.None,
                             replaceKeys = store.keysToRetry(hosts),
+                            // A sealed box asks for its passphrase as part of the flow.
+                            asking = backup.secrets != null,
                         )
                     }
                 }
@@ -509,7 +513,7 @@ class SettingsBackupper(
     fun unlock(passphrase: String) {
         val preview = _step.value as? BackupStep.Preview ?: return
         val sealed = preview.backup.secrets ?: return
-        _step.value = preview.copy(secrets = BackupSecrets.Locked(sealed.hosts, sealed.tailnets, opening = true))
+        _step.value = preview.copy(secrets = BackupSecrets.Locked(sealed.hosts, sealed.tailnets, opening = true), asking = false)
         scope.launch {
             val opened = withContext(Dispatchers.Default) {
                 try {
@@ -538,6 +542,18 @@ class SettingsBackupper(
             }
             Diagnostics.event(TAG, "keys ${if (opened is OpenedSecrets.Opened) "opened (${opened.hosts.size} hosts, ${opened.tailnets.size} identities)" else "not opened"}")
         }
+    }
+
+    /** Opens the passphrase dialog (Unlock). */
+    fun ask() {
+        val preview = _step.value as? BackupStep.Preview ?: return
+        _step.value = preview.copy(asking = true)
+    }
+
+    /** Closes the passphrase dialog without a passphrase: the page keeps Unlock and Import without SSH keys. */
+    fun stopAsking() {
+        val preview = _step.value as? BackupStep.Preview ?: return
+        _step.value = preview.copy(asking = false)
     }
 
     /** The explicit choice to import without the file's sealed SSH keys: those hosts get new keys, and the file can still be unlocked later. */
@@ -707,7 +723,6 @@ internal fun SettingsBackupSheet(
     // The passphrase waits here while the file picker is open, and only there: never saved.
     var sealWith by remember { mutableStateOf<String?>(null) }
     var asking by remember { mutableStateOf<ExportTo?>(null) }
-    var unlocking by rememberSaveable { mutableStateOf(false) }
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> uri?.let { backupper.readUri(it) } }
     val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
         if (uri != null) backupper.saveTo(uri, sealWith)
@@ -858,7 +873,7 @@ internal fun SettingsBackupSheet(
                         keepOpen = true,
                         opens = true,
                         enabled = !s.opening,
-                    ) { unlocking = true }
+                    ) { backupper.ask() }
                     // Skipping is its own explicit choice, never what Import does by default.
                     SheetItem(
                         label = stringResource(if (s.tailnets > 0 && s.hosts == 0) R.string.backup_skip_identity else R.string.backup_skip_keys),
@@ -964,19 +979,14 @@ internal fun SettingsBackupSheet(
             export(to, passphrase)
         }
     }
-    // A backup with sealed keys asks for its passphrase as part of the flow, once per file; Cancel leaves the explicit choices.
-    val prompt = (step as? BackupStep.Preview)?.takeIf { it.needsChoice }?.backup
-    LaunchedEffect(prompt) { if (prompt != null) unlocking = true }
-    val choosing = (step as? BackupStep.Preview)?.needsChoice == true
-    LaunchedEffect(choosing) { if (!choosing) unlocking = false }
-    if (unlocking && step is BackupStep.Preview) {
+    // A backup with sealed keys asks for its passphrase as part of the flow (the model opens it); Cancel leaves the explicit choices.
+    if (step is BackupStep.Preview && step.asking) {
         PassphraseDialog(
             title = stringResource(R.string.backup_unlock),
             body = stringResource(R.string.backup_unlock_body),
             confirm = false,
-            onDismiss = { unlocking = false },
+            onDismiss = backupper::stopAsking,
         ) { passphrase ->
-            unlocking = false
             backupper.unlock(passphrase)
         }
     }

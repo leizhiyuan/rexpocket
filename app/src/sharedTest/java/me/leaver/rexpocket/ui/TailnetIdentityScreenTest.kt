@@ -73,9 +73,18 @@ class TailnetIdentityScreenTest {
         val m = tailnetModel(compose, node, listOf(TailnetSamples.macHost), joined = joined)
         model = m
         compose.setContent { RexPocketApp(m) }
-        compose.runOnUiThread { m.settingsBackup.offerShare(ShareRequest(file, emptyList()), "text/plain") {} }
+        offerFile(m)
         compose.awaitThat { seen(string(R.string.backup_preview_title)) }
         return m
+    }
+
+    /**
+     * The file as a share, its passphrase dialog put away at once: the dialog opens by itself on a sealed
+     * file, and its focused field blinks, so the test could never wait for the app to be idle.
+     */
+    private fun offerFile(m: RexViewModel) = compose.runOnUiThread {
+        m.settingsBackup.offerShare(ShareRequest(file, emptyList()), "text/plain") {}
+        m.settingsBackup.stopAsking()
     }
 
     private fun unlock(m: RexViewModel) {
@@ -98,7 +107,7 @@ class TailnetIdentityScreenTest {
         assertNull("no identity without the confirm", node.identities["tailscale"])
 
         // Again, confirmed.
-        compose.runOnUiThread { m.settingsBackup.offerShare(ShareRequest(file, emptyList()), "text/plain") {} }
+        offerFile(m)
         compose.awaitThat { seen(string(R.string.backup_preview_title)) }
         unlock(m)
         compose.onNodeWithText(string(R.string.backup_identity_confirm)).performScrollTo().performClick()

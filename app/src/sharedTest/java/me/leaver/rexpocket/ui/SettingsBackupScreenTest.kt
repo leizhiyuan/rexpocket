@@ -171,6 +171,9 @@ class SettingsBackupScreenTest {
             passphrase = "correct horse battery",
         ).text
         share(m, text)
+        // The passphrase dialog opened by itself; it is put away, as its focused field blinks and the test waits for idle.
+        compose.runOnUiThread { assertTrue((m.settingsBackup.step.value as BackupStep.Preview).asking) }
+        compose.runOnUiThread { m.settingsBackup.stopAsking() }
         compose.awaitThat { seen(string(R.string.backup_locked, 1)) }
         assertTrue(seen(string(R.string.import_new_key, "rexpocket:fresh")))
 

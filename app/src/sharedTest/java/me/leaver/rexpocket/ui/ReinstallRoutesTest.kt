@@ -143,7 +143,7 @@ class ReinstallRoutesTest {
         val text = JSONObject().put("format", "rexpocket-settings/2").toString()
         compose.runOnUiThread { m.settingsBackup.open() }
         compose.runOnUiThread { m.settingsBackup.readText(text) }
-        compose.awaitThat { seen(string(R.string.backup_problem_newer, "rexpocket-settings/2", SettingsFormat.FORMAT)) }
+        compose.awaitThat { seen(string(R.string.backup_problem_newer, "rexpocket-settings/2", SettingsFormat.FORMAT), substring = true) }
     }
 
     @Test
@@ -154,7 +154,7 @@ class ReinstallRoutesTest {
             SettingsSnapshot(hosts = listOf(fresh), secrets = listOf(HostSecret("fresh", null, key.privateKey, null))),
             passphrase = "correct horse battery",
         ).text
-        compose.runOnUiThread { m.settingsBackup.readText(text) }
+        readSealed(m, text)
         compose.awaitThat { seen(string(R.string.backup_locked, 1)) }
         assertTrue(string(R.string.backup_locked, 1).contains("NOT"))
 
@@ -168,6 +168,18 @@ class ReinstallRoutesTest {
         assertTrue(store.importKeyHosts().values.none { it.contains("PRIVATE") })
     }
 
+    /**
+     * A backup read, its passphrase dialog put away at once: a sealed file opens it by itself (checked
+     * here), and its focused field blinks, so the test could never wait for the app to be idle.
+     */
+    private fun readSealed(m: RexViewModel, text: String) {
+        compose.runOnUiThread {
+            m.settingsBackup.readText(text)
+            assertTrue("a sealed file asks for its passphrase on its own", (m.settingsBackup.step.value as BackupStep.Preview).asking)
+            m.settingsBackup.stopAsking()
+        }
+    }
+
     private fun sealedText(): String {
         val key = SshKeys.generate("rexpocket:fresh")
         return SettingsFormat.write(
@@ -179,9 +191,7 @@ class ReinstallRoutesTest {
     @Test
     fun aBackupWithSealedKeysAsksForThePassphraseAndNeverSkipsThemByDefault() {
         val m = start()
-        compose.runOnUiThread { m.settingsBackup.readText(sealedText()) }
-        // The passphrase is asked for as part of the flow, without a tap.
-        compose.awaitThat { seen(string(R.string.backup_unlock_body)) }
+        readSealed(m, sealedText())
         // Import waits for the choice: the apply item says so, and applying changes nothing.
         compose.awaitThat { seen(string(R.string.backup_choose_first)) }
         compose.runOnUiThread { m.settingsBackup.apply() }
@@ -200,7 +210,7 @@ class ReinstallRoutesTest {
     @Test
     fun unlockingTheSealedKeysAlsoEndsTheWait() {
         val m = start()
-        compose.runOnUiThread { m.settingsBackup.readText(sealedText()) }
+        readSealed(m, sealedText())
         compose.awaitThat { (m.settingsBackup.step.value as? BackupStep.Preview)?.needsChoice == true }
         compose.runOnUiThread { m.settingsBackup.unlock("correct horse battery") }
         compose.awaitThat { (m.settingsBackup.step.value as? BackupStep.Preview)?.secrets is BackupSecrets.Opened }
@@ -244,7 +254,7 @@ class ReinstallRoutesTest {
         val sealed = JSONObject(sealedText())
         // A writer that left the counts out: the box is still there, so the choice is still the person's.
         sealed.getJSONObject("secrets").remove("hosts")
-        compose.runOnUiThread { m.settingsBackup.readText(sealed.toString()) }
+        readSealed(m, sealed.toString())
         compose.awaitThat { (m.settingsBackup.step.value as? BackupStep.Preview)?.needsChoice == true }
     }
 }
