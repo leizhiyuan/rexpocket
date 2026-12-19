@@ -397,6 +397,24 @@ int rp_color(RpTerminal *t, int which, const uint8_t *rgb) {
   return ghostty_terminal_set(t->terminal, options[which], rgb ? &color : NULL);
 }
 
+// The first `count` entries of the 256-colour palette, so the ones a program names by number
+// (0-15 for the ANSI colours) come out in the colours the app's theme asks for. The rest keep the
+// library's own, read back from the terminal before the sixteen are replaced. A NULL rgb resets the
+// whole palette.
+int rp_palette(RpTerminal *t, const uint8_t *rgb, size_t count) {
+  if (count > 16) return GHOSTTY_INVALID_VALUE;
+  if (!rgb) return ghostty_terminal_set(t->terminal, GHOSTTY_TERMINAL_OPT_COLOR_PALETTE, NULL);
+  GhosttyColorRgb palette[256];
+  int r = ghostty_terminal_get(t->terminal, GHOSTTY_TERMINAL_DATA_COLOR_PALETTE_DEFAULT, palette);
+  if (r != 0) return r;
+  for (size_t i = 0; i < count; i++) {
+    palette[i].r = rgb[i * 3];
+    palette[i].g = rgb[i * 3 + 1];
+    palette[i].b = rgb[i * 3 + 2];
+  }
+  return ghostty_terminal_set(t->terminal, GHOSTTY_TERMINAL_OPT_COLOR_PALETTE, palette);
+}
+
 void rp_scroll(RpTerminal *t, int32_t lines, int bottom) {
   GhosttyTerminalScrollViewport behavior = {0};
   behavior.tag = bottom ? GHOSTTY_TERMINAL_SCROLL_VIEWPORT_BOTTOM : GHOSTTY_TERMINAL_SCROLL_VIEWPORT_DELTA;

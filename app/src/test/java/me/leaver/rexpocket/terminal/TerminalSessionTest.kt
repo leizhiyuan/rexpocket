@@ -65,6 +65,20 @@ class TerminalSessionTest {
     private fun assertNotEquals(unexpected: Int, actual: Int) = assertFalse("$actual", unexpected == actual)
 
     @Test
+    fun theThemesPaletteColoursTheAnsiSlotsItNames() {
+        val session = terminal(10, 1, "a\u001b[31mb\u001b[91mc")
+        session.theme = TerminalTheme(
+            0xFF111111.toInt(), 0xFF000000.toInt(), 0xFF0000FF.toInt(), 0xFFCCCCCC.toInt(),
+            // Slot 1 only: the bright red a program names as 91 keeps the library's own.
+            intArrayOf(0xFF1E1E2E.toInt(), 0xFFF38BA8.toInt()),
+        )
+        val frame = session.frameOf()
+
+        assertEquals(0xFFF38BA8.toInt(), frame.fg[frame.index(1, 0)])
+        assertNotEquals(0xFFF38BA8.toInt(), frame.fg[frame.index(2, 0)])
+    }
+
+    @Test
     fun aWideCharacterTakesTwoCellsAndSelectsAsOne() {
         val frame = terminal(10, 1, "你好a").frameOf()
 

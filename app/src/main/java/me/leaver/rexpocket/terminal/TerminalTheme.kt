@@ -6,4 +6,6 @@ internal data class TerminalTheme(
     val background: Int,
     val cursor: Int,
     val selection: Int,
+    /** The 16 ANSI colours; empty leaves the library's own palette in place. */
+    val palette: IntArray = IntArray(0),
 )

@@ -269,6 +269,24 @@ JNIEXPORT jint JNICALL FN(nativeSetColor)(JNIEnv *env, jclass cls, jlong handle,
   return rp_color(TERM(handle), which, rgb);
 }
 
+// The ANSI colours a program names by number 0-15, as ARGB whose alpha is ignored. Fewer than 16
+// leave the remaining entries alone; the rest of the 256-colour palette is the library's own.
+JNIEXPORT jint JNICALL FN(nativeSetPalette)(JNIEnv *env, jclass cls, jlong handle, jintArray argb) {
+  (void)cls;
+  if (!argb) return GHOSTTY_INVALID_VALUE;
+  jsize count = (*env)->GetArrayLength(env, argb);
+  if (count <= 0 || count > 16) return GHOSTTY_INVALID_VALUE;
+  jint colors[16];
+  (*env)->GetIntArrayRegion(env, argb, 0, count, colors);
+  uint8_t rgb[16 * 3];
+  for (jsize i = 0; i < count; i++) {
+    rgb[i * 3] = (uint8_t)(colors[i] >> 16);
+    rgb[i * 3 + 1] = (uint8_t)(colors[i] >> 8);
+    rgb[i * 3 + 2] = (uint8_t)colors[i];
+  }
+  return rp_palette(TERM(handle), rgb, (size_t)count);
+}
+
 JNIEXPORT void JNICALL FN(nativeScroll)(JNIEnv *env, jclass cls, jlong handle, jint lines) {
   (void)env; (void)cls;
   rp_scroll(TERM(handle), lines, 0);
