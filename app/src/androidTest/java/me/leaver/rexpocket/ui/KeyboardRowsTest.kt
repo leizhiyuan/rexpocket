@@ -10,11 +10,18 @@ import androidx.activity.compose.setContent
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeLeft
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.Lifecycle
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import kotlinx.coroutines.runBlocking
+import me.leaver.rexpocket.core.Desk
 import me.leaver.rexpocket.R
 import me.leaver.rexpocket.terminal.TerminalFrame
 import me.leaver.rexpocket.terminal.TerminalSession
@@ -399,6 +406,48 @@ class KeyboardRowsTest {
         if (!frame().alternateScreen) openEditor()
         shot("editor-10-back-from-background")
         assertRowsAreTheRowsOnScreen("back from the background")
+    }
+
+    @Test
+    fun theFnPanelStaysAboveTheRealKeyboardWithoutTakingFocus() {
+        openEditor()
+        raiseTheRealKeyboard()
+        assertEditorFitsAboveKeyboard()
+        compose.onNodeWithTag(groupKeyTag("fn")).performScrollTo().performClick()
+        compose.waitForIdle()
+        val panel = compose.onNodeWithTag(groupPanelTag("fn"), useUnmergedTree = true).fetchSemanticsNode()
+        val dock = compose.bounds(DOCK_TAG)
+        assertTrue("the Fn panel is above the key bar", panel.positionInWindow.y + panel.size.height <= dock.top + 1)
+        assertTrue("the Fn panel stays on screen", panel.positionInWindow.y >= 0)
+        assertTrue("the Fn panel leaves the keyboard open",
+            ViewCompat.getRootWindowInsets(content)!!.isVisible(WindowInsetsCompat.Type.ime()))
+        assertRowsAreTheRowsOnScreen("Fn panel open")
+        shot("editor-11-fn-panel")
+        compose.onNodeWithTag(groupKeyTag("fn")).performClick()
+        assertRowsAreTheRowsOnScreen("Fn panel closed")
+    }
+
+    @Test
+    fun aSplitPaneGetsItsOwnRowsWithTheKeyboardUp() {
+        openEditor()
+        keyboard(up = true)
+        assertEditorFitsAboveKeyboard()
+        val previous = session()
+        val other = runBlocking {
+            Desk(desk.rex.endpoint).use { client ->
+                client.connect()
+                client.attach(desk.ids[0])
+                client.split(desk.ids[0], block)
+            }
+        }
+        settled { compose.onAllNodesWithText("shell").fetchSemanticsNodes().size >= 2 }
+        // Use the pane's own gesture, so focus moves through the same path as a phone swipe.
+        compose.onNodeWithTag(PANE_TAG).performTouchInput { swipeLeft() }
+        block = other
+        settled { session() !== previous && ptyRows() != null }
+        openEditor()
+        assertRowsAreTheRowsOnScreen("split pane")
+        shot("editor-12-split-pane")
     }
 
     private companion object {
