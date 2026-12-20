@@ -1,5 +1,6 @@
 package me.leaver.rexpocket.ui
 
+import android.app.UiAutomation
 import android.os.ParcelFileDescriptor
 import android.view.View
 import android.view.ViewGroup
@@ -9,6 +10,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performClick
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.lifecycle.Lifecycle
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import me.leaver.rexpocket.R
@@ -145,9 +147,12 @@ class KeyboardRowsTest {
 
     private fun send(bytes: ByteArray) = desk.rex.output(block, bytes)
 
+    /** The rows the phone last told Rex the pane has. */
+    private fun ptyRows(): Int? = desk.rex.sizes.lastOrNull { it.block == block }?.rows
+
     /** The program is told its window's size and redraws itself for it, as nvim does on SIGWINCH. */
     private fun redrawAfterResize(rows: Int) {
-        compose.awaitThat(10_000) { desk.rex.sizes.lastOrNull()?.rows == rows }
+        compose.awaitThat(10_000) { ptyRows() == rows }
         send(editor(frame().rows.coerceAtMost(rows)))
         compose.awaitThat { frame().rowText(0).startsWith("line 1") }
     }
@@ -178,27 +183,54 @@ class KeyboardRowsTest {
         shell("screencap -p $SHOTS/$name.png")
     }
 
+    /** Raises the emulator's own keyboard with the key bar's key; the case is skipped where none comes up. */
+    private fun raiseTheRealKeyboard() {
+        // The emulator has a keyboard on the desk, which keeps the screen keyboard away unless asked.
+        shell("settings put secure show_ime_with_hard_keyboard 1")
+        compose.onNodeWithContentDescription(compose.activity.getString(R.string.key_keyboard)).performClick()
+        var up = false
+        val until = System.currentTimeMillis() + 15_000
+        while (!up && System.currentTimeMillis() < until) {
+            compose.waitForIdle()
+            up = ViewCompat.getRootWindowInsets(content)?.isVisible(WindowInsetsCompat.Type.ime()) == true
+            if (!up) Thread.sleep(200)
+        }
+        assumeTrue("this emulator raised no screen keyboard", up)
+    }
+
+    private fun rotate(landscape: Boolean) {
+        InstrumentationRegistry.getInstrumentation().uiAutomation
+            .setRotation(if (landscape) UiAutomation.ROTATION_FREEZE_90 else UiAutomation.ROTATION_FREEZE_0)
+        compose.waitForIdle()
+        // The window settles - the keyboard too - before the rows are looked at.
+        Thread.sleep(2_000)
+        compose.waitForIdle()
+    }
+
     // ---- Cases ------------------------------------------------------------------------------
 
-    private fun assertEditorFitsAboveKeyboard() {
+    private fun assertEditorFitsAboveKeyboard() = assertRowsAreTheRowsOnScreen("keyboard up")
+
+    /** The pty has the rows between the top of the pane and the top of the key bar, whatever is up. */
+    private fun assertRowsAreTheRowsOnScreen(situation: String) {
         // The pty is told the rows that are on screen, once the size has held still.
         try {
-            compose.awaitThat(10_000) { geometry().visibleRows > 0 && desk.rex.sizes.lastOrNull()?.rows == geometry().visibleRows }
+            compose.awaitThat(15_000) { geometry().visibleRows >= 4 && ptyRows() == geometry().visibleRows && frame().rows == geometry().visibleRows }
         } catch (e: AssertionError) {
-            throw AssertionError("the pty was not given the visible rows: ${describe()}", e)
+            throw AssertionError("$situation: the pty was not given the visible rows: ${describe()}", e)
         }
         val g = geometry()
-        assertEquals("the pane is not slid up: its first row is where it was (${describe()})", 0, g.slidUp)
-        assertTrue("no row is under the key bar (${describe()})", g.viewBottom <= g.dockTop + 1)
-        assertEquals("the grid is the rows on screen (${describe()})", g.visibleRows, frame().rows)
+        assertEquals("$situation: the pane is not slid up: its first row is where it was (${describe()})", 0, g.slidUp)
+        assertTrue("$situation: no row is under the key bar (${describe()})", g.viewBottom <= g.dockTop + 1)
+        assertEquals("$situation: the grid is the rows on screen (${describe()})", g.visibleRows, frame().rows)
 
         // The program redraws for that size: its cursor and last line are on screen, its first line is the top.
         redrawAfterResize(g.visibleRows)
         val frame = frame()
-        assertEquals("the first line is still the top row", "line 1", frame.rowText(0).trim())
-        assertEquals("the cursor is on its line (${describe()})", 3, frame.cursorY)
-        assertTrue("the cursor's row is on screen (${describe()})", (frame.cursorY + 1) * g.row <= minOf(g.viewBottom, g.dockTop) - maxOf(g.viewTop, g.paneTop))
-        assertEquals("the last line is the last row on screen", "-- INSERT --", frame.rowText(g.visibleRows - 1).trim())
+        assertEquals("$situation: the first line is still the top row", "line 1", frame.rowText(0).trim())
+        assertEquals("$situation: the cursor is on its line (${describe()})", 3, frame.cursorY)
+        assertTrue("$situation: the cursor's row is on screen (${describe()})", (frame.cursorY + 1) * g.row <= minOf(g.viewBottom, g.dockTop) - maxOf(g.viewTop, g.paneTop))
+        assertEquals("$situation: the last line is the last row on screen", "-- INSERT --", frame.rowText(g.visibleRows - 1).trim())
     }
 
     @Test
@@ -223,7 +255,7 @@ class KeyboardRowsTest {
         keyboard(up = false)
         redrawAfterResize(full)
         shot("editor-3-keyboard-closed-again")
-        assertEquals("the pty has the whole pane again (${describe()})", full, desk.rex.sizes.last().rows)
+        assertEquals("the pty has the whole pane again (${describe()})", full, ptyRows())
         assertEquals("the grid has it too", full, frame().rows)
         assertEquals("the pane is where it was", 0, geometry().slidUp)
         assertEquals("-- INSERT --", frame().rowText(full - 1).trim())
@@ -259,7 +291,7 @@ class KeyboardRowsTest {
         send("\u001b[?1049l\r\n% ".toByteArray())
         compose.awaitThat { !frame().alternateScreen }
         try {
-            compose.awaitThat(10_000) { desk.rex.sizes.lastOrNull()?.rows == full }
+            compose.awaitThat(10_000) { ptyRows() == full }
         } catch (e: AssertionError) {
             throw AssertionError("the pty did not get the whole pane back: ${describe()}", e)
         }
@@ -270,23 +302,88 @@ class KeyboardRowsTest {
     @Test
     fun theRealKeyboardGivesTheSameRows() {
         val full = openEditor()
-        // The emulator has a keyboard on the desk, which keeps the screen keyboard away unless asked.
-        shell("settings put secure show_ime_with_hard_keyboard 1")
-        compose.onNodeWithContentDescription(compose.activity.getString(R.string.key_keyboard)).performClick()
-        var up = false
-        val until = System.currentTimeMillis() + 15_000
-        while (!up && System.currentTimeMillis() < until) {
-            compose.waitForIdle()
-            up = ViewCompat.getRootWindowInsets(content)?.isVisible(WindowInsetsCompat.Type.ime()) == true
-            if (!up) Thread.sleep(200)
-        }
-        assumeTrue("this emulator raised no screen keyboard", up)
+        raiseTheRealKeyboard()
         try {
             assertEditorFitsAboveKeyboard()
         } finally {
             shot("editor-4-real-keyboard")
         }
         assertTrue(geometry().visibleRows < full)
+    }
+
+    @Test
+    fun aKeyboardOnTheDeskLeavesTheWholePane() {
+        // No screen keyboard, so no inset: the editor has every row of the pane, as it always had.
+        val full = openEditor()
+        compose.waitForIdle()
+        Thread.sleep(500)
+        shot("editor-5-no-keyboard")
+        val g = geometry()
+        assertEquals("the grid is the pane (${describe()})", g.visibleRows, frame().rows)
+        assertEquals("the pty has it (${describe()})", full, ptyRows())
+        assertEquals("nothing is slid (${describe()})", 0, g.slidUp)
+        assertTrue("the last row is above the key bar (${describe()})", g.viewBottom <= g.dockTop + 1)
+    }
+
+    @Test
+    fun theRowsFollowTheKeyboardAcrossARotation() {
+        openEditor()
+        raiseTheRealKeyboard()
+        try {
+            assertEditorFitsAboveKeyboard()
+            rotate(landscape = true)
+            // Whatever room the keyboard leaves in the wider screen, the pty has exactly that.
+            assertRowsAreTheRowsOnScreen("landscape")
+            shot("editor-6-landscape")
+            rotate(landscape = false)
+            assertRowsAreTheRowsOnScreen("portrait again")
+            shot("editor-7-portrait-again")
+        } finally {
+            InstrumentationRegistry.getInstrumentation().uiAutomation.setRotation(UiAutomation.ROTATION_UNFREEZE)
+        }
+    }
+
+    @Test
+    fun eachTabGetsItsOwnRuleWithTheKeyboardUp() {
+        val full = openEditor()
+        keyboard(up = true)
+        assertEditorFitsAboveKeyboard()
+        // The other tab of the session holds a shell: it is not made smaller because the one before it was.
+        val view = requireNotNull(model.pocket.value.view)
+        val session = requireNotNull(model.pocket.value.activeSessionId)
+        val other = view.windows.first { w -> w.blocks.none { it.id == block } }
+        compose.runOnUiThread { model.openTab(session, other.id) }
+        compose.awaitThat { model.pocket.value.view?.focusedBlock()?.id == other.blocks[0].id }
+        block = other.blocks[0].id
+        compose.awaitThat(15_000) { terminal()?.session?.frame() != null && ptyRows() != null }
+        compose.awaitThat { !frame().alternateScreen }
+        Thread.sleep(500)
+        compose.waitForIdle()
+        shot("editor-8-other-tab-shell")
+        assertEquals("the shell keeps the whole grid (${describe()})", full, frame().rows)
+        assertEquals("and the pty has it (${describe()})", full, ptyRows())
+        // And an editor started there, with the keyboard up, is given the rows on screen.
+        openEditor()
+        assertEditorFitsAboveKeyboard()
+        shot("editor-9-other-tab-editor")
+    }
+
+    @Test
+    fun theRowsAreRightAfterComingBackFromTheBackground() {
+        openEditor()
+        raiseTheRealKeyboard()
+        assertEditorFitsAboveKeyboard()
+        compose.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
+        Thread.sleep(1_000)
+        compose.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
+        compose.waitForIdle()
+        compose.awaitThat(15_000) { terminal()?.session?.frame() != null }
+        Thread.sleep(1_000)
+        compose.waitForIdle()
+        // A reconnect may have brought the pane's picture back from Rex; the editor is drawn again if so.
+        if (!frame().alternateScreen) openEditor()
+        shot("editor-10-back-from-background")
+        assertRowsAreTheRowsOnScreen("back from the background")
     }
 
     private companion object {
