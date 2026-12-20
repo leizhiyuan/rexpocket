@@ -8,6 +8,7 @@ import android.view.ViewGroup
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.click
@@ -337,6 +338,7 @@ class KeyboardRowsTest {
             settled { frame().cursorY == 0 && frame().rowText(0).trim() == "%" }
             try {
                 assertMainCursorVisible("clear=${step == 1}")
+                if (step == 0) assertNoPaneDrawingBehindIme()
             } finally {
                 shot(if (step == 0) "shell-13-top-cursor" else "shell-14-cleared-top-cursor")
             }
@@ -345,6 +347,29 @@ class KeyboardRowsTest {
             assertEquals("the shell's PTY grid stays held", rows, ptyRows())
             assertTrue("the real IME stays up",
                 ViewCompat.getRootWindowInsets(content)?.isVisible(WindowInsetsCompat.Type.ime()) == true)
+        }
+    }
+
+    /** PixelCopy reads the app window, including the area the separate IME window covers. */
+    private fun assertNoPaneDrawingBehindIme() {
+        val pane = compose.onNodeWithTag(PANE_TAG)
+        val paneTop = pane.fetchSemanticsNode().boundsInRoot.top
+        val dockBottom = compose.onNodeWithTag(DOCK_TAG).fetchSemanticsNode().boundsInRoot.bottom
+        val row = geometry().row
+        // Stay clear of the dock's shadow; two filled terminal rows must be blank here.
+        val start = (dockBottom - paneTop + row * 2).toInt()
+        val image = pane.captureToImage()
+        assertTrue("the probe must be inside the app's IME-covered area", start < image.height)
+        val height = minOf((row * 2).toInt().coerceAtLeast(1), image.height - start)
+        val pixels = IntArray(image.width * height)
+        image.readPixels(pixels, startY = start, width = image.width, height = height)
+        for (y in 0 until height) {
+            val background = pixels[(y + 1) * image.width - 1]
+            for (x in 0 until image.width - 1) {
+                if (pixels[y * image.width + x] != background) {
+                    throw AssertionError("the pane draws behind the IME at $x,${start + y}")
+                }
+            }
         }
     }
 
