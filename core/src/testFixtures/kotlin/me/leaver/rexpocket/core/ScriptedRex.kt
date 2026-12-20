@@ -229,6 +229,12 @@ class ScriptedRex(
      */
     val inputs = CopyOnWriteArrayList<String>()
 
+    /** A pane's pty size as the phone set it with `com.superlogical.terminal.resize`. */
+    data class PaneSize(val block: String, val columns: Int, val rows: Int)
+
+    /** Every size the phone set, in order: what the program in the pane is told its window is. */
+    val sizes = CopyOnWriteArrayList<PaneSize>()
+
     /** The block of each tab's layout, as `session.create` and `session.new_window` asked for it, in order. */
     val layouts = CopyOnWriteArrayList<JSONObject>()
 
@@ -1057,6 +1063,9 @@ class ScriptedRex(
             }
             "com.superlogical.terminal.resize", "block.event" -> {
                 val (_, block) = pane(client, payload)
+                if (method == "com.superlogical.terminal.resize") {
+                    payload.optJSONObject("args")?.let { sizes += PaneSize(block, it.optInt("columns"), it.optInt("rows")) }
+                }
                 val event = payload.optJSONObject("event")
                 if (method == "block.event" && event?.optString("type") == "paste") {
                     val text = event.optJSONObject("payload")?.optString("text").orEmpty()
