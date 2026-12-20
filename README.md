@@ -101,9 +101,18 @@ trust.
 at its MagicDNS name. Nothing has to be opened on the router.
 
 **Over SSH.** Install Rex on the computer, as `rex server install` does, so a non-interactive
-login can run `rex` (the app also looks in `~/.local/bin`). Nothing has to be opened: the app
-reaches the server through the machine's own SSH daemon. How the transport works is described in
-[docs/design/ssh-hosts.md](docs/design/ssh-hosts.md).
+login can run `rex` (the app also looks in `~/.local/bin`, `/usr/local/bin` and `/usr/bin`). A
+non-interactive SSH login does not read the interactive shell's PATH. On macOS the Rex app keeps the
+server under `~/Library/Application Support/com.superlogical.rex/RexServer/`, so link it into one of
+those folders through `Versions/Current`, which stays valid across updates:
+
+```sh
+mkdir -p ~/.local/bin
+ln -s "$HOME/Library/Application Support/com.superlogical.rex/RexServer/Versions/Current/Rex Server.app/Contents/MacOS/rex" ~/.local/bin/rex
+```
+
+Nothing has to be opened: the app reaches the server through the machine's own SSH daemon. How the
+transport works is described in [docs/design/ssh-hosts.md](docs/design/ssh-hosts.md).
 
 ## Use the app
 
