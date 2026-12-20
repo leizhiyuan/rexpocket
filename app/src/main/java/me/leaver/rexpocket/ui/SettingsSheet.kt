@@ -39,11 +39,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import me.leaver.rexpocket.BuildConfig
 import me.leaver.rexpocket.R
-import me.leaver.rexpocket.core.CtrlCKey
 import me.leaver.rexpocket.core.PocketState
 import me.leaver.rexpocket.core.TailscaleMode
 import me.leaver.rexpocket.core.UpdateChannel
 import me.leaver.rexpocket.data.ClipboardReadPolicy
+import me.leaver.rexpocket.data.CtrlCKey
 import me.leaver.rexpocket.data.DesignMode
 import me.leaver.rexpocket.data.SavedHost
 import me.leaver.rexpocket.data.TailscaleSettings

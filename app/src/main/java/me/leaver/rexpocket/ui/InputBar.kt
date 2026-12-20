@@ -84,13 +84,12 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import me.leaver.rexpocket.R
-import me.leaver.rexpocket.core.CtrlCKey
-import me.leaver.rexpocket.core.DeskKey
 import me.leaver.rexpocket.core.KeyModifiers
 import me.leaver.rexpocket.core.KeyPress
 import me.leaver.rexpocket.core.Latch
 import me.leaver.rexpocket.core.Mod
 import me.leaver.rexpocket.core.symbolPress
+import me.leaver.rexpocket.data.CtrlCKey
 import kotlin.math.abs
 
 // The bar under the terminal: the keys a phone keyboard does not have, in floating groups.
@@ -222,11 +221,10 @@ internal fun KeyBar(
                     },
                 ) { onKey(KeyPress("enter", 0), "") }
                 // Quick terminal symbols for shells and AI coding agents (aligned with Rex iOS's symbol strip).
-                Key("/", key) { onKey(KeyPress("slash", '/'.code, text = "/"), "") }
-                Key("-", key) { onKey(KeyPress("minus", '-'.code, text = "-"), "") }
-                Key("|", key) { onKey(KeyPress("backslash", '\\'.code, shifted = true, text = "\\"), "") }
-                Key("~", key) { onKey(KeyPress("backquote", '`'.code, shifted = true, text = "`"), "") }
-                FnKey(key, onDesk = onDeskKey, onSymbol = { symbol -> symbolPress(symbol)?.let { onKey(it, "") } })
+                for ((symbol, keyPress) in BAR_SYMBOLS) {
+                    Key(symbol.toString(), key) { onKey(keyPress, "") }
+                }
+                FnKey(key, onDesk = onDeskKey, onSymbol = { onKey(it, "") })
                 Key(stringResource(R.string.key_paste), key, icon = R.drawable.ic_paste) { onPaste() }
                 Key(
                     stringResource(R.string.upload_attach),
@@ -508,87 +506,6 @@ private fun ArrowStick(modifier: Modifier, onArrow: (String) -> Unit) {
     }
 }
 
-/** Where a pinned pad goes: centred over its key, and kept off the screen's edge, where the system's back gesture lives. */
-private fun popupAbove(edge: Int) = object : PopupPositionProvider {
-    override fun calculatePosition(anchorBounds: IntRect, windowSize: IntSize, layoutDirection: LayoutDirection, popupContentSize: IntSize): IntOffset {
-        val x = (anchorBounds.center.x - popupContentSize.width / 2)
-            .coerceIn(edge, maxOf(edge, windowSize.width - popupContentSize.width - edge))
-        val y = (anchorBounds.top - popupContentSize.height - anchorBounds.height / 3).coerceAtLeast(0)
-        return IntOffset(x, y)
-    }
-}
-
-/**
- * Fn: a tap pins the panel of the keys a phone keyboard lacks above the bar, and a second tap puts
- * it away. The panel is not focusable, so the phone keyboard stays up under it, and the bar's
- * modifiers can still be tapped while it is open: Shift then End selects, Ctrl then F5 is C-F5.
- */
-@Composable
-private fun FnKey(modifier: Modifier, onDesk: (DeskKey) -> Unit, onSymbol: (Char) -> Unit) {
-    var open by remember { mutableStateOf(false) }
-    val label = stringResource(R.string.key_more)
-    val state = stringResource(if (open) R.string.arrows_pinned else R.string.mod_off)
-    val edge = with(LocalDensity.current) { POPUP_EDGE.roundToPx() }
-    val above = remember(edge) { popupAbove(edge) }
-    Box(
-        modifier.height(KEY_HEIGHT).clip(RoundedCornerShape(Radius.chip))
-            .background(if (open) Colors.keyOn else Colors.clear)
-            .clickable(role = Role.Button) { open = !open }
-            .semantics { contentDescription = label; stateDescription = state }
-            .padding(horizontal = KEY_PAD),
-        contentAlignment = Alignment.Center,
-    ) {
-        KeyText(stringResource(R.string.key_more_short), if (open) Colors.accent else Colors.ink)
-        if (open) {
-            Popup(popupPositionProvider = above, properties = PopupProperties(focusable = false)) {
-                FnPanel(onDesk, onSymbol)
-            }
-        }
-    }
-}
-
-/** The panel's rows: the moving and editing keys, the function keys in two sixes, then symbols. */
-@Composable
-private fun FnPanel(onDesk: (DeskKey) -> Unit, onSymbol: (Char) -> Unit) {
-    val names = mapOf(
-        DeskKey.Home to stringResource(R.string.key_home),
-        DeskKey.End to stringResource(R.string.key_end),
-        DeskKey.PageUp to stringResource(R.string.key_page_up),
-        DeskKey.PageDown to stringResource(R.string.key_page_down),
-        DeskKey.Insert to stringResource(R.string.key_insert),
-        DeskKey.Delete to stringResource(R.string.key_delete),
-    )
-    val function = DeskKey.entries.filter { it !in names }
-    Column(
-        Modifier.width(FN_PANEL_WIDTH).floating(RoundedCornerShape(Radius.card)).padding(PAD_INSET),
-        verticalArrangement = Arrangement.spacedBy(CHORD_GAP),
-    ) {
-        val rows = listOf(names.keys.toList(), function.take(6), function.drop(6)).map { row ->
-            row.map { key -> (names[key] ?: key.name) to { onDesk(key) } }
-        } + listOf(FN_SYMBOLS.map { symbol -> symbol.toString() to { onSymbol(symbol) } })
-        for (row in rows) {
-            Row(Modifier.fillMaxWidth().height(KEY_HEIGHT), horizontalArrangement = Arrangement.spacedBy(CHORD_GAP)) {
-                for ((name, press) in row) {
-                    Box(
-                        Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(Radius.chip))
-                            .background(Colors.key)
-                            .clickable(role = Role.Button, onClick = press),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        KeyText(name, Colors.ink)
-                    }
-                }
-            }
-        }
-    }
-}
-
-/** The pinned pad's width: six keys across, the most a row of the panel holds. */
-private val FN_PANEL_WIDTH = 336.dp
-
-/** The symbols a phone keyboard buries that a shell line is full of. */
-private const val FN_SYMBOLS = "|~`\\/-_"
-
 /** The pinned arrow pad: up over left, down and right, as the arrows sit on a desk keyboard. */
 @Composable
 private fun ArrowPad(onArrow: (String) -> Unit) {
@@ -724,24 +641,27 @@ private val TAB_CHORDS = listOf(
     TabChord("C-S-Tab", R.string.key_ctrl_shift_tab, "ctrl+shift"),
 )
 
+private val BAR_SYMBOLS: List<Pair<Char, KeyPress>> =
+    listOf('/', '-', '|', '~').map { symbol -> symbol to requireNotNull(symbolPress(symbol)) { "Unsupported bar symbol: $symbol" } }
+
 /** The bar's groups, and the keys in them: a 48 dp target each, as the platform asks. */
 private val BAR_HEIGHT = 52.dp
 private val KEY_SIZE = 44.dp
 private val SIDE_KEY_WIDTH = 42.dp
-private val KEY_HEIGHT = 44.dp
+internal val KEY_HEIGHT = 44.dp
 private val PILL_PAD = 4.dp
 /** Two keys wide: the stick and the keyboard key, with the resize switch a swipe away. */
 private val CONTROL_PILL_WIDTH = SIDE_KEY_WIDTH * 2 + PILL_PAD * 2
 private val GROUP_GAP = 6.dp
-private val KEY_PAD = 2.dp
+internal val KEY_PAD = 2.dp
 
 private val STICK_FACE = 96.dp
-private val POPUP_EDGE = 12.dp
+internal val POPUP_EDGE = 12.dp
 
 /** The pinned pad's keys: larger than the bar's, since they are aimed at one after another. */
 private val PAD_KEY = 56.dp
 private val PAD_GAP = 6.dp
-private val PAD_INSET = 8.dp
+internal val PAD_INSET = 8.dp
 
 /** How far the finger moves before the stick points anywhere. */
 private val STICK_DEAD_ZONE = 14.dp
@@ -1094,7 +1014,7 @@ private fun TabKey(modifier: Modifier, onTab: (String) -> Unit) {
 internal fun chordLabel(letter: Char): String = "C-$letter"
 
 private val CHORD_PAD = 8.dp
-private val CHORD_GAP = 4.dp
+internal val CHORD_GAP = 4.dp
 private val CHORD_GRID_WIDTH = 232.dp
 
 
@@ -1128,7 +1048,7 @@ internal fun Key(
 }
 
 @Composable
-private fun KeyText(label: String, color: Color) {
+internal fun KeyText(label: String, color: Color) {
     Text(
         label,
         color = color,

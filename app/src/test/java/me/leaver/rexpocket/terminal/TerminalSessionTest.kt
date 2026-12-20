@@ -2,13 +2,10 @@ package me.leaver.rexpocket.terminal
 
 import android.view.KeyEvent
 import java.util.Base64
-import me.leaver.rexpocket.core.DeskKey
 import me.leaver.rexpocket.core.KeyModifiers
-import me.leaver.rexpocket.core.META_ALT_ON
-import me.leaver.rexpocket.core.META_CTRL_ON
-import me.leaver.rexpocket.core.META_SHIFT_ON
 import me.leaver.rexpocket.core.Mod
-import me.leaver.rexpocket.core.metaState
+import me.leaver.rexpocket.ui.DeskKey
+import me.leaver.rexpocket.ui.metaState
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -546,18 +543,30 @@ class TerminalSessionTest {
     }
 
     @Test
-    fun deskKeysAndModifierFlagsAreAndroidsOwn() {
-        assertEquals(KeyEvent.KEYCODE_MOVE_HOME, DeskKey.Home.keyCode)
-        assertEquals(KeyEvent.KEYCODE_MOVE_END, DeskKey.End.keyCode)
-        assertEquals(KeyEvent.KEYCODE_PAGE_UP, DeskKey.PageUp.keyCode)
-        assertEquals(KeyEvent.KEYCODE_PAGE_DOWN, DeskKey.PageDown.keyCode)
-        assertEquals(KeyEvent.KEYCODE_INSERT, DeskKey.Insert.keyCode)
-        assertEquals(KeyEvent.KEYCODE_FORWARD_DEL, DeskKey.Delete.keyCode)
-        assertEquals(KeyEvent.KEYCODE_F1, DeskKey.F1.keyCode)
-        assertEquals(KeyEvent.KEYCODE_F12, DeskKey.F12.keyCode)
-        assertEquals(KeyEvent.META_SHIFT_ON, META_SHIFT_ON)
-        assertEquals(KeyEvent.META_ALT_ON, META_ALT_ON)
-        assertEquals(KeyEvent.META_CTRL_ON, META_CTRL_ON)
+    fun sendEncodedScrollsToBottomAndBypassesSendInput() {
+        val session = terminal(10, 3, (1..12).joinToString("\r\n") { "l$it" })
+        session.scroll(-4)
+        assertFalse(session.frameOf().atBottom)
+        val inputs = mutableListOf<String>()
+        val encoded = mutableListOf<String>()
+        session.transport = object : TerminalSession.Transport {
+            override fun sendInput(data: ByteArray) {
+                inputs += String(data, Charsets.UTF_8)
+            }
+
+            override fun sendEncoded(data: ByteArray) {
+                assertTrue(session.frameOf().atBottom)
+                encoded += String(data, Charsets.UTF_8)
+            }
+
+            override fun sendResize(columns: Int, rows: Int, widthPixels: Int, heightPixels: Int) = Unit
+        }
+
+        session.sendEncoded("\u001b[15;5~".toByteArray())
+
+        assertTrue(inputs.isEmpty())
+        assertEquals(listOf("\u001b[15;5~"), encoded)
+        assertTrue(session.frameOf().atBottom)
     }
 
     private fun TerminalSession.encodeDesk(key: DeskKey, mods: KeyModifiers): String =

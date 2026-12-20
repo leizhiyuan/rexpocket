@@ -3,7 +3,6 @@ package me.leaver.rexpocket.data
 import android.content.Context
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import me.leaver.rexpocket.core.CtrlCKey
 import me.leaver.rexpocket.core.TailscaleMode
 import org.json.JSONArray
 import org.json.JSONObject
@@ -50,6 +49,29 @@ enum class TerminalThemePreset {
 
 /** Whether remote programs may read the device clipboard via OSC 52 / OSC 5522. */
 enum class ClipboardReadPolicy { Off, Ask, Always }
+
+/**
+ * How the C-c key behaves: a tap sends it, as it always has; it needs a hold unless the program
+ * is working or waiting, so a stray tap cannot wipe a half-written prompt; or it is not on the bar
+ * at all, and Ctrl then `c` sends it.
+ */
+enum class CtrlCKey(val pref: String) {
+    Tap("tap"), Hold("hold"), Hidden("hidden");
+
+    /** The next choice, in the order the settings row steps through them. */
+    fun next(): CtrlCKey = entries[(ordinal + 1) % entries.size]
+
+    /** True when a plain tap sends C-c; otherwise the tap only says to hold it (or the key is hidden). */
+    fun tapSends(busy: Boolean): Boolean = when (this) {
+        Tap -> true
+        Hold -> busy
+        Hidden -> false
+    }
+
+    companion object {
+        fun fromPref(value: String?): CtrlCKey = entries.firstOrNull { it.pref == value } ?: Tap
+    }
+}
 
 class HostStore(context: Context) {
     private val prefs = context.applicationContext.getSharedPreferences("rexpocket", Context.MODE_PRIVATE)

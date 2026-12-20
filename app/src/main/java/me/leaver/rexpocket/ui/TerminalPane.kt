@@ -457,6 +457,10 @@ private fun bind(
             input.post(data)
         }
 
+        override fun sendEncoded(data: ByteArray) {
+            input.post(data)
+        }
+
         override fun sendReply(data: ByteArray) {
             mainHandler.post { rawInput.value(data) }
         }
