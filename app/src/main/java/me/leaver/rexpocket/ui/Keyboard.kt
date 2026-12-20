@@ -71,9 +71,12 @@ internal class PaneSlide {
  * Slides the pane up by [imeShift] of [ime] and [slide], reading both in the layout phase only, so
  * a keyboard opening or a cursor moving re-places the pane without recomposing the screen around it.
  * A full-screen program's pane is not slid but made smaller, by [imeRoom].
+ * [bottomRoomPx] is the hidden header's space kept below a held grid in a compact window. The
+ * keyboard must cover that empty space before it covers any of the grid.
  */
-internal fun Modifier.imeSlide(ime: WindowInsets, slide: PaneSlide): Modifier = offset {
-    val shift = if (slide.alternate) 0f else imeShift(ime.getBottom(this), slide.paneHeightPx, slide.cursorTopPx, slide.drawnBottomPx)
+internal fun Modifier.imeSlide(ime: WindowInsets, slide: PaneSlide, bottomRoomPx: Int): Modifier = offset {
+    val covered = (ime.getBottom(this) - bottomRoomPx).coerceAtLeast(0)
+    val shift = if (slide.alternate) 0f else imeShift(covered, slide.paneHeightPx, slide.cursorTopPx, slide.drawnBottomPx)
     IntOffset(0, -shift.roundToInt())
 }
 

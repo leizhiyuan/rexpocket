@@ -229,9 +229,17 @@ class KeyboardRowsTest {
     private fun rotate(landscape: Boolean) {
         InstrumentationRegistry.getInstrumentation().uiAutomation
             .setRotation(if (landscape) UiAutomation.ROTATION_FREEZE_90 else UiAutomation.ROTATION_FREEZE_0)
-        settled(15_000) { compose.activity.resources.configuration.orientation == if (landscape) Configuration.ORIENTATION_LANDSCAPE else Configuration.ORIENTATION_PORTRAIT }
+        val orientation = if (landscape) Configuration.ORIENTATION_LANDSCAPE else Configuration.ORIENTATION_PORTRAIT
+        settled(15_000) {
+            compose.activity.resources.configuration.orientation == orientation &&
+                (content.width > content.height) == landscape
+        }
         compose.waitForIdle()
-        settled { ViewCompat.getRootWindowInsets(content)?.isVisible(WindowInsetsCompat.Type.ime()) == true }
+        settled {
+            compose.activity.resources.configuration.orientation == orientation &&
+                (content.width > content.height) == landscape &&
+                ViewCompat.getRootWindowInsets(content)?.isVisible(WindowInsetsCompat.Type.ime()) == true
+        }
     }
 
     // ---- Cases ------------------------------------------------------------------------------
@@ -395,9 +403,16 @@ class KeyboardRowsTest {
             send("\u001b[2J\u001b[H% ".toByteArray())
             settled { frame().cursorY == 0 && frame().rowText(0).trim() == "%" && ptyRows() == frame().rows }
             assertMainCursorVisible("landscape")
+            shot("shell-15-landscape-top-cursor")
+            val rows = frame().rows
+            send("\u001b[${rows};1H\u001b[2K% ".toByteArray())
+            settled { frame().cursorY == rows - 1 && frame().rowText(rows - 1).trim() == "%" && ptyRows() == rows }
+            assertMainCursorVisible("landscape bottom prompt")
+            assertEquals("the shell's rotated grid stays held", rows, frame().rows)
+            assertTrue("the shell stays in landscape", content.width > content.height)
             assertTrue("the rotated shell stays on the main screen", !frame().alternateScreen)
         } finally {
-            shot("shell-15-landscape-top-cursor")
+            shot("shell-16-landscape-bottom-cursor")
             InstrumentationRegistry.getInstrumentation().uiAutomation.setRotation(UiAutomation.ROTATION_UNFREEZE)
         }
     }

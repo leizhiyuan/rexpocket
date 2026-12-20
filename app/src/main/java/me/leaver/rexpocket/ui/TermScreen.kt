@@ -619,12 +619,6 @@ internal fun TermScreen(
                     },
                     progress = tab?.let { tabProgress(it, state.progress) },
                 )
-            } else if (chrome.cornerMenu) {
-                // The bar steps aside for the key bar. On the normal screen its room is kept: the pane
-                // keeps its grid, so the program is not resized each time the keyboard comes and goes.
-                // A full-screen program is resized for the keyboard anyway and has no rows to spare, so
-                // the menu button floats over its corner instead, as the way out of full screen does.
-                if (!slide.alternate) Spacer(Modifier.height(TOP_BAR_HEIGHT))
             }
             TermBanner(state, onRetry = onRetry, onDismiss = onDismissNotice)
             // The pane sits on its own paper: white in the day, the page at night, edge to edge, the
@@ -697,7 +691,7 @@ internal fun TermScreen(
                         modifier = Modifier.fillMaxSize()
                             // Moved, not resized: see imeShift. An offset keeps the pane's measured size
                             // - and so the grid the program was given - exactly as it was.
-                            .imeSlide(keyboardCover, slide)
+                            .imeSlide(keyboardCover, slide, if (chrome.cornerMenu) with(density) { TOP_BAR_HEIGHT.roundToPx() } else 0)
                             .padding(horizontal = 3.dp, vertical = 2.dp)
                             .onSizeChanged { slide.paneHeightPx = it.height },
                     )
@@ -732,6 +726,9 @@ internal fun TermScreen(
                     )
                 }
             }
+            // Hold the normal grid's height without reserving the now-hidden header above its
+            // cursor. In landscape that empty header could consume the entire visible viewport.
+            if (chrome.cornerMenu && !slide.alternate) Spacer(Modifier.height(TOP_BAR_HEIGHT))
         }
         // The bottom of the screen, on its own: the pane's size is measured above without it, so the
         // keyboard can lift this stack without the terminal ever changing shape.

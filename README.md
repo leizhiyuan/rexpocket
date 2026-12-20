@@ -175,6 +175,8 @@ own SSH daemon. How the transport works is described in
      reset) and the `C-c` key's hold are there too. See [docs/design/terminal-controls.md](docs/design/terminal-controls.md).
    - On a phone held sideways the pane switcher sits in the top bar, and while the keyboard is up
      the top bar steps aside so the key bar keeps its height; a ⋮ in the corner keeps the menu.
+     A held shell keeps the hidden header's space below its grid, not above its cursor, so even a
+     prompt at the top remains visible in the small landscape viewport without resizing the shell.
    - Scroll the wide pill to reach more keys. Tap a modifier for the next key, twice quickly to
      lock it, and once again to release it. Hold Return for Shift+Enter. Hold `ctrl` and slide to
      a chord. Locked Shift applies to all repeated arrows; one-shot Shift applies only to the first.

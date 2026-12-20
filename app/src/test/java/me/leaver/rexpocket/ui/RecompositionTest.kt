@@ -55,7 +55,7 @@ class RecompositionTest {
         compose.setContent {
             SideEffect { compositions++ }
             Box(Modifier.fillMaxSize()) {
-                Box(Modifier.size(100.dp).imeSlide(ime, slide).testTag("pane"))
+                Box(Modifier.size(100.dp).imeSlide(ime, slide, bottomRoomPx = 0).testTag("pane"))
             }
         }
         compose.runOnIdle { slide.paneHeightPx = 1000 }
