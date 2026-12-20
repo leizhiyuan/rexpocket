@@ -95,12 +95,16 @@ internal fun imeRoomPx(imePx: Int, alternate: Boolean): Int = if (alternate) ime
 /**
  * Takes [imeRoomPx] of [ime] off the height this is given, in layout, so the grid the pane fits
  * follows the keyboard's inset without the screen around it recomposing.
+ *
+ * The node keeps the height it was given and the content sits at its top, cut short: a node that
+ * reported the shorter height itself would be centred in the room it was given by the size
+ * modifiers around it, and the dock, which covers the bottom of that room, would hide the middle.
  */
 internal fun Modifier.imeRoom(ime: WindowInsets, slide: PaneSlide): Modifier = layout { measurable, constraints ->
     val room = if (constraints.hasBoundedHeight) imeRoomPx(ime.getBottom(this), slide.alternate) else 0
     val height = (constraints.maxHeight - room).coerceAtLeast(0)
     val placeable = measurable.measure(constraints.copy(minHeight = minOf(constraints.minHeight, height), maxHeight = height))
-    layout(placeable.width, placeable.height) { placeable.place(0, 0) }
+    layout(placeable.width, if (constraints.hasBoundedHeight) constraints.maxHeight else placeable.height) { placeable.place(0, 0) }
 }
 
 /**
