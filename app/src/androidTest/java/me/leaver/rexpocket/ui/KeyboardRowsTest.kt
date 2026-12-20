@@ -206,7 +206,6 @@ class KeyboardRowsTest {
     private fun raiseTheRealKeyboard() {
         // The emulator has a keyboard on the desk, which keeps the screen keyboard away unless asked.
         shell("settings put secure show_ime_with_hard_keyboard 1")
-        settled { content.hasWindowFocus() }
         if (ViewCompat.getRootWindowInsets(content)?.isVisible(WindowInsetsCompat.Type.ime()) != true) {
             compose.onNodeWithContentDescription(compose.activity.getString(R.string.key_keyboard)).performClick()
         }
