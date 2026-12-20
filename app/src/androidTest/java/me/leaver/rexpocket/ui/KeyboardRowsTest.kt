@@ -217,6 +217,9 @@ class KeyboardRowsTest {
         // The window settles - the keyboard too - before the rows are looked at.
         Thread.sleep(2_000)
         compose.waitForIdle()
+        // The new pane starts from the picture Rex has, not from the editor the old one drew: run it again.
+        settled(15_000) { terminal()?.session?.frame() != null }
+        if (!frame().alternateScreen) openEditor()
     }
 
     // ---- Cases ------------------------------------------------------------------------------
