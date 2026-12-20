@@ -177,6 +177,8 @@ own SSH daemon. How the transport works is described in
      the top bar steps aside so the key bar keeps its height; a ⋮ in the corner keeps the menu.
      A held shell keeps the hidden header's space below its grid, not above its cursor, so even a
      prompt at the top remains visible in the small landscape viewport without resizing the shell.
+     The held grid is clipped above the dock and keyboard; old output never paints behind them.
+     Compact chrome stays hidden until the keyboard has actually uncovered the viewport.
    - Scroll the wide pill to reach more keys. Tap a modifier for the next key, twice quickly to
      lock it, and once again to release it. Hold Return for Shift+Enter. Hold `ctrl` and slide to
      a chord. Locked Shift applies to all repeated arrows; one-shot Shift applies only to the first.

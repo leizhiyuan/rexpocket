@@ -13,6 +13,8 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.unit.IntOffset
@@ -102,8 +104,13 @@ internal fun imeRoomPx(imePx: Int, alternate: Boolean): Int = if (alternate) ime
  * The node keeps the height it was given and the content sits at its top, cut short: a node that
  * reported the shorter height itself would be centred in the room it was given by the size
  * modifiers around it, and the dock, which covers the bottom of that room, would hide the middle.
+ * The held shell grid is deliberately taller too; clip its painting at the same visible edge.
  */
-internal fun Modifier.imeRoom(ime: WindowInsets, slide: PaneSlide): Modifier = layout { measurable, constraints ->
+internal fun Modifier.imeRoom(ime: WindowInsets, slide: PaneSlide): Modifier = drawWithContent {
+    clipRect(bottom = (size.height - ime.getBottom(this)).coerceAtLeast(0f)) {
+        this@drawWithContent.drawContent()
+    }
+}.layout { measurable, constraints ->
     val room = if (constraints.hasBoundedHeight) imeRoomPx(ime.getBottom(this), slide.alternate) else 0
     val height = (constraints.maxHeight - room).coerceAtLeast(0)
     val placeable = measurable.measure(constraints.copy(minHeight = minOf(constraints.minHeight, height), maxHeight = height))

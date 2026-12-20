@@ -46,6 +46,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
@@ -523,12 +524,18 @@ internal fun TermScreen(
     /** Who holds the pane shows while there is one on screen to hold: the chip, and the menu's row. */
     val showHolder = holderShown(state, tab)
     val imeUp = imeShown()
+    val density = LocalDensity.current
+    val keyboardCover = imeCover()
+    // Keep compact chrome out of the viewport until the closing keyboard uncovers it.
+    val coveringIme by remember(keyboardCover, density) {
+        derivedStateOf { keyboardCover.getBottom(density) > 0 }
+    }
 
     // Full screen is this screen's own: it survives a rotation, and is gone once the terminal is left.
     var fullScreen by rememberSaveable { mutableStateOf(false) }
     val toggleFullScreen = { fullScreen = TermChrome(fullScreen).toggled().fullScreen }
     val short = LocalConfiguration.current.screenHeightDp < SHORT_WINDOW_DP
-    val chrome = TermChrome(fullScreen, short = short, imeUp = imeShown())
+    val chrome = TermChrome(fullScreen, short = short, imeUp = imeUp || coveringIme)
     SystemBars(shown = chrome.systemBars)
     // Help's Show me: the terminal's ⋮ menu, or the screen itself with its bars (ui/guide).
     GuideOpens(TERM_GUIDE_PLACES) { asked ->
@@ -569,12 +576,10 @@ internal fun TermScreen(
     val empty = closed == null && view != null && view.windows.isEmpty()
     val dock = chrome.keyBar(keyBarShown(hardwareKeys, keyBarWithKeyboard)) && closed == null && !empty
     var bottomPx by remember { mutableIntStateOf(0) }
-    val density = LocalDensity.current
     // Where the pane's cursor is, so the slide never takes its row out of view, and where what it
     // has drawn ends, so a short screen is moved only as far as it needs; a new pane starts with
     // neither until it has drawn. Read in layout only (imeSlide), as is the keyboard's inset.
     val slide = remember(focused?.id) { PaneSlide() }
-    val keyboardCover = imeCover()
 
     // In full screen the phone's bars are hidden, so the pane reaches the edges; a swipe brings them
     // over it for a moment without taking room. A camera cutout keeps the text out from under it at
