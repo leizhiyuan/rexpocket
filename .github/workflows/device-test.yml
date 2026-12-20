@@ -272,6 +272,8 @@ jobs:
               me.leaver.rexpocket.ui.GuideScreenTest \
               me.leaver.rexpocket.ui.GuideEdgeTest \
               me.leaver.rexpocket.alerts.BackgroundServiceTest; do
+            # Stop only the Google image's first-boot launcher, never an app ANR.
+            adb shell am force-stop com.google.android.apps.nexuslauncher || exit 1
             adb logcat -c || true
             if ./gradlew --no-daemon -q $GRADLE_ARGS :app:connectedDebugAndroidTest \
                 -Pandroid.testInstrumentationRunnerArguments.class="$class"; then
@@ -370,6 +372,9 @@ jobs:
           target: google_apis
           arch: x86_64
           profile: pixel_6
+          # Leave headroom for the Google image's first boot and the real IME.
+          cores: 4
+          ram-size: 4096M
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
           script: sh "$RUNNER_TEMP/${{ matrix.script }}"
