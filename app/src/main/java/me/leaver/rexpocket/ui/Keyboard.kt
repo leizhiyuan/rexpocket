@@ -13,6 +13,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.unit.IntOffset
 import kotlin.math.roundToInt
@@ -54,28 +55,61 @@ internal fun imeCover(): WindowInsets = WindowInsets.ime.exclude(WindowInsets.na
  * What the pane reports of itself for [imeShift]: its height, the top of its cursor's row and the
  * bottom of what it drew. They change as the program draws (the cursor's row on every line of a
  * `cat`), so they are state read only by [imeSlide]'s layout, never by the screen's composition.
+ *
+ * [alternate] is whether the program is on the alternate screen: a full-screen program, which has
+ * every row of the grid to itself and no history above it. See [imeRoomPx].
  */
 @Stable
 internal class PaneSlide {
     var paneHeightPx by mutableIntStateOf(0)
     var cursorTopPx by mutableStateOf<Int?>(null)
     var drawnBottomPx by mutableStateOf<Int?>(null)
+    var alternate by mutableStateOf(false)
 }
 
 /**
  * Slides the pane up by [imeShift] of [ime] and [slide], reading both in the layout phase only, so
  * a keyboard opening or a cursor moving re-places the pane without recomposing the screen around it.
+ * A full-screen program's pane is not slid but made smaller, by [imeRoom].
  */
 internal fun Modifier.imeSlide(ime: WindowInsets, slide: PaneSlide): Modifier = offset {
-    val shift = imeShift(ime.getBottom(this), slide.paneHeightPx, slide.cursorTopPx, slide.drawnBottomPx)
+    val shift = if (slide.alternate) 0f else imeShift(ime.getBottom(this), slide.paneHeightPx, slide.cursorTopPx, slide.drawnBottomPx)
     IntOffset(0, -shift.roundToInt())
+}
+
+/**
+ * What the keyboard takes from the pane's height, in pixels: nothing for a shell or an agent on the
+ * normal screen, which [imeSlide] moves instead, and what the keyboard covers for a program on the
+ * alternate screen.
+ *
+ * An editor, a pager or htop draws every row of its grid and keeps nothing above it: its first lines
+ * are not history that scrolling brings back, and sliding the pane up until its last line clears the
+ * keyboard put the top lines - and the cursor in them - off the screen, where nothing reaches them.
+ * So the pane is cut to the room the keyboard leaves, and with it the grid: the program is told the
+ * rows that are on screen (the pane's size reaches Rex once it holds still, not on every frame of
+ * the keyboard's animation) and draws its cursor and its last line inside them. A program that
+ * leaves the alternate screen goes back to the slide, and the pane to its whole height.
+ */
+internal fun imeRoomPx(imePx: Int, alternate: Boolean): Int = if (alternate) imePx.coerceAtLeast(0) else 0
+
+/**
+ * Takes [imeRoomPx] of [ime] off the height this is given, in layout, so the grid the pane fits
+ * follows the keyboard's inset without the screen around it recomposing.
+ */
+internal fun Modifier.imeRoom(ime: WindowInsets, slide: PaneSlide): Modifier = layout { measurable, constraints ->
+    val room = if (constraints.hasBoundedHeight) imeRoomPx(ime.getBottom(this), slide.alternate) else 0
+    val height = (constraints.maxHeight - room).coerceAtLeast(0)
+    val placeable = measurable.measure(constraints.copy(minHeight = minOf(constraints.minHeight, height), maxHeight = height))
+    layout(placeable.width, placeable.height) { placeable.place(0, 0) }
 }
 
 /**
  * How far the pane slides up while the keyboard covers it. The terminal is not resized for the
  * keyboard - the program would take that as a window change and redraw everything - so the pane is
  * moved instead: up by what the keyboard covers, which puts the bottom of the terminal - the
- * prompt, the composer, the status line - back where it was, above the dock.
+ * prompt, the composer, the status line - back where it was, above the dock. That is for the normal
+ * screen: a program on the alternate screen has no history to lose rows to, and its pane is made
+ * smaller instead ([imeRoom]).
  *
  * What has to stay visible is the bottom of the grid, as long as that keeps the cursor on screen: a
  * full-screen program draws its own cursor and hides the terminal's (`pi`, `htop`, Claude Code all

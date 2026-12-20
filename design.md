@@ -159,7 +159,12 @@ The whole screen is the terminal's paper; nothing sits on a band of a second gre
    the grid, not the cursor: a full-screen program draws its own cursor and hides the terminal's
    (`pi`, `htop`), and the rows it draws below the cursor are part of what is being typed into.
    The grid the program was given does not change, so nothing redraws or reflows for a keyboard
-   coming and going, and no resize is sent. A keyboard on the desk - a tablet's cover, one
+   coming and going, and no resize is sent. The exception is a full-screen program on the
+   alternate screen (`vim`, `htop`, `less`): it fills every row and keeps no history above it, so a
+   slide would put its first lines, and the cursor in them, off the top where nothing scrolls back
+   to them. Its pane is cut to the room the keyboard leaves instead, and Rex is sent that many rows
+   once the size holds still; leaving the program gives the slide, and the whole pane, back. A
+   keyboard on the desk - a tablet's cover, one
    over Bluetooth or USB - takes the dock away, since it has every key the bar offers, and the pane
    keeps the focus itself so its keys reach the program without a tap; Paste and Attach stay in the
    menu, because a chord reaches the program and never the phone's clipboard. The dock comes back

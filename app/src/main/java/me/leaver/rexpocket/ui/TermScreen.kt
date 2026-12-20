@@ -556,11 +556,16 @@ internal fun TermScreen(
     // One paper for the whole screen, the terminal's: the top bar and the dock float on it, as they
     // do in the reference, instead of sitting on bands of a second grey.
     //
-    // The keyboard takes no room from the terminal. The pane keeps the grid it has and slides up by
-    // what the keyboard covers - the bottom of the terminal, the rows being typed into, stays where
-    // it was, unless the cursor is too near the top for that - while the dock and the rest of the
-    // bottom chrome rise over it. A program is therefore
-    // never resized by the screen keyboard opening, so it never redraws or reflows for it.
+    // The keyboard takes no room from a shell or an agent. The pane keeps the grid it has and slides
+    // up by what the keyboard covers - the bottom of the terminal, the rows being typed into, stays
+    // where it was, unless the cursor is too near the top for that - while the dock and the rest of
+    // the bottom chrome rise over it. Such a program is therefore never resized by the screen
+    // keyboard opening, so it never redraws or reflows for it.
+    //
+    // A full-screen program (the alternate screen: an editor, a pager, htop) is the exception. It
+    // fills its grid and has no history to slide rows into, so sliding put its first lines, and the
+    // cursor in them, off the top. Its pane is made smaller by what the keyboard covers (imeRoom):
+    // its grid, and the size Rex is told, are the rows on screen, kept in step with the keyboard.
     val hardwareKeys = rememberHardwareKeyboard()
     // Rex keeps a session whose last tab closed, with no windows at all (seen on 0.1.0-preview.22):
     // there is no pane to type into, so the screen says so and offers a new tab, without keys.
@@ -587,7 +592,7 @@ internal fun TermScreen(
     val cutout = if (chrome.fullScreen) WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal) else WindowInsets.displayCutout
     val bars = if (chrome.fullScreen) Modifier else Modifier.windowInsetsPadding(systemBarsRoom())
     Box(Modifier.fillMaxSize().background(if (chrome.fullScreen) Colors.pane else Colors.terminal).then(bars).windowInsetsPadding(cutout)) {
-        Column(Modifier.fillMaxSize().padding(bottom = with(density) { bottomPx.toDp() })) {
+        Column(Modifier.fillMaxSize().padding(bottom = with(density) { bottomPx.toDp() }).imeRoom(keyboardCover, slide)) {
             if (chrome.topBar) {
                 SessionTopBar(
                     state = state,
@@ -618,9 +623,11 @@ internal fun TermScreen(
                     progress = tab?.let { tabProgress(it, state.progress) },
                 )
             } else if (chrome.cornerMenu) {
-                // The bar steps aside for the key bar, but its room is kept: the pane keeps its
-                // grid, so the program is not resized each time the keyboard comes and goes.
-                Spacer(Modifier.height(TOP_BAR_HEIGHT))
+                // The bar steps aside for the key bar. On the normal screen its room is kept: the pane
+                // keeps its grid, so the program is not resized each time the keyboard comes and goes.
+                // A full-screen program is resized for the keyboard anyway and has no rows to spare, so
+                // the menu button floats over its corner instead, as the way out of full screen does.
+                if (!slide.alternate) Spacer(Modifier.height(TOP_BAR_HEIGHT))
             }
             TermBanner(state, onRetry = onRetry, onDismiss = onDismissNotice)
             // The pane sits on its own paper: white in the day, the page at night, edge to edge, the
@@ -663,6 +670,7 @@ internal fun TermScreen(
                         onKeyboard = { keyboard = it },
                         onCursorTop = { slide.cursorTopPx = it },
                         onDrawnBottom = { slide.drawnBottomPx = it },
+                        onAlternateScreen = { slide.alternate = it },
                         hardwareKeyboard = hardwareKeys,
                         // A horizontal swipe on the pane moves to the pane beside it, as the dots
                         // under it say there is one.

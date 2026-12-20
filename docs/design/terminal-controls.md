@@ -415,8 +415,10 @@ to a strip. Rule, for a window under 480 dp tall:
   it never floats over the pane's text.
 - While the keyboard is up, the top bar steps aside and a small ⋮ button sits in the corner (as
   the exit-full-screen button does), so the menu - and from it everything the top bar did - is one
-  tap away. The bar's room is kept, so the pane's grid does not change with the keyboard (the
-  keyboard never resizes the program, as before). With the switcher out of the bottom stack, the
+  tap away. The bar's room is kept for a shell or an agent, so the pane's grid does not change
+  with the keyboard (it never resizes that program, as before); a full-screen program on the
+  alternate screen is resized for the keyboard anyway, so the button floats over its corner
+  and the bar's rows go to the program. With the switcher out of the bottom stack, the
   key bar alone rises above the keyboard at its full height. The bar comes back when the keyboard
   goes.
 

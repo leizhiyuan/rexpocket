@@ -34,6 +34,7 @@ class KeyboardShiftTest {
     private lateinit var view: TerminalView
     private var cursorTop: Int? = null
     private var drawnBottom: Int? = null
+    private var alternate: Boolean? = null
     private var rows = 0
     private var row = 0f
 
@@ -48,6 +49,7 @@ class KeyboardShiftTest {
         )
         view.onCursorRow = { cursorTop = it }
         view.onDrawnBottom = { drawnBottom = it }
+        view.onAlternateScreen = { alternate = it }
         view.measure(exactly(WIDTH), exactly(HEIGHT))
         view.layout(0, 0, WIDTH, HEIGHT)
         row = view.rowHeight
@@ -121,6 +123,17 @@ class KeyboardShiftTest {
         val shift = shiftAfter("\u001b[?1049h\u001b[H" + prompts(3))
         assertEquals(null, drawnBottom)
         assertEquals(requireNotNull(cursorTop).toFloat(), shift, 0.01f)
+    }
+
+    @Test
+    fun theViewSaysWhenAProgramTakesTheAlternateScreenAndWhenItLeaves() {
+        // The screen cuts a full-screen program's pane to the room the keyboard leaves (imeRoom).
+        shiftAfter(prompts(2))
+        assertEquals("a shell is on the normal screen", false, alternate)
+        shiftAfter("\u001b[?1049h\u001b[H" + prompts(3))
+        assertEquals("an editor has the alternate screen", true, alternate)
+        shiftAfter("\u001b[?1049l")
+        assertEquals("and the shell is back on the normal one", false, alternate)
     }
 
     private fun onMain(block: () -> Unit) = InstrumentationRegistry.getInstrumentation().runOnMainSync(block)

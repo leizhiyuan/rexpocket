@@ -163,6 +163,16 @@ internal class TerminalView(context: Context) : View(context) {
      */
     var onDrawnBottom: ((bottomPx: Int?) -> Unit)? = null
 
+    /**
+     * Whether the program is on the alternate screen, reported when it changes (and with the first
+     * frame drawn): an editor, a pager or htop owns every row of the grid and has no history above
+     * it, so rows the keyboard would slide off the top are lost, not scrolled back. The screen cuts
+     * such a pane to the room the keyboard leaves; see imeRoom.
+     */
+    var onAlternateScreen: ((alternate: Boolean) -> Unit)? = null
+
+    private var alternateReported: Boolean? = null
+
     private var drawnBottom: Int? = null
     private var cursorTop: Int? = null
     private var cursorReported = false
@@ -483,6 +493,7 @@ internal class TerminalView(context: Context) : View(context) {
         drawImages(canvas, frame, images, TerminalImage.LAYER_BELOW_TEXT)
         for (row in 0 until rows) drawText(canvas, frame, row, columns)
         drawImages(canvas, frame, images, TerminalImage.LAYER_ABOVE_TEXT)
+        reportAlternate(frame)
         if (selection == null) {
             drawCursor(canvas, frame)
             noteCursor(frame)
@@ -761,6 +772,13 @@ internal class TerminalView(context: Context) : View(context) {
         cursorTop = top
         cursorReported = true
         onCursorRow?.invoke(top)
+    }
+
+    private fun reportAlternate(frame: TerminalFrame) {
+        val alternate = frame.alternateScreen
+        if (alternate == alternateReported) return
+        alternateReported = alternate
+        onAlternateScreen?.invoke(alternate)
     }
 
     /** What the keyboard is still composing, over the cursor and underlined: it is not input yet. */

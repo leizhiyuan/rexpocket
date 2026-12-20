@@ -81,6 +81,8 @@ internal fun TerminalPane(
     onCursorTop: (Int?) -> Unit = {},
     /** The bottom of what is drawn on a short screen, or null when it reaches the last row; see TerminalView.onDrawnBottom. */
     onDrawnBottom: (Int?) -> Unit = {},
+    /** True while the program is on the alternate screen, a full-screen one; see TerminalView.onAlternateScreen. */
+    onAlternateScreen: (Boolean) -> Unit = {},
     /** True while a keyboard other than the screen's is attached: the pane keeps the focus then. */
     hardwareKeyboard: Boolean = false,
     /** A horizontal swipe across the pane: forward means towards the next pane. */
@@ -125,6 +127,7 @@ internal fun TerminalPane(
     val currentFont = rememberUpdatedState(onFont)
     val currentCursor = rememberUpdatedState(onCursorTop)
     val currentDrawn = rememberUpdatedState(onDrawnBottom)
+    val currentAlternate = rememberUpdatedState(onAlternateScreen)
     val currentShortcut = rememberUpdatedState(onShortcut)
     val currentGrid = rememberUpdatedState(onGrid)
     val currentCopyOutput = rememberUpdatedState(onCopyOutput)
@@ -207,6 +210,7 @@ internal fun TerminalPane(
             // The screen keeps the cursor's row in view while the keyboard is up.
             view.onCursorRow = { currentCursor.value(it) }
             view.onDrawnBottom = { currentDrawn.value(it) }
+            view.onAlternateScreen = { currentAlternate.value(it) }
             view.onShortcut = { currentShortcut.value(it) }
             view.onGrid = { columns, rows -> currentGrid.value(columns, rows) }
             view.onCopyOutput = { currentCopyOutput.value() }

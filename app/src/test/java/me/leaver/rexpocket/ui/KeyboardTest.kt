@@ -129,4 +129,14 @@ class KeyboardTest {
         assertTrue(keyBarShown(hardwareKeyboard = false, always = false))
         assertTrue(keyBarShown(hardwareKeyboard = false, always = true))
     }
+
+    @Test
+    fun `a full-screen program is made smaller by the keyboard, a shell is not`() {
+        // The alternate screen has no history to slide rows into: its pane gives up what the keyboard covers.
+        assertEquals(400, imeRoomPx(imePx = 400, alternate = true))
+        assertEquals(0, imeRoomPx(imePx = 0, alternate = true))
+        assertEquals("a closed keyboard takes nothing, and nothing is negative", 0, imeRoomPx(imePx = -3, alternate = true))
+        // The normal screen keeps its grid and slides.
+        assertEquals(0, imeRoomPx(imePx = 400, alternate = false))
+    }
 }
