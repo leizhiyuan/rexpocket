@@ -6,7 +6,6 @@ import android.os.ParcelFileDescriptor
 import android.view.View
 import android.view.ViewGroup
 import androidx.activity.ComponentActivity
-import androidx.activity.compose.setContent
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performClick
@@ -222,20 +221,9 @@ class KeyboardRowsTest {
     private fun rotate(landscape: Boolean) {
         InstrumentationRegistry.getInstrumentation().uiAutomation
             .setRotation(if (landscape) UiAutomation.ROTATION_FREEZE_90 else UiAutomation.ROTATION_FREEZE_0)
-        // The test's own activity does not handle the configuration change as the app's does: it is made
-        // again, with the model kept in its view model store, and its content set again.
         settled(15_000) { compose.activity.resources.configuration.orientation == if (landscape) Configuration.ORIENTATION_LANDSCAPE else Configuration.ORIENTATION_PORTRAIT }
-        compose.activityRule.scenario.onActivity { activity ->
-            activity.edgeToEdgeAsTheApp()
-            if (activity.findViewById<ViewGroup>(android.R.id.content).childCount == 0) activity.setContent { RexPocketApp(model) }
-        }
         compose.waitForIdle()
-        // The window settles - the keyboard too - before the rows are looked at.
-        Thread.sleep(2_000)
-        compose.waitForIdle()
-        // The new pane starts from the picture Rex has, not from the editor the old one drew: run it again.
-        settled(15_000) { terminal()?.session?.frame() != null }
-        if (!frame().alternateScreen) openEditor()
+        settled { ViewCompat.getRootWindowInsets(content)?.isVisible(WindowInsetsCompat.Type.ime()) == true }
     }
 
     // ---- Cases ------------------------------------------------------------------------------
