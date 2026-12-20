@@ -9,7 +9,6 @@ import me.leaver.rexpocket.ui.guide.guideTarget
 import me.leaver.rexpocket.core.tabDetails
 import android.os.Build
 import android.os.SystemClock
-import android.view.inputmethod.InputMethodManager
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -434,13 +433,11 @@ internal fun TermScreen(
     // IME for the pane, and the key row stays above it. There is no composer between them.
     fun toggleKeyboard() {
         val target = keyboard ?: return
-        val ime = context.getSystemService(InputMethodManager::class.java)
         // Whether the keyboard is up, not whether the pane has focus: the IME can be showing while
         // focus sits in its own window, and then the same key must put it away.
         val showing = ViewCompat.getRootWindowInsets(target)?.isVisible(WindowInsetsCompat.Type.ime()) == true
         if (showing) {
-            ime?.hideSoftInputFromWindow(target.windowToken, 0)
-            target.clearFocus()
+            target.hideIme()
         } else {
             target.showIme()
         }

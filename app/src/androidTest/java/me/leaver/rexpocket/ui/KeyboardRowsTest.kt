@@ -9,6 +9,7 @@ import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -205,7 +206,7 @@ class KeyboardRowsTest {
         // The emulator has a keyboard on the desk, which keeps the screen keyboard away unless asked.
         shell("settings put secure show_ime_with_hard_keyboard 1")
         if (ViewCompat.getRootWindowInsets(content)?.isVisible(WindowInsetsCompat.Type.ime()) != true) {
-            compose.onNodeWithContentDescription(compose.activity.getString(R.string.key_keyboard)).performClick()
+            compose.onNodeWithContentDescription(compose.activity.getString(R.string.key_keyboard)).performTouchInput { click() }
         }
         var up = false
         val until = System.currentTimeMillis() + 15_000
@@ -214,7 +215,11 @@ class KeyboardRowsTest {
             up = ViewCompat.getRootWindowInsets(content)?.isVisible(WindowInsetsCompat.Type.ime()) == true
             if (!up) Thread.sleep(200)
         }
-        assertTrue("the app did not raise the emulator IME: ${shell("settings get secure default_input_method")}", up)
+        if (!up) {
+            val focus = compose.activity.currentFocus
+            throw AssertionError("the app did not raise the emulator IME; focus=${focus?.javaClass?.simpleName}, " +
+                "windowFocus=${content.hasWindowFocus()}: ${shell("dumpsys input_method | grep -E 'mCurFocusedWindow|mServedView|mShowRequested|mInputShown|mServedConnecting|mCurClient|mHaveConnection|mCurAttribute'")}")
+        }
     }
 
     private fun rotate(landscape: Boolean) {
@@ -364,7 +369,7 @@ class KeyboardRowsTest {
     @Test
     fun eachTabGetsItsOwnRuleWithTheKeyboardUp() {
         val full = openEditor()
-        keyboard(up = true)
+        raiseTheRealKeyboard()
         assertEditorFitsAboveKeyboard()
         // The other tab of the session holds a shell: it is not made smaller because the one before it was.
         val view = requireNotNull(model.pocket.value.view)
@@ -384,6 +389,8 @@ class KeyboardRowsTest {
         openEditor()
         assertEditorFitsAboveKeyboard()
         shot("editor-9-other-tab-editor")
+        assertTrue("switching tabs leaves the keyboard open",
+            ViewCompat.getRootWindowInsets(content)?.isVisible(WindowInsetsCompat.Type.ime()) == true)
     }
 
     @Test
@@ -426,7 +433,7 @@ class KeyboardRowsTest {
     @Test
     fun aSplitPaneGetsItsOwnRowsWithTheKeyboardUp() {
         openEditor()
-        keyboard(up = true)
+        raiseTheRealKeyboard()
         assertEditorFitsAboveKeyboard()
         val previous = session()
         val tabs = SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Tab)
@@ -434,7 +441,6 @@ class KeyboardRowsTest {
         val other = runBlocking {
             Desk(desk.rex.endpoint).use { client ->
                 client.connect()
-                client.attach(desk.ids[0])
                 client.split(desk.ids[0], block)
             }
         }
@@ -446,6 +452,8 @@ class KeyboardRowsTest {
         openEditor()
         assertRowsAreTheRowsOnScreen("split pane")
         shot("editor-12-split-pane")
+        assertTrue("switching split panes leaves the keyboard open",
+            ViewCompat.getRootWindowInsets(content)?.isVisible(WindowInsetsCompat.Type.ime()) == true)
     }
 
     private companion object {
