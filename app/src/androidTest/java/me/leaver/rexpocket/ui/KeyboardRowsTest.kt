@@ -10,7 +10,10 @@ import androidx.activity.compose.setContent
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onAllNodes
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTouchInput
@@ -224,6 +227,7 @@ class KeyboardRowsTest {
         // again, with the model kept in its view model store, and its content set again.
         settled(15_000) { compose.activity.resources.configuration.orientation == if (landscape) Configuration.ORIENTATION_LANDSCAPE else Configuration.ORIENTATION_PORTRAIT }
         compose.activityRule.scenario.onActivity { activity ->
+            activity.edgeToEdgeAsTheApp()
             if (activity.findViewById<ViewGroup>(android.R.id.content).childCount == 0) activity.setContent { RexPocketApp(model) }
         }
         compose.waitForIdle()
@@ -439,6 +443,8 @@ class KeyboardRowsTest {
         keyboard(up = true)
         assertEditorFitsAboveKeyboard()
         val previous = session()
+        val tabs = SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Tab)
+        val before = compose.onAllNodes(tabs).fetchSemanticsNodes().size
         val other = runBlocking {
             Desk(desk.rex.endpoint).use { client ->
                 client.connect()
@@ -446,7 +452,7 @@ class KeyboardRowsTest {
                 client.split(desk.ids[0], block)
             }
         }
-        settled { compose.onAllNodesWithText("shell").fetchSemanticsNodes().size >= 2 }
+        settled { compose.onAllNodes(tabs).fetchSemanticsNodes().size == before + 1 }
         // Use the pane's own gesture, so focus moves through the same path as a phone swipe.
         compose.onNodeWithTag(PANE_TAG).performTouchInput { swipeLeft() }
         block = other
