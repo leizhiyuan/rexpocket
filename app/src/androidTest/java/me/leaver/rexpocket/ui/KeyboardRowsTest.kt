@@ -358,9 +358,13 @@ class KeyboardRowsTest {
             // Whatever room the keyboard leaves in the wider screen, the pty has exactly that.
             assertRowsAreTheRowsOnScreen("landscape")
             shot("editor-6-landscape")
+            assertTrue("the keyboard stays open in landscape",
+                ViewCompat.getRootWindowInsets(content)?.isVisible(WindowInsetsCompat.Type.ime()) == true)
             rotate(landscape = false)
             assertRowsAreTheRowsOnScreen("portrait again")
             shot("editor-7-portrait-again")
+            assertTrue("the keyboard stays open after rotating back",
+                ViewCompat.getRootWindowInsets(content)?.isVisible(WindowInsetsCompat.Type.ime()) == true)
         } finally {
             InstrumentationRegistry.getInstrumentation().uiAutomation.setRotation(UiAutomation.ROTATION_UNFREEZE)
         }
