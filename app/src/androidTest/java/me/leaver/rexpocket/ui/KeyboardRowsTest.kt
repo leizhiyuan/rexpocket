@@ -6,6 +6,7 @@ import android.os.ParcelFileDescriptor
 import android.view.View
 import android.view.ViewGroup
 import androidx.activity.ComponentActivity
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performClick
@@ -13,7 +14,7 @@ import androidx.compose.ui.test.click
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTouchInput
-import androidx.compose.ui.test.swipeLeft
+import androidx.compose.ui.test.swipe
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.Lifecycle
@@ -46,10 +47,8 @@ import kotlin.math.floor
  * pane and the top of the key bar - the program's cursor and its last line are inside them, and the
  * first line is where it was. A shell keeps the old slide, and no resize is sent for it.
  *
- * The emulator has no soft keyboard of its own (it reports a keyboard on the desk), so most cases send the
- * window the insets of a phone's keyboard; [theRealKeyboardGivesTheSameRows] raises the real one.
- * Each case leaves a screenshot of what it saw in /data/local/tmp/shots, which the keyboard-rows
- * workflow keeps.
+ * The emulator reports a hardware keyboard. Cases cover both injected phone IME insets and an
+ * explicitly raised real software keyboard. Each case writes a screenshot to /data/local/tmp/shots.
  */
 @RunWith(AndroidJUnit4::class)
 class KeyboardRowsTest {
@@ -473,7 +472,9 @@ class KeyboardRowsTest {
         // The parent extends under the IME; swipe the native view's visible area, not that parent's centre.
         val g = geometry()
         val swipeY = (maxOf(g.viewTop, g.paneTop) + minOf(g.viewBottom, g.dockTop)) / 2f - g.paneTop
-        compose.onNodeWithTag(PANE_TAG).performTouchInput { swipeLeft(startY = swipeY) }
+        compose.onNodeWithTag(PANE_TAG).performTouchInput {
+            swipe(start = Offset(width * 0.9f, swipeY), end = Offset(width * 0.1f, swipeY))
+        }
         block = other
         settled { session() !== previous && ptyRows() != null }
         openEditor()
