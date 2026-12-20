@@ -145,11 +145,14 @@ class KeyboardRowsTest {
 
     // ---- The program ------------------------------------------------------------------------
 
-    /** What an editor draws in [rows] rows: numbered lines, a status line on the last row, the cursor on line 4. */
+    /** The editor keeps its cursor above the status line when even four content rows will not fit. */
+    private fun cursorRow(rows: Int): Int = minOf(3, (rows - 2).coerceAtLeast(0))
+
+    /** What an editor draws in [rows] rows: numbered lines, a status line and a visible cursor. */
     private fun editor(rows: Int): ByteArray {
         val screen = StringBuilder("\u001b[?1049h\u001b[2J\u001b[H")
         for (r in 1 until rows) screen.append("\u001b[$r;1H").append("line $r")
-        screen.append("\u001b[$rows;1H-- INSERT --").append("\u001b[4;8H")
+        screen.append("\u001b[$rows;1H-- INSERT --").append("\u001b[${cursorRow(rows) + 1};8H")
         return screen.toString().toByteArray()
     }
 
@@ -164,9 +167,13 @@ class KeyboardRowsTest {
 
     /** The program is told its window's size and redraws itself for it, as nvim does on SIGWINCH. */
     private fun redrawAfterResize(rows: Int) {
-        compose.awaitThat(10_000) { ptyRows() == rows }
-        send(editor(frame().rows.coerceAtMost(rows)))
-        settled { frame().rowText(0).startsWith("line 1") }
+        settled { ptyRows() == rows && frame().rows == rows }
+        send(editor(rows))
+        settled {
+            val rendered = frame()
+            rendered.rows == rows && rendered.rowText(0).trim() == "line 1" &&
+                rendered.cursorY == cursorRow(rows) && rendered.rowText(rows - 1).trim() == "-- INSERT --"
+        }
     }
 
     private fun openEditor(): Int {
@@ -235,7 +242,7 @@ class KeyboardRowsTest {
     private fun assertRowsAreTheRowsOnScreen(situation: String) {
         // The pty is told the rows that are on screen, once the size has held still.
         try {
-            settled(15_000) { geometry().visibleRows >= 4 && ptyRows() == geometry().visibleRows && frame().rows == geometry().visibleRows }
+            settled(15_000) { geometry().visibleRows >= 2 && ptyRows() == geometry().visibleRows && frame().rows == geometry().visibleRows }
         } catch (e: AssertionError) {
             throw AssertionError("$situation: the pty was not given the visible rows: ${describe()}", e)
         }
@@ -248,7 +255,7 @@ class KeyboardRowsTest {
         redrawAfterResize(g.visibleRows)
         val frame = frame()
         assertEquals("$situation: the first line is still the top row", "line 1", frame.rowText(0).trim())
-        assertEquals("$situation: the cursor is on its line (${describe()})", 3, frame.cursorY)
+        assertEquals("$situation: the cursor is on its line (${describe()})", cursorRow(g.visibleRows), frame.cursorY)
         assertTrue("$situation: the cursor's row is on screen (${describe()})", (frame.cursorY + 1) * g.row <= minOf(g.viewBottom, g.dockTop) - maxOf(g.viewTop, g.paneTop))
         assertEquals("$situation: the last line is the last row on screen", "-- INSERT --", frame.rowText(g.visibleRows - 1).trim())
     }
@@ -265,6 +272,22 @@ class KeyboardRowsTest {
             shot("editor-2-keyboard-up")
         }
         assertTrue("fewer rows than the whole screen (${describe()})", geometry().visibleRows < full)
+    }
+
+    @Test
+    fun threeVisibleRowsAreNotRoundedUpForThePty() {
+        openEditor()
+        keyboard(up = true)
+        assertEditorFitsAboveKeyboard()
+        val g = geometry()
+        val tallImePx = imePx + (g.viewBottom - g.viewTop - g.row * 3.5f).toInt()
+        compose.runOnUiThread {
+            sendBars(content, shown = true, statusPx = statusPx, navPx = navPx, imePx = tallImePx)
+        }
+        compose.waitForIdle()
+        assertRowsAreTheRowsOnScreen("three rows left by the keyboard")
+        assertEquals("the keyboard leaves exactly three rows", 3, frame().rows)
+        assertEquals("the pty receives those same three rows", 3, ptyRows())
     }
 
     @Test

@@ -592,7 +592,7 @@ class PocketSession(
     fun setSize(cols: Int, rows: Int, cellWidthPx: Int, cellHeightPx: Int) {
         val next = TermSize(
             cols.coerceIn(20, 400),
-            rows.coerceIn(4, 200),
+            rows.coerceAtLeast(1),
             cellWidthPx.coerceIn(1, 128),
             cellHeightPx.coerceIn(1, 128),
         )
