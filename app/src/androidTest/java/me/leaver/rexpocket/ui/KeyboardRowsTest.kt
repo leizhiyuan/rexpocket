@@ -470,8 +470,10 @@ class KeyboardRowsTest {
         settled {
             model.pocket.value.view?.windows?.any { window -> window.blocks.any { it.id == other } } == true
         }
-        // Use the pane's own gesture, so focus moves through the same path as a phone swipe.
-        compose.onNodeWithTag(PANE_TAG).performTouchInput { swipeLeft() }
+        // The parent extends under the IME; swipe the native view's visible area, not that parent's centre.
+        val g = geometry()
+        val swipeY = (maxOf(g.viewTop, g.paneTop) + minOf(g.viewBottom, g.dockTop)) / 2f - g.paneTop
+        compose.onNodeWithTag(PANE_TAG).performTouchInput { swipeLeft(startY = swipeY) }
         block = other
         settled { session() !== previous && ptyRows() != null }
         openEditor()

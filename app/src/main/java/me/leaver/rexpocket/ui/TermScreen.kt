@@ -631,6 +631,8 @@ internal fun TermScreen(
             // way a terminal fills the screen. A terminal on it has the terminal's colours, which
             // Settings › Appearance can set apart from the app's; the notes in its place are the app's.
             val shown = focused?.id
+            // A pane switch replaces its editor view, not the person's decision to keep typing.
+            var restoreIme by remember(shown) { mutableStateOf(imeUp && keyboard?.hasFocus() == true) }
             val paper = if (closed != null && view != null || empty) Colors.terminal else Colors.pane
             Box(Modifier.weight(1f).fillMaxWidth().background(paper).clipToBounds().testTag(PANE_TAG).guideTarget(GuideSpot.Pane.takeIf { focused != null })) {
                 if (closed != null && view != null) {
@@ -664,7 +666,13 @@ internal fun TermScreen(
                         onShare = { shareText(context, it) },
                         onResize = { cols, rows, cw, ch -> onAct { setSize(cols, rows, cw, ch) } },
                         onSession = { termSession = it },
-                        onKeyboard = { keyboard = it },
+                        onKeyboard = { editor ->
+                            keyboard = editor
+                            if (editor != null && restoreIme) {
+                                restoreIme = false
+                                editor.showIme()
+                            }
+                        },
                         onCursorTop = { slide.cursorTopPx = it },
                         onDrawnBottom = { slide.drawnBottomPx = it },
                         onAlternateScreen = { slide.alternate = it },

@@ -44,7 +44,8 @@ switched without leaving the terminal it was showing, and the dock is one hand's
   on the top row, with the prompts above it - and a program in
   it is not redrawn for the keyboard coming or going. **A full-screen program (vim, htop, less) is
   resized to the rows the keyboard leaves**, so its first lines and its cursor stay on screen.
-  Even two or three landscape rows are sent unchanged, not rounded up. Keyboard
+  Even two or three landscape rows are sent unchanged, not rounded up.
+  An open keyboard follows a tab or split-pane switch. Keyboard
   focus is not handed back to the pane merely because its window rotates or loses focus; explicitly hiding
   the screen keyboard hands typing back to a connected hardware keyboard. **A keyboard on the desk takes the dock
   away**, since it has every key on it. Paste, Send a file, the keyboard and Full screen stay in the menu.

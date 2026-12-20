@@ -1082,8 +1082,12 @@ internal class TerminalView(context: Context) : View(context) {
 
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
-        // Reattaching a pane must not take input away from an editor or the screen keyboard.
-        if (hardwareKeys && rootView.findFocus()?.onCheckIsTextEditor() != true &&
+        requestHardwareFocus()
+    }
+
+    /** A hardware keyboard must not take input away from an editor or the screen keyboard. */
+    fun requestHardwareFocus() {
+        if (hardwareKeys && !isFocused && rootView.findFocus()?.onCheckIsTextEditor() != true &&
             androidx.core.view.ViewCompat.getRootWindowInsets(this)
                 ?.isVisible(androidx.core.view.WindowInsetsCompat.Type.ime()) != true
         ) requestFocus()
