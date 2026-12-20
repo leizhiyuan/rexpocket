@@ -1082,8 +1082,11 @@ internal class TerminalView(context: Context) : View(context) {
 
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
-        // A desk keyboard types here, and the pane is the only view that can take the keys for it.
-        if (hardwareKeys) requestFocus()
+        // Reattaching a pane must not take input away from an editor or the screen keyboard.
+        if (hardwareKeys && rootView.findFocus()?.onCheckIsTextEditor() != true &&
+            androidx.core.view.ViewCompat.getRootWindowInsets(this)
+                ?.isVisible(androidx.core.view.WindowInsetsCompat.Type.ime()) != true
+        ) requestFocus()
     }
 
     // ---- Keys and text ---------------------------------------------------------------------

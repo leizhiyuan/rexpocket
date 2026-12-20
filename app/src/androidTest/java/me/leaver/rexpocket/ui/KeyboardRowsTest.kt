@@ -10,9 +10,6 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.click
-import androidx.compose.ui.test.SemanticsMatcher
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTouchInput
@@ -440,15 +437,16 @@ class KeyboardRowsTest {
         raiseTheRealKeyboard()
         assertEditorFitsAboveKeyboard()
         val previous = session()
-        val tabs = SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Tab)
-        val before = compose.onAllNodes(tabs).fetchSemanticsNodes().size
         val other = runBlocking {
             Desk(desk.rex.endpoint).use { client ->
                 client.connect()
+                client.attach(desk.ids[0])
                 client.split(desk.ids[0], block)
             }
         }
-        settled { compose.onAllNodes(tabs).fetchSemanticsNodes().size == before + 1 }
+        settled {
+            model.pocket.value.view?.windows?.any { window -> window.blocks.any { it.id == other } } == true
+        }
         // Use the pane's own gesture, so focus moves through the same path as a phone swipe.
         compose.onNodeWithTag(PANE_TAG).performTouchInput { swipeLeft() }
         block = other
