@@ -89,14 +89,11 @@ import kotlinx.coroutines.flow.Flow
 import kotlin.math.roundToInt
 import me.leaver.rexpocket.R
 import me.leaver.rexpocket.core.BlockInfo
-import me.leaver.rexpocket.core.CtrlCKey
-import me.leaver.rexpocket.core.DeskKey
 import me.leaver.rexpocket.core.KeyModifiers
 import me.leaver.rexpocket.core.KeyPress
-import me.leaver.rexpocket.core.keyPressFor
-import me.leaver.rexpocket.core.metaState
 import me.leaver.rexpocket.core.Phase
 import me.leaver.rexpocket.core.PocketSession
+import me.leaver.rexpocket.data.CtrlCKey
 import me.leaver.rexpocket.core.PanePlacement
 import me.leaver.rexpocket.core.PocketState
 import me.leaver.rexpocket.core.ProgramMark
@@ -185,16 +182,6 @@ internal sealed interface Sheet {
     data class PaneActions(val blockId: String) : Sheet
 }
 
-/**
- * Sends a key or a paste that reaches the program through Rex rather than through the pane's own
- * terminal: the pane follows it to the newest output first, as typing does, so whoever had scrolled
- * back sees what it did.
- */
-internal inline fun sendFollowed(pane: TerminalSession?, send: () -> Unit) {
-    pane?.scrollToBottom()
-    send()
-}
-
 @Composable
 internal fun TermScreen(
     state: PocketState,
@@ -263,67 +250,32 @@ internal fun TermScreen(
     val status = focused?.let { state.blockStatus[it.id] }
     val panes = tab?.blocks.orEmpty()
 
+    val paneInput = PaneInput(
+        session = { termSession },
+        mods = { mods },
+        setMods = { mods = it },
+        finishIme = { keyboard?.finishInput() },
+        onSendKey = { e ->
+            onAct { sendKey(e.code, mods = e.mods, text = e.text, codepoint = e.codepoint, consumedMods = e.consumedMods) }
+        },
+        onPaste = { text -> onAct { paste(text) } },
+        onSendComposed = { payload ->
+            onAct {
+                paste(payload)
+                sendKey("enter", mods = "", text = "", codepoint = 0, consumedMods = "")
+            }
+        },
+    )
+
     /** Puts what the clipboard holds into the program, where a key on the bar or the menu asks for it. */
     fun pasteClipboard() {
-        val text = clipboard(context)
-        if (text.isNullOrEmpty()) {
+        if (!paneInput.paste(clipboard(context))) {
             toast(context, context.getString(R.string.toast_clipboard_empty))
-        } else {
-            keyboard?.finishInput()
-            sendFollowed(termSession) { onAct { paste(text) } }
         }
-    }
-
-    /** Sends a key with the modifiers the key row holds; the ones on for one key are then used up. */
-    fun sendKeyPress(key: KeyPress, own: String = "") {
-        val e = mods.event(key, own)
-        sendFollowed(termSession) {
-            onAct { sendKey(e.code, mods = e.mods, text = e.text, codepoint = e.codepoint, consumedMods = e.consumedMods) }
-        }
-        mods = mods.consume()
-    }
-
-    fun press(key: KeyPress, own: String = "") {
-        keyboard?.finishInput()
-        sendKeyPress(key, own)
-    }
-
-    /**
-     * Home, Page Up, F5 and the rest, as a keyboard on the desk sends them: the pane's terminal
-     * encodes the key in the modes the program set, with the modifiers the key row holds.
-     */
-    fun pressDesk(key: DeskKey) {
-        val terminal = termSession ?: return
-        keyboard?.finishInput()
-        terminal.encodeKey(key.keyCode, false, mods.metaState(), null)?.let(terminal::send)
-        mods = mods.consume()
-    }
-
-    /**
-     * A character from the phone keyboard while a modifier is on becomes that key with the modifier,
-     * so C-r or Alt-b can be typed with the keyboard's letters. True when it was taken here.
-     */
-    fun typed(bytes: ByteArray, flushFirst: () -> Unit): Boolean {
-        if (!mods.any) return false
-        val text = String(bytes, Charsets.UTF_8)
-        val key = keyPressFor(text) ?: run {
-            // An IME commit is still the next input, even when it is not a single key.
-            mods = mods.afterTextCommit(text)
-            return false
-        }
-        flushFirst()
-        sendKeyPress(key)
-        return true
     }
 
     fun sendComposed(text: String) {
-        val payload = text.trimEnd('\r', '\n')
-        if (payload.isBlank()) return
-        composeDraft = ""
-        onAct {
-            paste(payload)
-            sendKey("enter", mods = "", text = "", codepoint = 0, consumedMods = "")
-        }
+        if (paneInput.sendComposed(text)) composeDraft = ""
     }
 
     fun toggleCompose() {
@@ -446,7 +398,7 @@ internal fun TermScreen(
                         onInput = { bytes ->
                             if (activeSessionId != null && shown != null) onAct { writeBytesTo(activeSessionId, shown, bytes) }
                         },
-                        onTyped = ::typed,
+                        onTyped = paneInput::typed,
                         onLink = { link = it },
                         onResize = { cols, rows, cw, ch -> onAct { setSize(cols, rows, cw, ch) } },
                         onSession = { termSession = it },
@@ -593,12 +545,12 @@ internal fun TermScreen(
                                 keyboard?.finishInput()
                                 mods = mods.tap(it, SystemClock.uptimeMillis())
                             },
-                            onKey = { key, own -> press(key, own) },
-                            onDeskKey = { pressDesk(it) },
+                            onKey = { key, own -> paneInput.press(key, own) },
+                            onDeskKey = { paneInput.pressDesk(it) },
                             showShift = keyBarShift,
                             showAlt = keyBarAlt,
                             ctrlC = keyBarCtrlC,
-                            onNewLine = { press(KeyPress("enter", 0), "shift") },
+                            onNewLine = { paneInput.press(KeyPress("enter", 0), "shift") },
                             onPaste = { pasteClipboard() },
                             onAttach = { filePicker.launch("*/*") },
                             attachReady = upload?.running != true,
