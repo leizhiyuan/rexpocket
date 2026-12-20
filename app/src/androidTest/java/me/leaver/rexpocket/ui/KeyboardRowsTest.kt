@@ -173,7 +173,10 @@ class KeyboardRowsTest {
     private fun openEditor(): Int {
         val rows = frame().rows
         send(editor(rows))
-        settled { frame().alternateScreen && frame().rowText(rows - 1).startsWith("-- INSERT --") }
+        // Entering an editor while the IME is already up changes its size; like nvim, redraw for
+        // the resulting SIGWINCH instead of waiting for a status line at the old, now missing row.
+        settled { frame().alternateScreen && ptyRows() == frame().rows }
+        redrawAfterResize(frame().rows)
         return rows
     }
 
@@ -196,11 +199,14 @@ class KeyboardRowsTest {
         shell("screencap -p $SHOTS/$name.png")
     }
 
-    /** Raises the emulator's own keyboard with the key bar's key; the case is skipped where none comes up. */
+    /** Raises the emulator's keyboard through the app; an IME gate must not silently skip its edges. */
     private fun raiseTheRealKeyboard() {
         // The emulator has a keyboard on the desk, which keeps the screen keyboard away unless asked.
         shell("settings put secure show_ime_with_hard_keyboard 1")
-        compose.onNodeWithContentDescription(compose.activity.getString(R.string.key_keyboard)).performClick()
+        settled { content.hasWindowFocus() }
+        if (ViewCompat.getRootWindowInsets(content)?.isVisible(WindowInsetsCompat.Type.ime()) != true) {
+            compose.onNodeWithContentDescription(compose.activity.getString(R.string.key_keyboard)).performClick()
+        }
         var up = false
         val until = System.currentTimeMillis() + 15_000
         while (!up && System.currentTimeMillis() < until) {
@@ -208,7 +214,7 @@ class KeyboardRowsTest {
             up = ViewCompat.getRootWindowInsets(content)?.isVisible(WindowInsetsCompat.Type.ime()) == true
             if (!up) Thread.sleep(200)
         }
-        assumeTrue("this emulator raised no screen keyboard", up)
+        assertTrue("the app did not raise the emulator IME: ${shell("settings get secure default_input_method")}", up)
     }
 
     private fun rotate(landscape: Boolean) {
