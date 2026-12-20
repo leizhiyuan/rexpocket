@@ -41,6 +41,17 @@ not measure the group again when a keyed row moved; see `GroupRows` in `Sheets.k
 - Robolectric's Android jar comes through Gradle's repositories (`robolectricAndroid` in
   `app/build.gradle.kts`), not from Maven Central at run time. It wants Java 21.
 
+### Keyboard viewport regression
+
+`KeyboardRowsTest` uses the real native terminal, ScriptedRex's outbound PTY sizes and the
+emulator's real IME for rotation and tab/split handoffs. Geometry and the native frame are sampled
+in one main-thread turn. Its scripted editor follows every observed SIGWINCH, including a newer
+size arriving while the previous redraw is in flight; assertions use that matching geometry and
+completed screen. Android 11 can restart the IME during rotation and briefly pass through several
+valid sizes. A single matching size is not permission to pin the rest of the test to it.
+The invariant remains: visible rows equal native and PTY rows, no first row is slid away, and the
+cursor and final status line fit above the dock. An unchanged wrong viewport still fails.
+
 ## Screenshots
 
 `ScreenshotsTest` (JVM, Roborazzi) captures the terminal screen with the key bar, Terminal controls

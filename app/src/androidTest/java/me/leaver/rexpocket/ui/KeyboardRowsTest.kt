@@ -122,18 +122,25 @@ class KeyboardRowsTest {
         val slidUp: Int get() = maxOf(0, paneTop - viewTop)
     }
 
-    private fun geometry(): Geometry {
-        val view = requireNotNull(terminal())
-        val at = IntArray(2)
-        compose.runOnUiThread { view.getLocationInWindow(at) }
-        return Geometry(
-            paneTop = compose.bounds(PANE_TAG).top.toInt(),
-            viewTop = at[1],
-            viewBottom = at[1] + view.height,
-            dockTop = compose.bounds(DOCK_TAG).top.toInt(),
-            row = view.rowHeight,
-        )
+    /** Read layout and native rows in one main-thread turn, not on opposite sides of an inset update. */
+    private fun viewport(): Pair<Geometry, TerminalFrame> {
+        val pane = compose.onNodeWithTag(PANE_TAG).fetchSemanticsNode()
+        val dock = compose.onNodeWithTag(DOCK_TAG).fetchSemanticsNode()
+        return compose.runOnIdle {
+            val view = requireNotNull(find(compose.activity.window.decorView))
+            val at = IntArray(2)
+            view.getLocationInWindow(at)
+            Geometry(
+                paneTop = pane.positionInWindow.y.toInt(),
+                viewTop = at[1],
+                viewBottom = at[1] + view.height,
+                dockTop = dock.positionInWindow.y.toInt(),
+                row = view.rowHeight,
+            ) to requireNotNull(view.session?.frame())
+        }
     }
+
+    private fun geometry(): Geometry = viewport().first
 
     private fun describe(): String {
         val g = geometry()
@@ -165,15 +172,31 @@ class KeyboardRowsTest {
     private fun settled(ms: Long = 10_000, condition: () -> Boolean) =
         compose.awaitThat(ms) { runCatching(condition).getOrDefault(false) }
 
-    /** The program is told its window's size and redraws itself for it, as nvim does on SIGWINCH. */
-    private fun redrawAfterResize(rows: Int) {
-        settled { ptyRows() == rows && frame().rows == rows }
-        send(editor(rows))
+    /** Follow each SIGWINCH, including one that supersedes a redraw still in flight. */
+    private fun redrawAfterResize(): Pair<Geometry, TerminalFrame> {
+        var drawnColumns = 0
+        var drawnRows = 0
+        var result: Pair<Geometry, TerminalFrame>? = null
         settled {
-            val rendered = frame()
-            rendered.rows == rows && rendered.rowText(0).trim() == "line 1" &&
-                rendered.cursorY == cursorRow(rows) && rendered.rowText(rows - 1).trim() == "-- INSERT --"
+            val current = viewport()
+            val (g, rendered) = current
+            val rows = rendered.rows
+            if (rows < 2 || ptyRows() != rows || g.visibleRows != rows) {
+                false
+            } else if (drawnColumns != rendered.columns || drawnRows != rows) {
+                drawnColumns = rendered.columns
+                drawnRows = rows
+                send(editor(rows))
+                false
+            } else if (rendered.alternateScreen && rendered.rowText(0).trim() == "line 1" &&
+                rendered.cursorY == cursorRow(rows) && rendered.rowText(rows - 1).trim() == "-- INSERT --") {
+                result = current
+                true
+            } else {
+                false
+            }
         }
+        return requireNotNull(result)
     }
 
     private fun openEditor(): Int {
@@ -182,7 +205,7 @@ class KeyboardRowsTest {
         // Entering an editor while the IME is already up changes its size; like nvim, redraw for
         // the resulting SIGWINCH instead of waiting for a status line at the old, now missing row.
         settled { frame().alternateScreen && ptyRows() == frame().rows }
-        redrawAfterResize(frame().rows)
+        redrawAfterResize()
         return rows
     }
 
@@ -248,20 +271,15 @@ class KeyboardRowsTest {
 
     /** The pty has the rows between the top of the pane and the top of the key bar, whatever is up. */
     private fun assertRowsAreTheRowsOnScreen(situation: String) {
-        // The pty is told the rows that are on screen, once the size has held still.
-        try {
-            settled(15_000) { geometry().visibleRows >= 2 && ptyRows() == geometry().visibleRows && frame().rows == geometry().visibleRows }
+        val (g, frame) = try {
+            redrawAfterResize()
         } catch (e: AssertionError) {
-            throw AssertionError("$situation: the pty was not given the visible rows: ${describe()}", e)
+            throw AssertionError("$situation: the editor did not fit the visible PTY rows: ${describe()}", e)
         }
-        val g = geometry()
+        // Keep the geometry and completed redraw that matched, not a later grid against old bounds.
         assertEquals("$situation: the pane is not slid up: its first row is where it was (${describe()})", 0, g.slidUp)
         assertTrue("$situation: no row is under the key bar (${describe()})", g.viewBottom <= g.dockTop + 1)
-        assertEquals("$situation: the grid is the rows on screen (${describe()})", g.visibleRows, frame().rows)
-
-        // The program redraws for that size: its cursor and last line are on screen, its first line is the top.
-        redrawAfterResize(g.visibleRows)
-        val frame = frame()
+        assertEquals("$situation: the grid is the rows on screen (${describe()})", g.visibleRows, frame.rows)
         assertEquals("$situation: the first line is still the top row", "line 1", frame.rowText(0).trim())
         assertEquals("$situation: the cursor is on its line (${describe()})", cursorRow(g.visibleRows), frame.cursorY)
         assertTrue("$situation: the cursor's row is on screen (${describe()})", (frame.cursorY + 1) * g.row <= minOf(g.viewBottom, g.dockTop) - maxOf(g.viewTop, g.paneTop))
@@ -304,7 +322,7 @@ class KeyboardRowsTest {
         keyboard(up = true)
         assertEditorFitsAboveKeyboard()
         keyboard(up = false)
-        redrawAfterResize(full)
+        redrawAfterResize()
         shot("editor-3-keyboard-closed-again")
         assertEquals("the pty has the whole pane again (${describe()})", full, ptyRows())
         assertEquals("the grid has it too", full, frame().rows)
