@@ -336,14 +336,7 @@ class KeyboardRowsTest {
             send((if (step == 0) "\u001b[H\u001b[2K% " else "\u001b[2J\u001b[H% ").toByteArray())
             settled { frame().cursorY == 0 && frame().rowText(0).trim() == "%" }
             try {
-                settled {
-                    val g = geometry()
-                    val cursorTop = g.viewTop + frame().cursorY * g.row
-                    cursorTop >= maxOf(g.viewTop, g.paneTop) - 1 &&
-                        cursorTop + g.row <= minOf(g.viewBottom, g.dockTop) + 1
-                }
-            } catch (e: AssertionError) {
-                throw AssertionError("held shell's top cursor is clipped, clear=${step == 1}: ${describe()}", e)
+                assertMainCursorVisible("clear=${step == 1}")
             } finally {
                 shot(if (step == 0) "shell-13-top-cursor" else "shell-14-cleared-top-cursor")
             }
@@ -352,6 +345,35 @@ class KeyboardRowsTest {
             assertEquals("the shell's PTY grid stays held", rows, ptyRows())
             assertTrue("the real IME stays up",
                 ViewCompat.getRootWindowInsets(content)?.isVisible(WindowInsetsCompat.Type.ime()) == true)
+        }
+    }
+
+    private fun assertMainCursorVisible(situation: String) {
+        try {
+            settled {
+                val g = geometry()
+                val cursorTop = g.viewTop + frame().cursorY * g.row
+                cursorTop >= maxOf(g.viewTop, g.paneTop) - 1 &&
+                    cursorTop + g.row <= minOf(g.viewBottom, g.dockTop) + 1
+            }
+        } catch (e: AssertionError) {
+            throw AssertionError("held shell's cursor is clipped, $situation: ${describe()}", e)
+        }
+    }
+
+    @Test
+    fun aHeldShellCursorIsVisibleWithTheKeyboardInLandscape() {
+        send("% ".toByteArray())
+        raiseTheRealKeyboard()
+        try {
+            rotate(landscape = true)
+            send("\u001b[2J\u001b[H% ".toByteArray())
+            settled { frame().cursorY == 0 && frame().rowText(0).trim() == "%" && ptyRows() == frame().rows }
+            assertMainCursorVisible("landscape")
+            assertTrue("the rotated shell stays on the main screen", !frame().alternateScreen)
+        } finally {
+            shot("shell-15-landscape-top-cursor")
+            InstrumentationRegistry.getInstrumentation().uiAutomation.setRotation(UiAutomation.ROTATION_UNFREEZE)
         }
     }
 
