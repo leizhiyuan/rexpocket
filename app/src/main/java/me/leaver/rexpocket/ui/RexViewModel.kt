@@ -11,6 +11,7 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import me.leaver.rexpocket.core.ClientInfo
+import me.leaver.rexpocket.core.CtrlCKey
 import me.leaver.rexpocket.core.Endpoint
 import me.leaver.rexpocket.core.FileUpload
 import me.leaver.rexpocket.R
@@ -322,6 +323,7 @@ class RexViewModel(app: Application) : AndroidViewModel(app) {
     val autocorrect = MutableStateFlow(store.autocorrect())
     val keyBarShift = MutableStateFlow(store.keyBarShift())
     val keyBarAlt = MutableStateFlow(store.keyBarAlt())
+    val keyBarCtrlC = MutableStateFlow(store.keyBarCtrlC())
     val keyboardDoubleTap = MutableStateFlow(store.keyboardDoubleTap())
     private var foreground = true
     private var tailnetJob: Job? = null
@@ -419,6 +421,11 @@ class RexViewModel(app: Application) : AndroidViewModel(app) {
     fun setKeyBarAlt(on: Boolean) {
         store.setKeyBarAlt(on)
         keyBarAlt.value = on
+    }
+
+    fun setKeyBarCtrlC(choice: CtrlCKey) {
+        store.setKeyBarCtrlC(choice)
+        keyBarCtrlC.value = choice
     }
 
     fun setKeyboardDoubleTap(enabled: Boolean) {

@@ -2,6 +2,13 @@ package me.leaver.rexpocket.terminal
 
 import android.view.KeyEvent
 import java.util.Base64
+import me.leaver.rexpocket.core.DeskKey
+import me.leaver.rexpocket.core.KeyModifiers
+import me.leaver.rexpocket.core.META_ALT_ON
+import me.leaver.rexpocket.core.META_CTRL_ON
+import me.leaver.rexpocket.core.META_SHIFT_ON
+import me.leaver.rexpocket.core.Mod
+import me.leaver.rexpocket.core.metaState
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -515,6 +522,46 @@ class TerminalSessionTest {
         val application = terminal(10, 3, "\u001b[?1h")
         assertArrayEquals("\u001bOA".toByteArray(), application.encodeKey(KeyEvent.KEYCODE_DPAD_UP, false, 0, null))
     }
+
+    @Test
+    fun theFnPanelsKeysAreEncodedAsADeskKeyboardsAre() {
+        val plain = terminal(10, 3)
+        val expected = mapOf(
+            DeskKey.Home to "\u001b[H", DeskKey.End to "\u001b[F", DeskKey.PageUp to "\u001b[5~",
+            DeskKey.PageDown to "\u001b[6~", DeskKey.Insert to "\u001b[2~", DeskKey.Delete to "\u001b[3~",
+            DeskKey.F1 to "\u001bOP", DeskKey.F2 to "\u001bOQ", DeskKey.F3 to "\u001bOR", DeskKey.F4 to "\u001bOS",
+            DeskKey.F5 to "\u001b[15~", DeskKey.F6 to "\u001b[17~", DeskKey.F7 to "\u001b[18~", DeskKey.F8 to "\u001b[19~",
+            DeskKey.F9 to "\u001b[20~", DeskKey.F10 to "\u001b[21~", DeskKey.F11 to "\u001b[23~", DeskKey.F12 to "\u001b[24~",
+        )
+        assertEquals(DeskKey.entries.toSet(), expected.keys)
+        for ((key, bytes) in expected) assertEquals(key.name, bytes, plain.encodeDesk(key, KeyModifiers()))
+
+        // The modifiers the key row holds go with the key.
+        assertEquals("\u001b[1;2F", plain.encodeDesk(DeskKey.End, KeyModifiers().tap(Mod.Shift, 1_000)))
+        assertEquals("\u001b[15;5~", plain.encodeDesk(DeskKey.F5, KeyModifiers().tap(Mod.Ctrl, 1_000)))
+        assertEquals("\u001b[3;5~", plain.encodeDesk(DeskKey.Delete, KeyModifiers().tap(Mod.Ctrl, 1_000)))
+
+        val application = terminal(10, 3, "\u001b[?1h")
+        assertEquals("\u001bOH", application.encodeDesk(DeskKey.Home, KeyModifiers()))
+    }
+
+    @Test
+    fun deskKeysAndModifierFlagsAreAndroidsOwn() {
+        assertEquals(KeyEvent.KEYCODE_MOVE_HOME, DeskKey.Home.keyCode)
+        assertEquals(KeyEvent.KEYCODE_MOVE_END, DeskKey.End.keyCode)
+        assertEquals(KeyEvent.KEYCODE_PAGE_UP, DeskKey.PageUp.keyCode)
+        assertEquals(KeyEvent.KEYCODE_PAGE_DOWN, DeskKey.PageDown.keyCode)
+        assertEquals(KeyEvent.KEYCODE_INSERT, DeskKey.Insert.keyCode)
+        assertEquals(KeyEvent.KEYCODE_FORWARD_DEL, DeskKey.Delete.keyCode)
+        assertEquals(KeyEvent.KEYCODE_F1, DeskKey.F1.keyCode)
+        assertEquals(KeyEvent.KEYCODE_F12, DeskKey.F12.keyCode)
+        assertEquals(KeyEvent.META_SHIFT_ON, META_SHIFT_ON)
+        assertEquals(KeyEvent.META_ALT_ON, META_ALT_ON)
+        assertEquals(KeyEvent.META_CTRL_ON, META_CTRL_ON)
+    }
+
+    private fun TerminalSession.encodeDesk(key: DeskKey, mods: KeyModifiers): String =
+        String(requireNotNull(encodeKey(key.keyCode, false, mods.metaState(), null)) { key.name }, Charsets.UTF_8)
 
     @Test
     fun kittyKeyboardProtocolEncodesModifiedPrintableKeys() {

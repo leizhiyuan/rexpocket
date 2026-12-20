@@ -350,4 +350,16 @@
     <string name="voice_typing_note">允许 Gboard 显示麦克风。键盘可能会学习终端输入的内容，包括密码等敏感信息。</string>
     <string name="autocorrect">自动纠错</string>
     <string name="autocorrect_note">允许键盘对终端输入进行自动纠错。关闭后会在输入命令时请求键盘停用联想与自动纠错。</string>
+    <string name="key_more">更多按键</string>
+    <string name="key_more_short">Fn</string>
+    <string name="key_home">Home</string>
+    <string name="key_end">End</string>
+    <string name="key_page_up">PgUp</string>
+    <string name="key_page_down">PgDn</string>
+    <string name="key_insert">Ins</string>
+    <string name="key_delete">Del</string>
+    <string name="keybar_ctrl_c">C-c 键</string>
+    <string name="keybar_ctrl_c_tap">点一下发送</string>
+    <string name="keybar_ctrl_c_hold">空闲时需长按</string>
+    <string name="key_ctrl_c_hold_hint">长按 C-c 发送，或按 Ctrl 再按 c</string>
 </resources>
