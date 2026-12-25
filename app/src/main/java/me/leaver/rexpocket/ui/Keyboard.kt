@@ -28,10 +28,11 @@ internal fun rememberHardwareKeyboard(): Boolean {
 internal fun keyBarShown(hardwareKeyboard: Boolean, always: Boolean): Boolean = always || !hardwareKeyboard
 
 /**
- * Whether transient bottom chrome (the software keyboard, its animation insets, Compose Input, or
- * the key bar expanding/collapsing) is active and must hold the PTY grid steady. When
- * [resizeOnKeyboard] is enabled for the pane, a settled docked keyboard resizes the grid instead of
- * freezing it, while animation frames and Compose Input still hold the grid steady.
+ * Whether transient chrome (the software keyboard, its animation insets, Compose Input, the key
+ * bar expanding/collapsing, or the two-pane sidebar animating) is active and must hold the PTY
+ * grid steady. When [resizeOnKeyboard] is enabled for the pane, a settled docked keyboard resizes
+ * the grid instead of freezing it, while animation frames and Compose Input still hold the grid
+ * steady.
  */
 internal fun shouldFreezeTerminalGrid(
     imeVisible: Boolean,
@@ -40,8 +41,9 @@ internal fun shouldFreezeTerminalGrid(
     keyBarAnimating: Boolean,
     keyBarTemporary: Boolean,
     resizeOnKeyboard: Boolean = false,
+    sidebarAnimating: Boolean = false,
 ): Boolean {
-    if (composeOpen || keyBarAnimating) return true
+    if (composeOpen || keyBarAnimating || sidebarAnimating) return true
     if (resizeOnKeyboard) return imeVisible != (imeBottomPx > 0)
     return imeVisible || imeBottomPx > 0 || keyBarTemporary
 }

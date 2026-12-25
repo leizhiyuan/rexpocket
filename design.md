@@ -80,10 +80,14 @@ it lands.
 - **Two panes.** At 840 dp of width and taller than a phone held sideways, the list stays beside the
   open pane - two fifths of the window, between 320 and 420 dp - so a session or a tab is switched
   without leaving the terminal it was showing. The tab on the right carries a `keyOn` plate and is
-  announced as selected. With nothing open, the pane side says so and waits for a pick. The pane
-  beside the list has no back arrow - the list is the way back - and Back closes the pane, leaving
-  the list and its connection as they were. A phone on its side is wide enough by the width class
-  but has no height for two panes, so it keeps the one column.
+  announced as selected. With nothing open, the pane side says so and waits for a pick. While a pane
+  is open, a round sidebar toggle sits pinned at the top-left of the window (inside the sidebar's
+  header while open, and staying in place at the terminal's top-left when collapsed) to hide and
+  restore the list (persisted across launches, and also available in the command palette); the PTY
+  grid stays frozen during the slide animation and resizes once settled. Pressing Back with the
+  sidebar hidden restores the sidebar first; pressing Back with the sidebar visible closes the pane,
+  leaving the list and its connection as they were. A phone on its side is wide enough by the width
+  class but has no height for two panes, so it keeps the one column.
 - A sheet and a dialog keep the widths the platform gives them (a bottom sheet 640 dp, a dialog
   560 dp), so they read the same on every window.
 - What the person was looking at outlives the window being laid out again: the search and its query,

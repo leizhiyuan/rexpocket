@@ -289,6 +289,12 @@ class HostStore(context: Context) {
         prefs.edit().putBoolean(KEY_KEYBOARD_DOUBLE_TAP, enabled).apply()
     }
 
+    fun sidebarHidden(): Boolean = prefs.getBoolean(KEY_SIDEBAR_HIDDEN, false)
+
+    fun setSidebarHidden(hidden: Boolean) {
+        prefs.edit().putBoolean(KEY_SIDEBAR_HIDDEN, hidden).apply()
+    }
+
     fun resizeTerminalOnKeyboard(hostId: String, sessionId: String, paneId: String): Boolean =
         paneId in decodeResizePanes(prefs.getString(resizePanesKey(hostId), null))[sessionId].orEmpty()
 
@@ -358,6 +364,7 @@ class HostStore(context: Context) {
         private const val KEY_KEY_BAR_ALT = "keybar_alt"
         private const val KEY_KEY_BAR_CTRL_C = "keybar_ctrl_c"
         private const val KEY_KEYBOARD_DOUBLE_TAP = "keyboard_double_tap"
+        private const val KEY_SIDEBAR_HIDDEN = "sidebar_hidden"
         private const val KEY_TAILSCALE_MODE = "tailscale_mode"
         private const val KEY_TAILSCALE_ENABLED = "tailscale_enabled"
         private const val KEY_TAILSCALE_HOSTNAME = "tailscale_hostname"

@@ -83,6 +83,14 @@ internal fun layoutFor(size: WindowSize, hasHosts: Boolean, terminalOpen: Boolea
     else -> WindowLayout.OneColumn
 }
 
+/**
+ * Whether the host list stays on screen in [WindowLayout.ListDetail]. The user may collapse it
+ * while a terminal is open to read wider output; with no terminal open, the list stays visible so
+ * there is always a way to pick one.
+ */
+internal fun isSidebarShown(terminalOpen: Boolean, sidebarHidden: Boolean): Boolean =
+    !terminalOpen || !sidebarHidden
+
 /** The widest a terminal's dock is drawn: one hand's reach, however wide the window is. */
 internal val DOCK_MAX = 720.dp
 

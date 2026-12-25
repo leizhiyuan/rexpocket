@@ -2,6 +2,8 @@ package me.leaver.rexpocket.ui
 
 import androidx.compose.ui.unit.dp
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
@@ -58,5 +60,13 @@ class AdaptiveTest {
         assertEquals(420.dp, listPaneWidth(1280.dp))
         assertEquals(420.dp, listPaneWidth(2560.dp))
         assertEquals(320.dp, listPaneWidth(600.dp))
+    }
+
+    @Test
+    fun `the sidebar can hide while a terminal is open, and always returns when none is`() {
+        assertTrue(isSidebarShown(terminalOpen = true, sidebarHidden = false))
+        assertFalse(isSidebarShown(terminalOpen = true, sidebarHidden = true))
+        assertTrue(isSidebarShown(terminalOpen = false, sidebarHidden = false))
+        assertTrue(isSidebarShown(terminalOpen = false, sidebarHidden = true))
     }
 }
