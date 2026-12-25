@@ -7,6 +7,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.MutableTransitionState
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -213,6 +214,14 @@ internal fun TermScreen(
     keyBarCtrlC: CtrlCKey = CtrlCKey.Tap,
     /** True when this pane shares the window with the list, which is then the way back. */
     embedded: Boolean = false,
+    /** True when the two-pane host list is collapsed to give the terminal the full window width. */
+    sidebarHidden: Boolean = false,
+    /** True while the two-pane host list is sliding in or out, holding the PTY grid steady. */
+    sidebarAnimating: Boolean = false,
+    /** Toggles the two-pane host list; null in single-column layouts. */
+    onToggleSidebar: (() -> Unit)? = null,
+    /** Reports whether the session header is hidden while a docked keyboard resizes the pane. */
+    onChromeHiddenChanged: (Boolean) -> Unit = {},
     /** Display label of the host this terminal belongs to, shown in the session grid switcher. */
     hostLabel: String? = null,
     /** Fallback session/pane IDs so a brief reconnect with a null view never disposes TerminalPane. */
@@ -314,9 +323,13 @@ internal fun TermScreen(
         }
     }
 
-    // Close compose input first on Back; otherwise leave the terminal.
+    // Close compose input first on Back, then restore a hidden sidebar before leaving the terminal.
     BackHandler(onBack = {
-        if (composeOpen) composeOpen = false else onBack()
+        when {
+            composeOpen -> composeOpen = false
+            onToggleSidebar != null && sidebarHidden -> onToggleSidebar()
+            else -> onBack()
+        }
     })
 
     // The keyboard belongs to the pane that is on screen: leaving the terminal drops it, so the
@@ -354,6 +367,7 @@ internal fun TermScreen(
         keyBarAnimating = !keyBarTransition.isIdle,
         keyBarTemporary = showKeyBar && !keyBarWithKeyboard,
         resizeOnKeyboard = resizeTerminalOnKeyboard,
+        sidebarAnimating = sidebarAnimating,
     )
     // The header and the pane row only step aside while the docked software keyboard is up and the
     // pane resizes with it: a pane left at its own height (or without a key bar) keeps its chrome.
@@ -363,6 +377,8 @@ internal fun TermScreen(
         imeBottomPx = imeBottomPx,
         dock = dock,
     )
+    LaunchedEffect(chromeHidden) { onChromeHiddenChanged(chromeHidden) }
+    DisposableEffect(Unit) { onDispose { onChromeHiddenChanged(false) } }
 
     Box(Modifier.fillMaxSize().background(Colors.terminal).statusBarsPadding().navigationBarsPadding()) {
         Column(
@@ -381,6 +397,7 @@ internal fun TermScreen(
                     status = status,
                     onBack = onBack,
                     showBack = !embedded,
+                    reserveSidebarToggleSpace = embedded && sidebarHidden,
                     onNavigate = { if (view != null) sheet = Sheet.Navigator },
                     onMore = { sheet = Sheet.Actions },
                 )
@@ -625,6 +642,16 @@ internal fun TermScreen(
             val sessionGroup = stringResource(R.string.level_session)
             val tabTitles = view?.windows?.associate { it.id to tabTitle(view, it, state).text }.orEmpty()
             val commands = buildList {
+                if (onToggleSidebar != null) {
+                    add(
+                        PaletteCommand(
+                            navGroup,
+                            stringResource(if (sidebarHidden) R.string.action_show_sidebar else R.string.action_hide_sidebar),
+                            icon = R.drawable.ic_sidebar,
+                            keywords = "sidebar panel list hide show collapse expand",
+                        ) { onToggleSidebar() },
+                    )
+                }
                 if (view != null) {
                     add(PaletteCommand(navGroup, stringResource(R.string.command_tabs_overview), icon = R.drawable.ic_sessions, keywords = "tabs grid switcher") { sheet = Sheet.Navigator })
                 }
@@ -1017,8 +1044,10 @@ private fun SessionTopBar(
     tab: WindowInfo?,
     status: ProgramRecord?,
     onBack: () -> Unit,
-    /** False while the list stands beside this pane: there the pane has no way back to leave. */
+    /** False while the pane belongs to a two-pane window, where the pinned sidebar toggle owns top-left. */
     showBack: Boolean,
+    /** Reserves the leading slot for the window's pinned sidebar toggle once the sidebar collapses. */
+    reserveSidebarToggleSpace: Boolean,
     onNavigate: () -> Unit,
     onMore: () -> Unit,
 ) {
@@ -1030,6 +1059,11 @@ private fun SessionTopBar(
     } else {
         name ?: path ?: program
     }
+    val leadingSpace by animateDpAsState(
+        targetValue = if (reserveSidebarToggleSpace) 52.dp else 4.dp,
+        animationSpec = tween(180),
+        label = "sidebarToggleSpace",
+    )
     Row(
         Modifier.fillMaxWidth().height(64.dp).padding(horizontal = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -1043,7 +1077,7 @@ private fun SessionTopBar(
                 size = 42.dp,
             )
         } else {
-            Spacer(Modifier.width(4.dp))
+            Spacer(Modifier.width(leadingSpace))
         }
         Row(
             Modifier.weight(1f).height(56.dp).clip(RoundedCornerShape(Radius.card))

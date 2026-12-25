@@ -8,6 +8,13 @@ import androidx.core.content.ContextCompat
 import me.leaver.rexpocket.alerts.Alerts
 import me.leaver.rexpocket.diagnostics.Diagnostics
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.MutableTransitionState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -91,6 +98,7 @@ fun RexPocketApp(model: RexViewModel) {
     val keyBarAlt by model.keyBarAlt.collectAsState()
     val keyBarCtrlC by model.keyBarCtrlC.collectAsState()
     val keyboardDoubleTap by model.keyboardDoubleTap.collectAsState()
+    val sidebarHidden by model.sidebarHidden.collectAsState()
     val keyBar by model.keyBar.collectAsState()
     val upload by model.upload.collectAsState()
     val update by model.update.collectAsState()
@@ -161,10 +169,14 @@ fun RexPocketApp(model: RexViewModel) {
             // side says so and waits for a pick.
             // Keep the list's saveable state while a compact window shows only the terminal.
             val homeState = rememberSaveableStateHolder()
-            val home: @Composable (Boolean) -> Unit = { detail ->
+            var sidebarSearchOpen by remember { mutableStateOf(false) }
+            var termChromeHidden by remember { mutableStateOf(false) }
+            val home: @Composable (Boolean, Boolean) -> Unit = { detail, reserveSidebarToggle ->
                 homeState.SaveableStateProvider("home") {
                     HomeScreen(
                         detail = detail,
+                        reserveSidebarToggle = reserveSidebarToggle,
+                        onSearchOpenChanged = { sidebarSearchOpen = it },
                         hosts = hosts,
                         selectedHostId = selectedHostId,
                         hostStates = hostStates,
@@ -187,7 +199,7 @@ fun RexPocketApp(model: RexViewModel) {
                     )
                 }
             }
-            val term: @Composable (Boolean) -> Unit = { embedded ->
+            val term: @Composable (Boolean, Boolean, Boolean, (() -> Unit)?) -> Unit = { embedded, collapsed, animating, onToggleSidebar ->
                 // Bind callbacks and Compose state to this terminal, not a mutable selected host.
                 val epoch = terminalEpoch
                 val terminalHostId = selectedHostId
@@ -221,6 +233,10 @@ fun RexPocketApp(model: RexViewModel) {
                 }
                 key(epoch, target?.hostId, target?.sessionId, target?.blockId) { TermScreen(
                     embedded = embedded,
+                    sidebarHidden = collapsed,
+                    sidebarAnimating = animating,
+                    onToggleSidebar = onToggleSidebar,
+                    onChromeHiddenChanged = { termChromeHidden = it },
                     hostLabel = hostLabel,
                     targetSessionId = target?.sessionId,
                     targetBlockId = target?.blockId,
@@ -274,19 +290,63 @@ fun RexPocketApp(model: RexViewModel) {
                 WindowLayout.ListDetail -> BoxWithConstraints(Modifier.fillMaxSize()) {
                     val list = listPaneWidth(maxWidth)
                     val open = route == Route.Term
+                    val showSidebar = isSidebarShown(terminalOpen = open, sidebarHidden = sidebarHidden)
+                    val sidebarTransition = remember { MutableTransitionState(showSidebar) }
+                    sidebarTransition.targetState = showSidebar
+                    val showSidebarToggle = open &&
+                        !(showSidebar && sidebarSearchOpen) &&
+                        !(sidebarHidden && termChromeHidden)
                     Row(Modifier.fillMaxSize()) {
-                        Box(Modifier.width(list).fillMaxHeight()) { home(open) }
-                        Box(Modifier.width(1.dp).fillMaxHeight().background(Colors.line))
-                        Box(Modifier.weight(1f).fillMaxHeight()) { if (open) term(true) else NoPaneOpen() }
+                        AnimatedVisibility(
+                            visibleState = sidebarTransition,
+                            enter = fadeIn(tween(160)) + expandHorizontally(tween(180), expandFrom = Alignment.End),
+                            exit = fadeOut(tween(140)) + shrinkHorizontally(tween(180), shrinkTowards = Alignment.End),
+                        ) {
+                            Row(Modifier.fillMaxHeight()) {
+                                Box(Modifier.width(list).fillMaxHeight()) { home(open, open) }
+                                Box(Modifier.width(1.dp).fillMaxHeight().background(Colors.line))
+                            }
+                        }
+                        Box(Modifier.weight(1f).fillMaxHeight()) {
+                            if (open) {
+                                term(true, sidebarHidden, !sidebarTransition.isIdle) {
+                                    model.setSidebarHidden(!sidebarHidden)
+                                }
+                            } else {
+                                NoPaneOpen()
+                            }
+                        }
+                    }
+                    // Anchor the sidebar toggle to the top-left of the window, matching desktop
+                    // Rex: it sits inside the sidebar while open and stays in place as the sidebar
+                    // slides away beneath it. 13.dp + 3.dp touch-target inset aligns the 42.dp
+                    // circle flush with the 16.dp sidebar page margin.
+                    if (showSidebarToggle) {
+                        Box(
+                            Modifier
+                                .align(Alignment.TopStart)
+                                .statusBarsPadding()
+                                .height(64.dp)
+                                .padding(start = 13.dp),
+                            contentAlignment = Alignment.CenterStart,
+                        ) {
+                            RoundButton(
+                                R.drawable.ic_sidebar,
+                                stringResource(if (sidebarHidden) R.string.action_show_sidebar else R.string.action_hide_sidebar),
+                                { model.setSidebarHidden(!sidebarHidden) },
+                                modifier = Modifier.floating(),
+                                size = 42.dp,
+                            )
+                        }
                     }
                 }
                 WindowLayout.CappedColumn -> BoxWithConstraints(
                     Modifier.fillMaxSize(),
                     contentAlignment = Alignment.TopCenter,
                 ) {
-                    Box(Modifier.width(minOf(maxWidth, COLUMN_MAX)).fillMaxHeight()) { home(false) }
+                    Box(Modifier.width(minOf(maxWidth, COLUMN_MAX)).fillMaxHeight()) { home(false, false) }
                 }
-                WindowLayout.OneColumn -> if (route == Route.Term) term(false) else home(false)
+                WindowLayout.OneColumn -> if (route == Route.Term) term(false, false, false, null) else home(false, false)
             }
         }
         val offered = update

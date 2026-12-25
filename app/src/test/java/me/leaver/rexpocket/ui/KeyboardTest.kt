@@ -170,6 +170,18 @@ class KeyboardTest {
                 keyBarTemporary = true,
             ),
         )
+
+        // Sidebar animating in or out in two-pane layout: hold grid until final width settles.
+        assertTrue(
+            shouldFreezeTerminalGrid(
+                imeVisible = false,
+                imeBottomPx = 0,
+                composeOpen = false,
+                keyBarAnimating = false,
+                keyBarTemporary = false,
+                sidebarAnimating = true,
+            ),
+        )
     }
 
     @Test
@@ -243,6 +255,19 @@ class KeyboardTest {
                 keyBarAnimating = false,
                 keyBarTemporary = true,
                 resizeOnKeyboard = true,
+            ),
+        )
+
+        // Sidebar animating while resize mode is enabled: hold grid until idle.
+        assertTrue(
+            shouldFreezeTerminalGrid(
+                imeVisible = true,
+                imeBottomPx = 1000,
+                composeOpen = false,
+                keyBarAnimating = false,
+                keyBarTemporary = true,
+                resizeOnKeyboard = true,
+                sidebarAnimating = true,
             ),
         )
     }

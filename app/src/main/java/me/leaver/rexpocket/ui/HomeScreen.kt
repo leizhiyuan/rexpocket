@@ -141,6 +141,10 @@ internal fun HomeScreen(
     hostStates: Map<String, PocketState>,
     /** True while the open pane stands beside this list, so the tab on the right carries a mark. */
     detail: Boolean = false,
+    /** Reserves the top header band for the window's pinned sidebar toggle in two-pane mode. */
+    reserveSidebarToggle: Boolean = false,
+    /** Reports whether the top search bar is open, so an anchored sidebar toggle can step aside. */
+    onSearchOpenChanged: (Boolean) -> Unit = {},
     tailnetPaths: Map<String, TailnetPath>,
     opening: Opening?,
     cachedHome: (String) -> CachedHome,
@@ -177,6 +181,7 @@ internal fun HomeScreen(
     }
 
     LaunchedEffect(searchOpen) {
+        onSearchOpenChanged(searchOpen)
         if (searchOpen) {
             focus.requestFocus()
             keyboard?.show()
@@ -229,6 +234,8 @@ internal fun HomeScreen(
         Column(Modifier.fillMaxSize().background(Colors.bg).statusBarsPadding().imePadding()) {
             if (searchOpen) {
                 SearchBar(query = query, focus = focus, onQuery = { query = it }, onClose = closeSearch)
+            } else if (reserveSidebarToggle) {
+                Spacer(Modifier.height(64.dp))
             }
             Box(Modifier.weight(1f)) {
                 LazyColumn(
@@ -237,7 +244,7 @@ internal fun HomeScreen(
                     contentPadding = PaddingValues(
                         start = PAGE,
                         end = PAGE,
-                        top = if (searchOpen) 0.dp else 8.dp,
+                        top = if (searchOpen || reserveSidebarToggle) 0.dp else 8.dp,
                         // Clear of the floating controls, so the last tab can be scrolled above them.
                         bottom = if (searchOpen) 16.dp else navBottom + 104.dp,
                     ),

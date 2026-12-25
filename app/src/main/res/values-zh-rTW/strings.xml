@@ -176,6 +176,8 @@
     <string name="confirm_delete_host">刪除 %1$s？</string>
     <string name="confirm_delete_host_body">只會刪除已儲存的位址，那台 Rex 上的工作階段不受影響。</string>
     <string name="action_back">返回</string>
+    <string name="action_hide_sidebar">隱藏側邊欄</string>
+    <string name="action_show_sidebar">顯示側邊欄</string>
     <string name="action_disconnect">中斷連線</string>
     <string name="action_search">搜尋</string>
     <string name="settings">設定</string>
