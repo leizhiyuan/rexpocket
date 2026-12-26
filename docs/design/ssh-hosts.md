@@ -88,14 +88,14 @@ JSch Session（每台主机一条）
 远端 sshd
         │  exec: rex __internal dial-stdio
         ▼
-远端 Rex 的 Unix socket
+远端 Rex 的 Unix socket / named pipe（Windows）
 ```
 
 关键点：
 
 - **每条** HTTP/WebSocket 连接对应一条 SSH exec channel；
 - 同一台主机只有**一条** SSH session，channel 复用它；
-- 远端命令是 `rex __internal dial-stdio`，它把标准输入输出接到 Rex 自己的 Unix socket；
+- 远端命令是 `rex __internal dial-stdio`，它把标准输入输出接到 Rex 自己的 Unix socket（Windows 上为 named pipe）；
 - 手机侧没有监听任何 Rex 端口，远端也不需要开放 Rex 端口。
 
 地址栏的 `ws://` 在这条路径上仍然存在，但它只存在于 SSH 通道内部。网络上看不到 WebSocket 端口。
@@ -181,20 +181,11 @@ PocketSession.start
 
 这样“主机未确认”“密码错误”“远端没有 rex”仍然能到达界面。
 
-### 4.4 远端 stderr 与“没有 rex”
+### 4.4 远端命令选择、Windows 兼容与 stderr 识别
 
-远端的 stderr 被收集到有上限的缓冲区。以下文本会立即被识别为致命命令错误：
+远端命令有两种模式：
 
-- `rex was not found`
-- `command not found`
-- `no such file`
-- `unknown command`
-- `unknown flag`
-- `dial-stdio`
-
-识别发生在 OkHttp 归并错误之前，所以“远端没装 Rex”不会变成一个含糊的“连接失败”。
-
-远端命令本身带路径回退：
+- **POSIX 路径查找模式（Linux / macOS 默认）**：
 
 ```sh
 exec /bin/sh -c '
@@ -206,7 +197,32 @@ exec /bin/sh -c '
 '
 ```
 
-`rex server install` 默认把二进制放到 `~/.local/bin`，非交互 SSH 的 PATH 不一定包含它，所以命令自己找这三个位置。
+`rex server install` 默认把二进制放到 `~/.local/bin`，非交互 SSH 的 PATH 不一定包含它，所以 POSIX 包装命令自己找这三个位置。
+
+- **直接执行模式（Windows 默认）**：
+
+```text
+rex __internal dial-stdio
+```
+
+不包含 `/bin/sh`、引号或 `/dev/null` 重定向，因此在 Windows `cmd.exe`、PowerShell / `pwsh`、Git Bash 和 POSIX shell 下都合法。
+
+选择与回退策略：
+
+- SSH 握手完成后，如果服务端版本标识包含 `Windows` 或 `WinSSHD`（例如 `SSH-2.0-OpenSSH_for_Windows_9.5`），直接选用直接执行模式；
+- 其余主机默认先用 POSIX 模式。若首条 channel 在未输出任何 stdout 字节前即因 shell 包装失败退出（例如自定义 banner 的 Windows 主机报 `The system cannot find the path specified.`、中文 Windows 报 `系统找不到指定的路径。`、PowerShell 回显整行 `exec /bin/sh -c ...` 并报 `CommandNotFoundException`，或远端没有 `/bin/sh`），`ChannelSocket` 会自动回退到直接执行模式并重放首包 HTTP 请求，无需用户干预；
+- 若 Windows 主机的 `DefaultShell` 配置为 Git Bash / WSL 等 POSIX shell，且直接执行报 `command not found`（或退出码 `127`），会自动回退一次到 POSIX 模式以查找 `~/.local/bin/rex`；
+- 任一模式成功收到首字节后即在当前 `SshTunnel` 上固定，后续通道不再重试回退。
+
+远端的 stderr 被收集到有上限的缓冲区，同时在无 stdout 输出时短暂等待 channel 关闭以拿到完整 stderr 与退出码。以下情况会识别为致命命令错误（`SshCommandException`）：
+
+- 退出码 `9009`（Windows `cmd.exe` 找不到命令，不受系统语言影响）或直接模式下的退出码 `127`（POSIX 找不到命令）；
+- `rex was not found`（独立行，排除 PowerShell 回显 POSIX 包装命令）
+- `command not found` / `is not recognized` / `CommandNotFoundException` / `ObjectNotFound`
+- `no such file` / `cannot find the file` / `cannot find the path`（排除 `rex` 自身输出的 `Error: ...` 运行时报错，如服务端未启动）
+- `unknown command` / `unknown flag` / `dial-stdio`
+
+识别发生在 OkHttp 归并错误之前，所以“远端没装 Rex”不会变成一个含糊的“连接失败”。
 
 ## 5. 密码与密钥认证
 
@@ -254,7 +270,7 @@ diffie-hellman-group14-sha256, diffie-hellman-group16-sha512,
 diffie-hellman-group18-sha512
 ```
 
-所有 Rex 支持运行的 Linux/macOS 服务器都提供这些算法。
+所有 Rex 支持运行的 Linux/macOS/Windows SSH 服务器都提供这些算法。
 
 ### 5.3 主机密钥指纹
 
@@ -306,7 +322,7 @@ pending = pending + bytes
 
 - 没有 known_hosts 文件，也不与系统 SSH 共享主机密钥；
 - 没有 SSH agent、ProxyCommand、跳板机、SSH config；
-- 远端必须是类 Unix 系统（`/bin/sh` 存在），且已安装 Rex；
+- 远端需已安装 Rex；在 Windows 上，`rex` 需位于 SSH 会话可见的系统 `PATH` 中（Rex 的 Windows 安装器会自动配置）；
 - 旧版 Rex 如果没有 `__internal dial-stdio`，会得到明确的“更新 Rex”错误，而不是静默失败；
 - 换机恢复备份后，加密凭据需要重新输入。
 
@@ -318,7 +334,8 @@ pending = pending + bytes
 - `SshTunnelTest`：
   - RFC 8032 Ed25519 签名/验签向量；
   - OpenSSH 格式的主机密钥指纹；
-  - 远端 stderr 的“没有 rex”识别；
+  - Windows SSH 服务端 banner 检测、POSIX 与直接命令之间的透明回退与请求重放；
+  - Unix / Windows（`cmd.exe`、PowerShell 及非英文退出码 `9009`）stderr 的“没有 rex”与服务端未启动区分；
   - 主机密钥/认证/命令错误到界面类型的映射；
 - `StreamDecoderTest`：快照分片、Rex 消息、逐字节输入。
 

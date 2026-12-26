@@ -87,6 +87,8 @@ mkdir -p ~/.local/bin
 ln -s "$HOME/Library/Application Support/com.superlogical.rex/RexServer/Versions/Current/Rex Server.app/Contents/MacOS/rex" ~/.local/bin/rex
 ```
 
+在 Windows 上，使用 Rex 的 Windows 安装程序安装即可将 `rex` 加入系统 `PATH`；App 会直接执行 `rex __internal dial-stdio`，不依赖 `/bin/sh`。
+
 路由器上什么都不用开：App 通过机器自己的 SSH 服务连进去。传输层的完整设计见
 [docs/design/ssh-hosts.md](docs/design/ssh-hosts.md)。
 
@@ -146,7 +148,7 @@ App 会把最近几小时的日志留在手机上，所以问题发生之后再�
   在标签页和窗格之间切换只发生在手机上，Rex 的当前标签页仍然归桌面。桌面抢走正在显示的窗格时，
   手机会再抢回来，桌面坚持得越久，手机等得越久。交还的窗格一直归桌面，直到你接管。
 - **SSH。** 每条 HTTP 或 WebSocket 连接都是一条 SSH exec 通道，在里面运行
-  `rex __internal dial-stdio`，把标准输入输出接到那台机器上 Rex 自己的 Unix socket。App 记住第一次
+  `rex __internal dial-stdio`，把标准输入输出接到那台机器上 Rex 自己的 Unix socket（Windows 上为 named pipe）。App 记住第一次
   看到的主机密钥，之后每次连接都比对；密钥变了就不再重试，等你确认新的。主机直连，地址在 tailnet 上时
   走内置的 Tailscale 节点。
 - **Tailscale。** 节点是官方的 `tailscale.com/tsnet` 库，跑在用户态，前面是回环地址上的 SOCKS5 代理，

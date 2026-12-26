@@ -82,20 +82,28 @@ object SshFingerprint {
 /**
  * One host's SSH connection, and the HTTP connections that ride it.
  *
- * Rex serves its API on a Unix socket on the machine, so there is no port to open: each HTTP
- * connection here is an SSH exec channel running `rex __internal dial-stdio`, which joins its
- * standard input and output to that socket. OkHttp speaks its usual HTTP and WebSocket over the
- * channel as if it were a socket, so the rest of the app does not know the transport changed.
+ * Rex serves its API on a local Unix socket (or named pipe on Windows), so there is no port to
+ * open: each HTTP connection here is an SSH exec channel running `rex __internal dial-stdio`,
+ * which joins its standard input and output to that local endpoint. OkHttp speaks its usual HTTP
+ * and WebSocket over the channel as if it were a socket, so the rest of the app does not know the
+ * transport changed.
  */
-class SshTunnel(
+class SshTunnel internal constructor(
     private val settings: SshSettings,
     private val trace: (String) -> Unit = {},
+    private val execOpener: ExecOpener? = null,
 ) : Closeable {
+    constructor(
+        settings: SshSettings,
+        trace: (String) -> Unit = {},
+    ) : this(settings, trace, null)
+
     private val closed = AtomicBoolean(false)
     private val lock = Any()
     private var session: Session? = null
     @Volatile private var hostKey: String? = null
     @Volatile private var lastFailure: SshException? = null
+    @Volatile private var confirmedMode: RemoteCommandMode? = null
     @Volatile private var client: OkHttpClient? = null
 
     private fun httpClient(): OkHttpClient = client ?: synchronized(this) {
@@ -126,14 +134,31 @@ class SshTunnel(
      */
     fun lastFailure(): SshException? = lastFailure
 
+    internal fun isCommandConfirmed(): Boolean = confirmedMode != null
+
+    internal fun confirmCommandMode(mode: RemoteCommandMode) {
+        confirmedMode = mode
+        lastFailure = null
+    }
+
+    internal fun clearFailure() {
+        lastFailure = null
+    }
+
     /**
      * Opens one exec channel to `rex __internal dial-stdio`. The session is shared by every channel;
      * a session that died under the network is replaced once before the failure is reported.
      */
-    private fun openChannel(timeoutMs: Int, stderr: OutputStream): ChannelExec {
+    private fun openChannel(
+        timeoutMs: Int,
+        stderrFor: (RemoteCommandMode) -> OutputStream,
+        forcedMode: RemoteCommandMode? = null,
+    ): OpenedChannel {
+        val preferred = forcedMode ?: confirmedMode
+        execOpener?.let { return it.open(timeoutMs, stderrFor, preferred) }
         var current = synchronized(lock) { connectLocked() }
         try {
-            return channel(current, timeoutMs, stderr)
+            return openJschChannel(current, timeoutMs, stderrFor, preferred)
         } catch (e: JSchException) {
             // A session can still say it is connected after the network under it went away; replacing
             // it once is cheap, and the next attempt is what tells a dead session from a refusal.
@@ -144,7 +169,7 @@ class SshTunnel(
                 current = connectLocked()
             }
             try {
-                return channel(current, timeoutMs, stderr)
+                return openJschChannel(current, timeoutMs, stderrFor, preferred)
             } catch (next: JSchException) {
                 throw classify(next).also { lastFailure = it }
             }
@@ -205,17 +230,23 @@ class SshTunnel(
             lastFailure = failure
             throw failure
         }
-        trace("ssh: ${settings.user}@${settings.host}:${settings.port} connected after ${elapsed(startedAt)}ms")
+        trace("ssh: ${settings.user}@${settings.host}:${settings.port} connected after ${elapsed(startedAt)}ms (${next.serverVersion})")
         session = next
         return next
     }
 
-    private fun channel(session: Session, timeoutMs: Int, stderr: OutputStream): ChannelExec {
+    private fun openJschChannel(
+        session: Session,
+        timeoutMs: Int,
+        stderrFor: (RemoteCommandMode) -> OutputStream,
+        preferredMode: RemoteCommandMode?,
+    ): OpenedChannel {
+        val mode = preferredMode ?: initialRemoteCommandMode(session.serverVersion)
         val channel = session.openChannel("exec") as ChannelExec
-        channel.setCommand(REMOTE_COMMAND)
-        channel.setErrStream(stderr)
+        channel.setCommand(mode.command)
+        channel.setErrStream(stderrFor(mode))
         channel.connect(timeoutMs)
-        return channel
+        return OpenedChannel(JschExecChannel(channel), mode)
     }
 
     private fun classify(e: JSchException): SshException {
@@ -318,56 +349,122 @@ class SshTunnel(
     /** The command a phone runs over SSH to reach the server on that machine. */
     companion object {
         const val CONNECT_TIMEOUT_MS = 20_000
+        private const val CHANNEL_CLOSE_WAIT_MS = 200L
+        private const val REPLAY_BUFFER_LIMIT = 16 * 1024
 
         /**
-         * `rex server install` puts the binary in `~/.local/bin`, which a non-interactive shell does
-         * not always have on its PATH, so the command looks there itself before giving up.
+         * POSIX wrapper: `rex server install` puts the binary in `~/.local/bin`, which a
+         * non-interactive shell does not always have on its PATH, so this checks common folders
+         * before giving up.
          */
         internal const val REMOTE_COMMAND =
             "exec /bin/sh -c 'command -v rex >/dev/null 2>&1 && exec rex __internal dial-stdio; " +
                 "for p in \"\$HOME/.local/bin/rex\" /usr/local/bin/rex /usr/bin/rex; do " +
                 "if [ -x \"\$p\" ]; then exec \"\$p\" __internal dial-stdio; fi; done; " +
                 "echo \"rex was not found on this machine\" >&2; exit 127'"
+
+        /**
+         * Shell-agnostic invocation with no `/bin/sh`, quotes or redirections. Works on Windows
+         * (`cmd.exe`, PowerShell / `pwsh`, Git Bash) and POSIX shells whenever `rex` is on PATH.
+         */
+        internal const val DIRECT_REMOTE_COMMAND = "rex __internal dial-stdio"
+    }
+
+    internal interface ExecChannel : Closeable {
+        val input: InputStream
+        val output: OutputStream
+        val exitStatus: Int
+        val isClosed: Boolean
+    }
+
+    internal data class OpenedChannel(
+        val channel: ExecChannel,
+        val mode: RemoteCommandMode,
+    )
+
+    internal fun interface ExecOpener {
+        fun open(
+            timeoutMs: Int,
+            stderrFor: (RemoteCommandMode) -> OutputStream,
+            preferredMode: RemoteCommandMode?,
+        ): OpenedChannel
+    }
+
+    private class JschExecChannel(private val raw: ChannelExec) : ExecChannel {
+        override val input: InputStream = raw.inputStream
+        override val output: OutputStream = raw.outputStream
+        override val exitStatus: Int get() = raw.exitStatus
+        override val isClosed: Boolean get() = raw.isClosed
+        override fun close() = raw.disconnect()
     }
 
     init {
         configureJsch()
     }
 
+    private data class ActiveChannel(
+        val channel: ExecChannel,
+        val stderr: Stderr,
+        val mode: RemoteCommandMode,
+        val mayFallback: Boolean,
+    )
+
     /** A socket whose bytes are one exec channel, enough of [Socket] for OkHttp. */
     private inner class ChannelSocket(private val tunnel: SshTunnel) : Socket() {
-        private var channel: ChannelExec? = null
+        private val channelLock = Any()
+        @Volatile private var active: ActiveChannel? = null
         private var input: InputStream? = null
         private var output: OutputStream? = null
-        private val stderr = Stderr { text ->
-            tunnel.lastFailure = SshCommandException(text)
-        }
         @Volatile private var closed = false
+        @Volatile private var receivedAnyBytes = false
+        private var connectTimeoutMs = CONNECT_TIMEOUT_MS
+        private var fallbackAttempted = false
+        private var replayOverflow = false
+        private var replayBuffer: ByteArrayOutputStream? = null
+        private var priorFallbackFailure: SshCommandException? = null
 
         override fun connect(endpoint: SocketAddress?, timeout: Int) {
             if (closed) throw SocketException("The socket is closed")
-            val ch = tunnel.openChannel(if (timeout > 0) timeout else CONNECT_TIMEOUT_MS, stderr)
-            channel = ch
-            input = Ending(ch.getInputStream())
-            val raw = ch.getOutputStream()
-            // JSch's channel stream buffers until it is flushed; a socket's does not. OkHttp writes
-            // one HTTP request or one WebSocket frame at a time, so flushing every write sends each
-            // as soon as it is complete.
-            output = object : OutputStream() {
-                override fun write(b: Int) {
-                    raw.write(b)
-                    raw.flush()
+            val effectiveTimeout = if (timeout > 0) timeout else CONNECT_TIMEOUT_MS
+            connectTimeoutMs = effectiveTimeout
+            val mayFallback = !tunnel.isCommandConfirmed()
+            val opened = openWithStderr(effectiveTimeout, forcedMode = null, mayFallback = mayFallback)
+            synchronized(channelLock) {
+                if (closed) {
+                    opened.channel.close()
+                    throw SocketException("The socket is closed")
                 }
-
-                override fun write(b: ByteArray, off: Int, len: Int) {
-                    raw.write(b, off, len)
-                    raw.flush()
-                }
-
-                override fun flush() = raw.flush()
-                override fun close() = raw.close()
+                active = opened
+                replayBuffer = if (mayFallback) ByteArrayOutputStream() else null
             }
-            trace("ssh: channel open")
+            input = Ending()
+            output = ChannelOutput()
+            trace("ssh: channel open (${opened.mode.label})")
+        }
+
+        private fun openWithStderr(
+            timeoutMs: Int,
+            forcedMode: RemoteCommandMode?,
+            mayFallback: Boolean,
+        ): ActiveChannel {
+            var createdStderr: Stderr? = null
+            val opened = tunnel.openChannel(
+                timeoutMs = timeoutMs,
+                stderrFor = { mode ->
+                    Stderr(
+                        mode = mode,
+                        canFallback = {
+                            mayFallback && synchronized(channelLock) {
+                                !closed && !receivedAnyBytes && !fallbackAttempted && !replayOverflow
+                            }
+                        },
+                        onText = { text -> tunnel.lastFailure = SshCommandException(text) },
+                    ).also { createdStderr = it }
+                },
+                forcedMode = forcedMode,
+            )
+            val stderr = createdStderr ?: Stderr(mode = opened.mode)
+            return ActiveChannel(opened.channel, stderr, opened.mode, mayFallback)
         }
 
         override fun getInputStream(): InputStream =
@@ -387,14 +484,20 @@ class SshTunnel(
 
         override fun close() {
             closed = true
-            channel?.disconnect()
-            channel = null
+            val toClose = synchronized(channelLock) {
+                replayBuffer = null
+                val cur = active
+                active = null
+                cur
+            }
+            toClose?.channel?.close()
             input = null
             output = null
         }
 
-        override fun isConnected(): Boolean = channel != null && !closed
-        override fun isClosed(): Boolean = closed || channel?.isClosed == true
+        override fun isConnected(): Boolean = active != null && !closed
+        override fun isClosed(): Boolean =
+            closed || (receivedAnyBytes && active?.channel?.isClosed == true)
         override fun isInputShutdown(): Boolean = closed
         override fun isOutputShutdown(): Boolean = closed
         override fun shutdownInput() = Unit
@@ -408,44 +511,186 @@ class SshTunnel(
         override fun getLocalSocketAddress(): SocketAddress = InetSocketAddress(InetAddress.getLoopbackAddress(), 0)
         override fun toString(): String = "ssh:${tunnel.settings.user}@${tunnel.settings.host}:${tunnel.settings.port}"
 
+        private fun awaitChannelClose(ch: ExecChannel) {
+            val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(CHANNEL_CLOSE_WAIT_MS)
+            while (!ch.isClosed && !closed && System.nanoTime() < deadline) {
+                try {
+                    Thread.sleep(5)
+                } catch (_: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                    break
+                }
+            }
+        }
+
+        private fun tryFallback(failed: ActiveChannel): ActiveChannel? {
+            if (!failed.mayFallback) return null
+            awaitChannelClose(failed.channel)
+            val text = failed.stderr.text()
+            val exitStatus = failed.channel.exitStatus
+            val nextMode = fallbackMode(failed.mode, text, exitStatus) ?: return null
+            val replay: ByteArray
+            synchronized(channelLock) {
+                if (closed || receivedAnyBytes || fallbackAttempted || replayOverflow || active !== failed) {
+                    return null
+                }
+                fallbackAttempted = true
+                if (failed.mode == RemoteCommandMode.Direct &&
+                    looksLikeMissingRex(text, exitStatus, failed.mode)
+                ) {
+                    priorFallbackFailure = SshCommandException(text.ifBlank { missingRexMessage(exitStatus) })
+                }
+                replay = replayBuffer?.toByteArray() ?: ByteArray(0)
+                replayBuffer = null
+            }
+            trace("ssh: remote command (${failed.mode.label}) failed (exit=$exitStatus), falling back to ${nextMode.label}")
+            failed.channel.close()
+            tunnel.clearFailure()
+            val replacement = openWithStderr(connectTimeoutMs, forcedMode = nextMode, mayFallback = false)
+            synchronized(channelLock) {
+                if (closed) {
+                    replacement.channel.close()
+                    throw SocketException("The socket is closed")
+                }
+                active = replacement
+            }
+            if (replay.isNotEmpty()) {
+                try {
+                    replacement.channel.output.write(replay)
+                    replacement.channel.output.flush()
+                } catch (_: IOException) {
+                    throw ended(replacement)
+                }
+            }
+            return replacement
+        }
+
         /**
          * Rex's own words when the remote command stopped. A channel that ends with nothing to say
          * is a normal end of the HTTP connection.
          */
-        private fun ended(): IOException {
-            val text = stderr.text()
-            if (text.isBlank()) return IOException("The SSH channel closed before the answer")
+        private fun ended(current: ActiveChannel): IOException {
+            if (!receivedAnyBytes) awaitChannelClose(current.channel)
+            val text = current.stderr.text()
+            val exitStatus = current.channel.exitStatus
+            if (text.isBlank()) {
+                if (!receivedAnyBytes && looksLikeMissingRex("", exitStatus, current.mode)) {
+                    val message = missingRexMessage(exitStatus)
+                    return SshCommandException(message).also { tunnel.lastFailure = it }
+                }
+                priorFallbackFailure?.let { prior ->
+                    tunnel.lastFailure = prior
+                    return prior
+                }
+                return IOException("The SSH channel closed before the answer")
+            }
             trace("ssh: remote command said: $text")
-            val lower = text.lowercase()
-            if (looksLikeMissingRex(lower)) {
+            if (!receivedAnyBytes && looksLikeMissingRex(text, exitStatus, current.mode)) {
                 return SshCommandException(text).also { tunnel.lastFailure = it }
+            }
+            priorFallbackFailure?.let { prior ->
+                tunnel.lastFailure = prior
+                return prior
             }
             return IOException(text)
         }
 
-        private inner class Ending(private val raw: InputStream) : InputStream() {
+        // JSch's channel stream buffers until it is flushed; a socket's does not. OkHttp writes
+        // one HTTP request or one WebSocket frame at a time, so flushing every write sends each
+        // as soon as it is complete.
+        private inner class ChannelOutput : OutputStream() {
+            override fun write(b: Int) = write(byteArrayOf(b.toByte()), 0, 1)
+
+            override fun write(b: ByteArray, off: Int, len: Int) {
+                if (len == 0) return
+                val current = synchronized(channelLock) {
+                    val cur = active ?: throw SocketException("The SSH channel is not open")
+                    val buf = replayBuffer
+                    if (buf != null && !receivedAnyBytes && !fallbackAttempted && !replayOverflow) {
+                        if (buf.size() + len <= REPLAY_BUFFER_LIMIT) {
+                            buf.write(b, off, len)
+                        } else {
+                            replayOverflow = true
+                            replayBuffer = null
+                        }
+                    }
+                    cur
+                }
+                try {
+                    current.channel.output.write(b, off, len)
+                    current.channel.output.flush()
+                } catch (e: IOException) {
+                    if (closed) throw e
+                    if (!receivedAnyBytes && tryFallback(current) != null) return
+                    if (!receivedAnyBytes) throw ended(current)
+                    throw e
+                }
+            }
+
+            override fun flush() {
+                val current = active ?: return
+                try {
+                    current.channel.output.flush()
+                } catch (e: IOException) {
+                    if (closed) throw e
+                    if (!receivedAnyBytes && tryFallback(current) != null) return
+                    if (!receivedAnyBytes) throw ended(current)
+                    throw e
+                }
+            }
+
+            override fun close() {
+                active?.let { runCatching { it.channel.output.close() } }
+            }
+        }
+
+        private inner class Ending : InputStream() {
             override fun read(): Int {
-                val byte = raw.read()
-                if (byte < 0 && !closed) throw ended()
-                return byte
+                val one = ByteArray(1)
+                val count = read(one, 0, 1)
+                return if (count < 0) -1 else one[0].toInt() and 0xFF
             }
 
             override fun read(bytes: ByteArray, offset: Int, length: Int): Int {
-                val count = raw.read(bytes, offset, length)
-                if (count < 0 && !closed) throw ended()
-                return count
+                while (true) {
+                    val current = active ?: throw SocketException("The SSH channel is not open")
+                    val count = current.channel.input.read(bytes, offset, length)
+                    if (count > 0) {
+                        if (!receivedAnyBytes) {
+                            synchronized(channelLock) {
+                                receivedAnyBytes = true
+                                replayBuffer = null
+                            }
+                            tunnel.confirmCommandMode(current.mode)
+                        }
+                        return count
+                    }
+                    if (count == 0) return 0
+                    if (closed) return -1
+                    if (!receivedAnyBytes && tryFallback(current) != null) {
+                        continue
+                    }
+                    throw ended(current)
+                }
             }
 
-            override fun available(): Int = runCatching { raw.available() }.getOrDefault(0)
+            override fun available(): Int =
+                active?.let { runCatching { it.channel.input.available() }.getOrDefault(0) } ?: 0
+
             override fun close() {
-                runCatching { raw.close() }
+                active?.let { runCatching { it.channel.input.close() } }
                 this@ChannelSocket.close()
             }
         }
     }
 
     /** The last few kilobytes the remote command wrote to its error stream, for a useful failure. */
-    internal class Stderr(private val limit: Int = 4096, private val onText: (String) -> Unit = {}) : OutputStream() {
+    internal class Stderr(
+        private val limit: Int = 4096,
+        private val mode: RemoteCommandMode = RemoteCommandMode.PosixShell,
+        private val canFallback: () -> Boolean = { false },
+        private val onText: (String) -> Unit = {},
+    ) : OutputStream() {
         private val bytes = ByteArrayOutputStream()
         private var reported = false
 
@@ -469,7 +714,9 @@ class SshTunnel(
         private fun report() {
             if (reported) return
             val text = bytes.toString(Charsets.UTF_8.name())
-            if (looksLikeMissingRex(text.lowercase())) {
+            if (looksLikeMissingRex(text, mode = mode) &&
+                !(canFallback() && fallbackMode(mode, text, -1) != null)
+            ) {
                 reported = true
                 onText(text.trim())
             }
@@ -477,11 +724,110 @@ class SshTunnel(
     }
 }
 
+/** How the remote SSH host is asked to start `rex __internal dial-stdio`. */
+internal enum class RemoteCommandMode(val command: String, val label: String) {
+    PosixShell(SshTunnel.REMOTE_COMMAND, "posix"),
+    Direct(SshTunnel.DIRECT_REMOTE_COMMAND, "direct"),
+}
+
+internal fun isWindowsServerVersion(serverVersion: String?): Boolean {
+    val lower = serverVersion?.lowercase() ?: return false
+    return lower.contains("windows") || lower.contains("winsshd")
+}
+
+internal fun initialRemoteCommandMode(serverVersion: String?): RemoteCommandMode =
+    if (isWindowsServerVersion(serverVersion)) RemoteCommandMode.Direct else RemoteCommandMode.PosixShell
+
+private fun isEchoedPosixWrapper(lower: String): Boolean =
+    lower.contains("exec /bin/sh") || lower.contains("/bin/sh -c")
+
+private fun hasStandaloneMissingRexLine(lower: String): Boolean =
+    lower.lineSequence().any { it.trim() == "rex was not found on this machine" }
+
+private fun looksLikeRexVersionError(lower: String): Boolean =
+    !isEchoedPosixWrapper(lower) && (
+        lower.contains("unknown command") ||
+            lower.contains("unknown flag") ||
+            lower.contains("dial-stdio")
+        )
+
+private fun looksLikeRexRuntimeError(lower: String): Boolean =
+    !isEchoedPosixWrapper(lower) &&
+        !looksLikeRexVersionError(lower) &&
+        lower.lineSequence().any { it.trimStart().startsWith("error:") }
+
+private fun looksLikePosixCommandNotFound(lower: String, exitStatus: Int): Boolean {
+    if (exitStatus == 9009 ||
+        lower.contains("is not recognized") ||
+        lower.contains("not recognized as") ||
+        lower.contains("commandnotfoundexception") ||
+        lower.contains("objectnotfound")
+    ) {
+        return false
+    }
+    return exitStatus == 127 ||
+        lower.contains("command not found") ||
+        lower.contains("rex: not found") ||
+        lower.contains("unknown command: rex")
+}
+
+private fun missingRexMessage(exitStatus: Int): String =
+    if (exitStatus > 0) "rex was not found on this machine (exit $exitStatus)"
+    else "rex was not found on this machine"
+
+internal fun fallbackMode(
+    mode: RemoteCommandMode,
+    stderrText: String,
+    exitStatus: Int,
+): RemoteCommandMode? {
+    val lower = stderrText.lowercase()
+    return when (mode) {
+        RemoteCommandMode.PosixShell -> {
+            if (looksLikeMissingRex(stderrText, exitStatus, RemoteCommandMode.PosixShell)) return null
+            if (looksLikeRexRuntimeError(lower)) return null
+            if (stderrText.isNotBlank() || exitStatus > 0) RemoteCommandMode.Direct else null
+        }
+        RemoteCommandMode.Direct -> {
+            if (looksLikePosixCommandNotFound(lower, exitStatus)) RemoteCommandMode.PosixShell else null
+        }
+    }
+}
+
 /** What a remote shell says when it cannot find or run the Rex binary. */
-private fun looksLikeMissingRex(lower: String): Boolean =
-    lower.contains("rex was not found") || lower.contains("command not found") ||
-        lower.contains("no such file") || lower.contains("unknown command") ||
-        lower.contains("dial-stdio") || lower.contains("unknown flag")
+internal fun looksLikeMissingRex(
+    text: String,
+    exitStatus: Int = -1,
+    mode: RemoteCommandMode = RemoteCommandMode.Direct,
+): Boolean {
+    val lower = text.lowercase()
+    // Rex itself prints Cobra "Error: ..." messages when it runs; unless it rejected the command
+    // or flags, Rex was found and this is a runtime/server error rather than a missing binary.
+    if (looksLikeRexRuntimeError(lower)) return false
+    if (mode == RemoteCommandMode.PosixShell) {
+        if (isEchoedPosixWrapper(lower)) return false
+        if (hasStandaloneMissingRexLine(lower)) return true
+        if (lower.contains("rex was not found") && !lower.contains("echo ")) return true
+        if (lower.contains("/bin/sh")) return false
+        return lower.contains("command not found") ||
+            lower.contains("no such file") ||
+            lower.contains("unknown command") ||
+            lower.contains("unknown flag") ||
+            lower.contains("dial-stdio")
+    }
+    if (exitStatus == 9009 || exitStatus == 127) return true
+    return lower.contains("rex was not found") ||
+        lower.contains("command not found") ||
+        lower.contains("is not recognized") ||
+        lower.contains("not recognized as") ||
+        lower.contains("commandnotfoundexception") ||
+        lower.contains("objectnotfound") ||
+        lower.contains("no such file") ||
+        lower.contains("cannot find the file") ||
+        lower.contains("cannot find the path") ||
+        lower.contains("unknown command") ||
+        lower.contains("unknown flag") ||
+        lower.contains("dial-stdio")
+}
 
 /** JSch's Android-usable Ed25519, wired in before any connection is made. */
 private val jschConfigured = AtomicBoolean(false)
