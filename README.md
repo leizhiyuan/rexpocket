@@ -113,6 +113,9 @@ mkdir -p ~/.local/bin
 ln -s "$HOME/Library/Application Support/com.superlogical.rex/RexServer/Versions/Current/Rex Server.app/Contents/MacOS/rex" ~/.local/bin/rex
 ```
 
+On Windows, install Rex with its Windows installer so `rex` is on the system `PATH` for OpenSSH
+sessions; the app runs `rex __internal dial-stdio` directly without requiring `/bin/sh`.
+
 Nothing has to be opened: the app reaches the server through the machine's own SSH daemon. How the
 transport works is described in [docs/design/ssh-hosts.md](docs/design/ssh-hosts.md).
 
@@ -190,8 +193,8 @@ you can read it before you send it.
   active tab stays the desktop's. When the desktop takes the shown pane, the phone takes it back,
   waiting longer each time the desk insists. A released pane stays the desk's until Take over.
 - **SSH.** Each HTTP or WebSocket connection is an SSH exec channel running
-  `rex __internal dial-stdio`, which joins its input and output to Rex's own Unix socket on that
-  machine. The app pins the host key it saw, compares it on every connection, and a changed key
+  `rex __internal dial-stdio`, which joins its input and output to Rex's own Unix socket (or named
+  pipe on Windows) on that machine. The app pins the host key it saw, compares it on every connection, and a changed key
   stops retrying until you confirm the new one. The host is dialed directly, or through the
   built-in Tailscale node when its address is on the tailnet.
 - **Tailscale.** The node is the official `tailscale.com/tsnet` library running in userspace,

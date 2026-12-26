@@ -10,7 +10,15 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Test
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.IOException
+import java.io.InputStream
+import java.io.OutputStream
+import java.io.PipedInputStream
+import java.io.PipedOutputStream
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.TimeUnit
 
 class SshTunnelTest {
@@ -90,6 +98,450 @@ class SshTunnelTest {
 
         assertEquals(Trouble.SshAuth, SshAuthException("The password was refused").toProblem().trouble)
         assertEquals(Trouble.SshCommand, SshCommandException("rex was not found").toProblem().trouble)
+    }
+
+    @Test
+    fun windowsServerBannerUsesDirectCommandWithoutPosixShell() {
+        assertTrue(isWindowsServerVersion("SSH-2.0-OpenSSH_for_Windows_9.5"))
+        assertTrue(isWindowsServerVersion("SSH-2.0-OpenSSH_for_Windows_8.1"))
+        assertTrue(isWindowsServerVersion("SSH-2.0-9.32 FlowSsh: Bitvise SSH Server (WinSSHD)"))
+        assertFalse(isWindowsServerVersion("SSH-2.0-OpenSSH_9.6p1 Ubuntu-3ubuntu13.5"))
+        assertFalse(isWindowsServerVersion("SSH-2.0-OpenSSH_9.7"))
+        assertFalse(isWindowsServerVersion("SSH-2.0-Tailscale"))
+        assertFalse(isWindowsServerVersion(null))
+
+        val commands = CopyOnWriteArrayList<String>()
+        val tunnel = fakeTunnel(serverVersion = "SSH-2.0-OpenSSH_for_Windows_9.5") { command, _ ->
+            commands += command
+            httpOkChannel("windows")
+        }
+        try {
+            val body = tunnel.get("/llms.txt")
+            assertEquals("windows", body)
+            assertEquals(listOf(SshTunnel.DIRECT_REMOTE_COMMAND), commands)
+        } finally {
+            tunnel.close()
+        }
+    }
+
+    @Test
+    fun customBannerWindowsCmdHostFallsBackToDirectAndRemembersIt() {
+        val commands = CopyOnWriteArrayList<String>()
+        val receivedRequests = CopyOnWriteArrayList<String>()
+        val tunnel = fakeTunnel(serverVersion = "SSH-2.0-OpenSSH_9.5") { command, stderr ->
+            commands += command
+            if (command == SshTunnel.REMOTE_COMMAND) {
+                failingChannel(stderr, "The system cannot find the path specified.\r\n", exitStatus = 1)
+            } else {
+                httpOkChannel("ok", receivedRequests)
+            }
+        }
+        try {
+            // First request transparently falls back from POSIX wrapper to direct command and replays HTTP request.
+            assertEquals("ok", tunnel.get("/first"))
+            assertEquals(
+                listOf(SshTunnel.REMOTE_COMMAND, SshTunnel.DIRECT_REMOTE_COMMAND),
+                commands,
+            )
+            assertTrue(receivedRequests.single().startsWith("GET /first HTTP/1.1"))
+
+            // Second request goes straight to the confirmed direct command without retrying /bin/sh.
+            assertEquals("ok", tunnel.get("/second"))
+            assertEquals(
+                listOf(
+                    SshTunnel.REMOTE_COMMAND,
+                    SshTunnel.DIRECT_REMOTE_COMMAND,
+                    SshTunnel.DIRECT_REMOTE_COMMAND,
+                ),
+                commands,
+            )
+        } finally {
+            tunnel.close()
+        }
+    }
+
+    @Test
+    fun powershellEchoingPosixWrapperFallsBackInsteadOfFailingAsMissingRex() {
+        val commands = CopyOnWriteArrayList<String>()
+        val psError = "exec : The term 'exec' is not recognized as the name of a cmdlet, function, script file, or operable program.\r\n" +
+            "At line:1 char:1\r\n" +
+            "+ ${SshTunnel.REMOTE_COMMAND}\r\n" +
+            "+ ~~~~\r\n" +
+            "    + CategoryInfo          : ObjectNotFound: (exec:String) [], CommandNotFoundException\r\n" +
+            "    + FullyQualifiedErrorId : CommandNotFoundException\r\n"
+        val tunnel = fakeTunnel(serverVersion = "SSH-2.0-OpenSSH_9.5") { command, stderr ->
+            commands += command
+            if (command == SshTunnel.REMOTE_COMMAND) {
+                failingChannel(stderr, psError, exitStatus = 1)
+            } else {
+                httpOkChannel("ps-ok")
+            }
+        }
+        try {
+            assertEquals("ps-ok", tunnel.get("/ps"))
+            assertEquals(listOf(SshTunnel.REMOTE_COMMAND, SshTunnel.DIRECT_REMOTE_COMMAND), commands)
+            assertEquals(null, tunnel.lastFailure())
+        } finally {
+            tunnel.close()
+        }
+    }
+
+    @Test
+    fun localizedWindowsCmdFallbackWorksWhenBannerDoesNotNameWindows() {
+        val commands = CopyOnWriteArrayList<String>()
+        val tunnel = fakeTunnel(serverVersion = "SSH-2.0-OpenSSH_9.5") { command, stderr ->
+            commands += command
+            if (command == SshTunnel.REMOTE_COMMAND) {
+                failingChannel(stderr, "系统找不到指定的路径。\r\n", exitStatus = 1)
+            } else {
+                httpOkChannel("zh-ok")
+            }
+        }
+        try {
+            assertEquals("zh-ok", tunnel.get("/zh"))
+            assertEquals(listOf(SshTunnel.REMOTE_COMMAND, SshTunnel.DIRECT_REMOTE_COMMAND), commands)
+        } finally {
+            tunnel.close()
+        }
+    }
+
+    @Test
+    fun fallbackRecoversWhenFirstChannelClosesBeforeWriteCompletes() {
+        val commands = CopyOnWriteArrayList<String>()
+        val tunnel = fakeTunnel(serverVersion = "SSH-2.0-OpenSSH_9.5") { command, stderr ->
+            commands += command
+            if (command == SshTunnel.REMOTE_COMMAND) {
+                failingChannel(
+                    stderr,
+                    "The system cannot find the path specified.\r\n",
+                    exitStatus = 1,
+                    failOnWrite = true,
+                )
+            } else {
+                httpOkChannel("write-race-ok")
+            }
+        }
+        try {
+            assertEquals("write-race-ok", tunnel.get("/race"))
+            assertEquals(listOf(SshTunnel.REMOTE_COMMAND, SshTunnel.DIRECT_REMOTE_COMMAND), commands)
+        } finally {
+            tunnel.close()
+        }
+    }
+
+    @Test
+    fun missingRexOnWindowsReportsFatalSshCommandProblem() {
+        // English cmd.exe
+        assertWindowsMissingRex(
+            stderrText = "'rex' is not recognized as an internal or external command,\r\noperable program or batch file.\r\n",
+            exitStatus = 9009,
+        )
+        // Localized cmd.exe (Chinese) detected via exit status 9009
+        assertWindowsMissingRex(
+            stderrText = "'rex' 不是内部或外部命令，也不是可运行的程序\r\n或批处理文件。\r\n",
+            exitStatus = 9009,
+        )
+        // Localized PowerShell detected via CommandNotFoundException
+        assertWindowsMissingRex(
+            stderrText = "rex : 无法将“rex”项识别为 cmdlet、函数、脚本文件或可运行程序的名称。\r\n" +
+                "    + CategoryInfo          : ObjectNotFound: (rex:String) [], CommandNotFoundException\r\n" +
+                "    + FullyQualifiedErrorId : CommandNotFoundException\r\n",
+            exitStatus = 1,
+        )
+    }
+
+    @Test
+    fun windowsHostWithPosixDefaultShellFallsBackToPosixPathSearch() {
+        val commands = CopyOnWriteArrayList<String>()
+        val tunnel = fakeTunnel(serverVersion = "SSH-2.0-OpenSSH_for_Windows_9.5") { command, stderr ->
+            commands += command
+            if (command == SshTunnel.DIRECT_REMOTE_COMMAND) {
+                failingChannel(stderr, "bash: line 1: rex: command not found\n", exitStatus = 127)
+            } else {
+                httpOkChannel("git-bash-ok")
+            }
+        }
+        try {
+            assertEquals("git-bash-ok", tunnel.get("/wsl"))
+            assertEquals(listOf(SshTunnel.DIRECT_REMOTE_COMMAND, SshTunnel.REMOTE_COMMAND), commands)
+        } finally {
+            tunnel.close()
+        }
+    }
+
+    @Test
+    fun unixHostMissingRexFailsImmediatelyWithoutTryingDirect() {
+        val commands = CopyOnWriteArrayList<String>()
+        val tunnel = fakeTunnel(serverVersion = "SSH-2.0-OpenSSH_9.6p1 Ubuntu-3ubuntu13.5") { command, stderr ->
+            commands += command
+            failingChannel(stderr, "rex was not found on this machine\n", exitStatus = 127)
+        }
+        try {
+            val error = runCatching { tunnel.get("/missing") }.exceptionOrNull()
+            assertTrue("expected failure, got $error", error != null)
+            val resolved = error!!.explainedBy(tunnel.lastFailure())
+            assertEquals(Trouble.SshCommand, resolved.toProblem().trouble)
+            assertTrue(resolved.isFatalConnectionProblem())
+            assertEquals(listOf(SshTunnel.REMOTE_COMMAND), commands)
+        } finally {
+            tunnel.close()
+        }
+    }
+
+    @Test
+    fun unixHostWithStoppedRexServerStaysRetryableWithoutFallingBack() {
+        val commands = CopyOnWriteArrayList<String>()
+        val tunnel = fakeTunnel(serverVersion = "SSH-2.0-OpenSSH_9.6p1 Ubuntu-3ubuntu13.5") { command, stderr ->
+            commands += command
+            failingChannel(
+                stderr,
+                "Error: no Rex server is running at /run/user/1000/rex/server.sock (dial unix /run/user/1000/rex/server.sock: connect: no such file or directory)\n",
+                exitStatus = 1,
+            )
+        }
+        try {
+            val error = runCatching { tunnel.get("/stopped") }.exceptionOrNull()
+            assertTrue("expected failure, got $error", error != null)
+            val resolved = error!!.explainedBy(tunnel.lastFailure())
+            assertFalse("a stopped Rex server should be retryable, not fatal", resolved.isFatalConnectionProblem())
+            assertEquals(listOf(SshTunnel.REMOTE_COMMAND), commands)
+        } finally {
+            tunnel.close()
+        }
+    }
+
+    @Test
+    fun windowsHostWithStoppedRexServerNamedPipeStaysRetryable() {
+        val commands = CopyOnWriteArrayList<String>()
+        val tunnel = fakeTunnel(serverVersion = "SSH-2.0-OpenSSH_for_Windows_9.5") { command, stderr ->
+            commands += command
+            failingChannel(
+                stderr,
+                "Error: no Rex server is running at \\\\.\\pipe\\rex-default (open \\\\.\\pipe\\rex-default: The system cannot find the file specified.)\r\n",
+                exitStatus = 1,
+            )
+        }
+        try {
+            val error = runCatching { tunnel.get("/stopped-win") }.exceptionOrNull()
+            assertTrue("expected failure, got $error", error != null)
+            val resolved = error!!.explainedBy(tunnel.lastFailure())
+            assertFalse("a stopped Windows Rex server should be retryable, not fatal", resolved.isFatalConnectionProblem())
+            assertEquals(listOf(SshTunnel.DIRECT_REMOTE_COMMAND), commands)
+        } finally {
+            tunnel.close()
+        }
+    }
+
+    @Test
+    fun customBannerWindowsHostMissingRexReportsDirectErrorNotPosixWrapperError() {
+        val commands = CopyOnWriteArrayList<String>()
+        val tunnel = fakeTunnel(serverVersion = "SSH-2.0-OpenSSH_9.5") { command, stderr ->
+            commands += command
+            if (command == SshTunnel.REMOTE_COMMAND) {
+                failingChannel(stderr, "The system cannot find the path specified.\r\n", exitStatus = 1)
+            } else {
+                failingChannel(
+                    stderr,
+                    "'rex' is not recognized as an internal or external command,\r\noperable program or batch file.\r\n",
+                    exitStatus = 9009,
+                )
+            }
+        }
+        try {
+            val error = runCatching { tunnel.get("/custom-missing") }.exceptionOrNull()
+            assertTrue("expected failure, got $error", error != null)
+            val resolved = error!!.explainedBy(tunnel.lastFailure())
+            val problem = resolved.toProblem()
+            assertEquals(Trouble.SshCommand, problem.trouble)
+            assertTrue(problem.detail.orEmpty().contains("not recognized"))
+            assertEquals(listOf(SshTunnel.REMOTE_COMMAND, SshTunnel.DIRECT_REMOTE_COMMAND), commands)
+        } finally {
+            tunnel.close()
+        }
+    }
+
+    @Test
+    fun windowsHostDirectFallbackPreservesMissingRexWhenPosixWrapperAlsoFails() {
+        val commands = CopyOnWriteArrayList<String>()
+        val tunnel = fakeTunnel(serverVersion = "SSH-2.0-OpenSSH_for_Windows_9.5") { command, stderr ->
+            commands += command
+            if (command == SshTunnel.DIRECT_REMOTE_COMMAND) {
+                failingChannel(stderr, "sh: rex: command not found\n", exitStatus = 127)
+            } else {
+                failingChannel(stderr, "The system cannot find the path specified.\r\n", exitStatus = 1)
+            }
+        }
+        try {
+            val error = runCatching { tunnel.get("/double-fail") }.exceptionOrNull()
+            assertTrue("expected failure, got $error", error != null)
+            val resolved = error!!.explainedBy(tunnel.lastFailure())
+            val problem = resolved.toProblem()
+            assertEquals(Trouble.SshCommand, problem.trouble)
+            assertTrue(problem.detail.orEmpty().contains("command not found"))
+            assertEquals(listOf(SshTunnel.DIRECT_REMOTE_COMMAND, SshTunnel.REMOTE_COMMAND), commands)
+        } finally {
+            tunnel.close()
+        }
+    }
+
+    @Test
+    fun delayedStderrAndExitStatusAreCollectedBeforeClassifyingFailure() {
+        val tunnel = fakeTunnel(serverVersion = "SSH-2.0-OpenSSH_for_Windows_9.5") { _, stderr ->
+            var closed = false
+            var code = -1
+            Thread {
+                Thread.sleep(25)
+                stderr.write("'rex' 不是内部或外部命令，也不是可运行的程序。\r\n".toByteArray(Charsets.UTF_8))
+                stderr.flush()
+                code = 9009
+                closed = true
+            }.start()
+            object : SshTunnel.ExecChannel {
+                override val input: InputStream = ByteArrayInputStream(ByteArray(0))
+                override val output: OutputStream = object : OutputStream() {
+                    override fun write(b: Int) = Unit
+                    override fun write(b: ByteArray, off: Int, len: Int) = Unit
+                }
+                override val exitStatus: Int get() = code
+                override val isClosed: Boolean get() = closed
+                override fun close() {
+                    closed = true
+                }
+            }
+        }
+        try {
+            val error = runCatching { tunnel.get("/delayed") }.exceptionOrNull()
+            assertTrue("expected failure, got $error", error != null)
+            val resolved = error!!.explainedBy(tunnel.lastFailure())
+            assertEquals(Trouble.SshCommand, resolved.toProblem().trouble)
+            assertTrue(resolved.isFatalConnectionProblem())
+        } finally {
+            tunnel.close()
+        }
+    }
+
+    @Test
+    fun oldRexWithoutDialStdioFailsImmediatelyOnBothUnixAndWindows() {
+        for (banner in listOf("SSH-2.0-OpenSSH_9.6p1 Ubuntu", "SSH-2.0-OpenSSH_for_Windows_9.5")) {
+            val commands = CopyOnWriteArrayList<String>()
+            val tunnel = fakeTunnel(serverVersion = banner) { command, stderr ->
+                commands += command
+                failingChannel(stderr, "Error: unknown command \"dial-stdio\" for \"rex\"\n", exitStatus = 2)
+            }
+            try {
+                val error = runCatching { tunnel.get("/old") }.exceptionOrNull()
+                assertTrue("expected failure for $banner", error != null)
+                val resolved = error!!.explainedBy(tunnel.lastFailure())
+                assertEquals(Trouble.SshCommand, resolved.toProblem().trouble)
+                assertTrue(resolved.isFatalConnectionProblem())
+                assertEquals(1, commands.size)
+            } finally {
+                tunnel.close()
+            }
+        }
+    }
+
+    private fun assertWindowsMissingRex(stderrText: String, exitStatus: Int) {
+        val commands = CopyOnWriteArrayList<String>()
+        val tunnel = fakeTunnel(serverVersion = "SSH-2.0-OpenSSH_for_Windows_9.5") { command, stderr ->
+            commands += command
+            failingChannel(stderr, stderrText, exitStatus = exitStatus)
+        }
+        try {
+            val error = runCatching { tunnel.get("/missing-win") }.exceptionOrNull()
+            assertTrue("expected failure, got $error", error != null)
+            val resolved = error!!.explainedBy(tunnel.lastFailure())
+            assertEquals(Trouble.SshCommand, resolved.toProblem().trouble)
+            assertTrue(resolved.isFatalConnectionProblem())
+            assertEquals(listOf(SshTunnel.DIRECT_REMOTE_COMMAND), commands)
+        } finally {
+            tunnel.close()
+        }
+    }
+
+    private fun fakeTunnel(
+        serverVersion: String,
+        open: (command: String, stderr: OutputStream) -> SshTunnel.ExecChannel,
+    ): SshTunnel = SshTunnel(
+        SshSettings(host = "127.0.0.1", port = 22, user = "tester"),
+        execOpener = SshTunnel.ExecOpener { _, stderrFor, forcedMode ->
+            val mode = forcedMode ?: initialRemoteCommandMode(serverVersion)
+            val stderr = stderrFor(mode)
+            SshTunnel.OpenedChannel(open(mode.command, stderr), mode)
+        },
+    )
+
+    private fun SshTunnel.get(path: String): String =
+        http().newCall(Request.Builder().url("http://127.0.0.1:7297$path").build()).execute().use { response ->
+            assertEquals(200, response.code)
+            response.body!!.string()
+        }
+
+    private fun httpOkChannel(
+        body: String,
+        receivedRequests: MutableList<String>? = null,
+    ): SshTunnel.ExecChannel {
+        val pipeIn = PipedInputStream()
+        val pipeOut = PipedOutputStream(pipeIn)
+        val written = ByteArrayOutputStream()
+        var replied = false
+        var closed = false
+        val out = object : OutputStream() {
+            override fun write(b: Int) = write(byteArrayOf(b.toByte()), 0, 1)
+            override fun write(b: ByteArray, off: Int, len: Int) {
+                if (closed) throw IOException("Pipe closed")
+                written.write(b, off, len)
+                if (!replied) {
+                    val text = written.toString(Charsets.UTF_8.name())
+                    if (text.contains("\r\n\r\n")) {
+                        replied = true
+                        receivedRequests?.add(text)
+                        val bodyBytes = body.toByteArray(Charsets.UTF_8)
+                        val response = "HTTP/1.1 200 OK\r\nContent-Length: ${bodyBytes.size}\r\nConnection: close\r\n\r\n"
+                        pipeOut.write(response.toByteArray(Charsets.US_ASCII))
+                        pipeOut.write(bodyBytes)
+                        pipeOut.flush()
+                        pipeOut.close()
+                    }
+                }
+            }
+        }
+        return object : SshTunnel.ExecChannel {
+            override val input: InputStream = pipeIn
+            override val output: OutputStream = out
+            override val exitStatus: Int get() = if (closed) 0 else -1
+            override val isClosed: Boolean get() = closed
+            override fun close() {
+                closed = true
+                runCatching { pipeOut.close() }
+                runCatching { pipeIn.close() }
+            }
+        }
+    }
+
+    private fun failingChannel(
+        stderr: OutputStream,
+        message: String,
+        exitStatus: Int,
+        failOnWrite: Boolean = false,
+    ): SshTunnel.ExecChannel {
+        stderr.write(message.toByteArray(Charsets.UTF_8))
+        stderr.flush()
+        return object : SshTunnel.ExecChannel {
+            override val input: InputStream = ByteArrayInputStream(ByteArray(0))
+            override val output: OutputStream = object : OutputStream() {
+                override fun write(b: Int) {
+                    if (failOnWrite) throw IOException("Pipe closed")
+                }
+
+                override fun write(b: ByteArray, off: Int, len: Int) {
+                    if (failOnWrite) throw IOException("Pipe closed")
+                }
+            }
+            override val exitStatus: Int = exitStatus
+            override val isClosed: Boolean = true
+            override fun close() = Unit
+        }
     }
 
     /**
