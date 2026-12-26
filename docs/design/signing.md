@@ -163,15 +163,17 @@ encrypted to both public age recipients:
 Either matching private age identity can decrypt the backup; recipients alone cannot. Keep the
 private age identities out of this repository and separate from the encrypted archive.
 
-Intended remote archive:
+Remote archive (copied 2026-12-26 00:05 EET by host Main, with its `.sha256` companion):
 
 ```text
 fileninja:/mnt/external/root/usr/bauchdj/device-backups/macbooks/macbook-pro-m1-max/rexpocket-signing-20261219/rexpocket-signing-20261219.tar.gz.age
 ```
 
-The remote directory must be mode 0700 and the archive and checksum files mode 0400. Status:
-**fileninja copy pending a non-founder route**. This is a planned destination, not a claim that
-an off-machine copy exists; the parent integration task owns the upload.
+Status: **off-machine copy exists.** The local `shasum -c` passed before the copy and the server's
+`sha256sum` gives the same ciphertext SHA-256 as above. On the server the archive and checksum
+files are mode 0400 and the directory is mode 0700, owned by `debian`. Only the encrypted archive
+and its checksum were copied; nothing was decrypted. **Restoring from the remote copy is
+untested**: the first restore drill (steps below, into a throwaway directory) is still open.
 
 ## Restore the existing identity, never generate another
 
