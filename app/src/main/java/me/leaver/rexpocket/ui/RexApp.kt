@@ -190,6 +190,8 @@ fun RexPocketApp(model: RexViewModel) {
                         onOpenTab = model::openTabOn,
                         onNewSession = model::createSessionOn,
                         onNewTab = model::newTabOn,
+                        onRenameSession = model::renameSessionOn,
+                        onEndEmptySession = model::endEmptySession,
                         onDisconnect = model::disconnect,
                         onRetry = model::retryNow,
                         onProbePath = model::probeTailnetPath,
