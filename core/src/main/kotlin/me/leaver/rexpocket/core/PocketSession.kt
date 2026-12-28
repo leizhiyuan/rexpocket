@@ -750,37 +750,40 @@ class PocketSession(
     }
 
     suspend fun destroySession(sessionId: String? = null) =
-        destroySession(sessionId ?: requireSession(), fromHome = false)
+        destroySession(sessionId ?: requireSession(), onlyIfEmpty = false, attachNext = true)
 
-    /** Home has no terminal target. Check again in case a desktop added a pane during confirmation. */
-    suspend fun destroyEmptySession(sessionId: String) = destroySession(sessionId, fromHome = true)
+    /** Verifies both local state and the server's block list so open or detached panes are never closed. */
+    suspend fun destroyEmptySession(sessionId: String) =
+        destroySession(sessionId, onlyIfEmpty = true, attachNext = false)
 
-    private suspend fun destroySession(sid: String, fromHome: Boolean) {
-        val wasActive = _state.value.activeSessionId == sid
+    private suspend fun destroySession(sid: String, onlyIfEmpty: Boolean, attachNext: Boolean) {
         val client = liveClient()
-        structure.withLock {
+        val wasActive = structure.withLock {
             requireCurrent(client)
-            if (fromHome) {
-                if (!state.value.isEmptySession(sid)) return
+            val active = _state.value.activeSessionId == sid
+            if (onlyIfEmpty) {
+                if (_state.value.sessions.none { it.id == sid }) return
+                if (!_state.value.hasFreshView(sid)) throw NotReadyException("Session view is not fresh")
+                if (!_state.value.isEmptySession(sid)) throw SessionNotEmptyException()
                 // Detached blocks can be absent even from a fresh session.view.
                 val blocks = client.call("session.list_blocks", JSONObject().put("session_id", sid))
                 requireCurrent(client)
                 if (blocks.getJSONArray("blocks").length() != 0) {
                     refreshViewLocked(client, sid)
-                    throw NotReadyException("Session still has panes")
+                    throw SessionNotEmptyException()
                 }
             }
             mutationCall(client, "session.destroy", JSONObject().put("session_id", sid))
             requireCurrent(client)
-            dropSession(sid)
+            dropSession(sid, clearActiveWhenDropped = !attachNext)
+            active
         }
         // Its blocks are gone with it; never clear a claim belonging to another session.
         ownership.withLock {
             possibleImplicitClaims -= sid
             if (ownedSession == sid) clearTrackedClaim()
         }
-        // An empty session can be the bootstrap selection. Home must not attach another terminal.
-        if (wasActive && !fromHome) {
+        if (wasActive && attachNext) {
             val next = _state.value.activeSessionId
             if (next != null) openSession(next)
         }
@@ -1458,18 +1461,23 @@ class PocketSession(
         publishStatus()
     }
 
-    private fun dropSession(id: String) {
+    private fun dropSession(id: String, clearActiveWhenDropped: Boolean = false) {
         val removed = _state.value.views[id]?.allBlocks()?.map { it.id }.orEmpty()
         attachSequences.remove(id)
         _state.update {
             val rest = it.sessions.filter { s -> s.id != id }
             val view = if (it.view?.sessionId == id) null else it.view
+            val nextActive = when {
+                it.activeSessionId != id -> it.activeSessionId
+                clearActiveWhenDropped -> null
+                else -> rest.firstOrNull()?.id
+            }
             it.copy(
                 sessions = rest,
                 views = it.views - id,
                 viewsRefreshed = it.viewsRefreshed - id,
                 view = view,
-                activeSessionId = if (it.activeSessionId == id) rest.firstOrNull()?.id else it.activeSessionId,
+                activeSessionId = nextActive,
             )
         }
         places.remove(id)
@@ -2140,12 +2148,14 @@ class PocketSession(
         val sent = System.nanoTime()
         try {
             val result = when (method) {
-                "session.new_window", "session.new_split" -> ownership.withLock {
-                    requireCurrent(client)
-                    val sid = payload?.optNullableString("session_id")
-                        ?: throw NotReadyException("Missing session for layout mutation")
-                    possibleImplicitClaims += sid
-                    mutationCall(client, method, payload).payload
+                "session.new_window", "session.new_split" -> structure.withLock {
+                    ownership.withLock {
+                        requireCurrent(client)
+                        val sid = payload?.optNullableString("session_id")
+                            ?: throw NotReadyException("Missing session for layout mutation")
+                        possibleImplicitClaims += sid
+                        mutationCall(client, method, payload).payload
+                    }
                 }
                 "block.close", "session.close_window", "session.set_label",
                 "session.set_window_label", "session.set_block_label" ->

@@ -3,6 +3,7 @@ package me.leaver.rexpocket.core
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
@@ -53,11 +54,15 @@ class CrossSessionActionsTest {
                 }
                 assertEquals("empty", session.state.value.activeSessionId)
                 assertEquals(listOf("blank" to "renamed"), rex.renamedSessions)
-                session.destroyEmptySession("live")
+                val liveFailure = runCatching { session.destroyEmptySession("live") }.exceptionOrNull()
+                assertTrue(liveFailure is SessionNotEmptyException)
+                assertEquals(Trouble.SessionNotEmpty, liveFailure!!.toProblem().trouble)
                 session.destroyEmptySession("blank")
                 session.destroyEmptySession("empty")
                 assertEquals(listOf("blank", "empty"), rex.destroyedSessions)
                 assertEquals(listOf("live"), session.state.value.sessions.map { it.id })
+                assertNull(session.state.value.activeSessionId)
+                assertNull(session.state.value.view)
                 assertEquals(before, rex.attachCalls)
             } finally {
                 session.stop()
@@ -76,9 +81,52 @@ class CrossSessionActionsTest {
                 withTimeout(5_000) { session.state.first { it.isEmptySession("empty") } }
                 rex.detached += "empty"
                 val failure = runCatching { session.destroyEmptySession("empty") }.exceptionOrNull()
-                assertTrue(failure is NotReadyException)
+                assertTrue(failure is SessionNotEmptyException)
+                assertEquals(Trouble.SessionNotEmpty, failure!!.toProblem().trouble)
                 assertTrue(rex.destroyedSessions.isEmpty())
             } finally {
+                session.stop()
+                scope.cancel()
+            }
+        }
+    }
+
+    @Test
+    fun destroyEmptySessionDoesNotInterleaveWithConcurrentNewWindow(): Unit = runBlocking {
+        val listBlocksArrived = java.util.concurrent.CountDownLatch(1)
+        val allowListBlocksReply = java.util.concurrent.CountDownLatch(1)
+        FakeMultiSessionRex(linkedMapOf("empty" to mutableListOf())).use { rex ->
+            rex.onListBlocks = {
+                listBlocksArrived.countDown()
+                allowListBlocksReply.await(2, java.util.concurrent.TimeUnit.SECONDS)
+            }
+            val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+            val session = PocketSession(rex.endpoint)
+            try {
+                session.start(scope)
+                withTimeout(5_000) { session.state.first { it.isEmptySession("empty") } }
+                val destroyJob = async(Dispatchers.Default) {
+                    runCatching { session.destroyEmptySession("empty") }
+                }
+                assertTrue(listBlocksArrived.await(2, java.util.concurrent.TimeUnit.SECONDS))
+                val newWindowJob = async(Dispatchers.Default) {
+                    runCatching { session.newWindow() }
+                }
+                // Give newWindow time to reach the server if it is not serialized against structure.
+                delay(100)
+                allowListBlocksReply.countDown()
+                destroyJob.await()
+                newWindowJob.await()
+                val listIdx = rex.rpcOrder.indexOf("session.list_blocks")
+                val destroyIdx = rex.rpcOrder.indexOf("session.destroy")
+                val newWinIdx = rex.rpcOrder.indexOf("session.new_window")
+                assertTrue("expected session.destroy to run: ${rex.rpcOrder}", destroyIdx != -1)
+                assertTrue(
+                    "session.new_window must not interleave between session.list_blocks and session.destroy: ${rex.rpcOrder}",
+                    newWinIdx == -1 || newWinIdx < listIdx || newWinIdx > destroyIdx,
+                )
+            } finally {
+                allowListBlocksReply.countDown()
                 session.stop()
                 scope.cancel()
             }
@@ -256,6 +304,8 @@ private class FakeMultiSessionRex(
     val renamedSessions = CopyOnWriteArrayList<Pair<String, String>>()
     val destroyedSessions = CopyOnWriteArrayList<String>()
     val detached = CopyOnWriteArrayList<String>()
+    val rpcOrder = CopyOnWriteArrayList<String>()
+    @Volatile var onListBlocks: (() -> Unit)? = null
 
     val endpoint: Endpoint
 
@@ -369,15 +419,40 @@ private class FakeMultiSessionRex(
                 webSocket.send(sessionEvent(sid, "session_label_changed", JSONObject().put("label", label)))
             }
             "session.list_blocks" -> {
+                rpcOrder += method
                 val sid = payload.getString("session_id")
                 val blocks = JSONArray()
-                windowsBySession.getValue(sid).flatMap { it.blocks }.forEach {
+                windowsBySession[sid].orEmpty().flatMap { it.blocks }.forEach {
                     blocks.put(JSONObject().put("block_id", it))
                 }
                 if (sid in detached) blocks.put(JSONObject().put("block_id", "detached"))
-                webSocket.send(response(id, JSONObject().put("blocks", blocks)))
+                val reply = {
+                    webSocket.send(response(id, JSONObject().put("blocks", blocks)))
+                }
+                val hook = onListBlocks
+                if (hook != null) {
+                    Thread {
+                        hook()
+                        reply()
+                    }.start()
+                } else {
+                    reply()
+                }
+            }
+            "session.new_window" -> {
+                rpcOrder += method
+                val sid = payload.getString("session_id")
+                val wins = windowsBySession[sid]
+                if (wins == null) {
+                    webSocket.send(error(id, "session_not_found", 404, "session gone"))
+                } else {
+                    val bid = "block:new:${revision.incrementAndGet()}"
+                    wins += FakeWindow("win:new:$bid", "new", mutableListOf(bid))
+                    webSocket.send(response(id, JSONObject().put("block_ids", JSONArray().put(bid))))
+                }
             }
             "session.destroy" -> {
+                rpcOrder += method
                 val sid = payload.getString("session_id")
                 destroyedSessions += sid
                 windowsBySession.remove(sid)

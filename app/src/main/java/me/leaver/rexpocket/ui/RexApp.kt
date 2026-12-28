@@ -1,6 +1,9 @@
 package me.leaver.rexpocket.ui
 
 import android.Manifest
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
 import android.content.pm.PackageManager
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -65,6 +68,12 @@ import me.leaver.rexpocket.update.UpdateState
 /** How long the shown pane's place in its tab stays up after a switch: long enough to read at a glance. */
 private const val PANE_HINT_MS = 1600L
 
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
+}
+
 @Composable
 fun RexPocketApp(model: RexViewModel) {
     val terminal by model.terminalUi.collectAsState()
@@ -85,6 +94,7 @@ fun RexPocketApp(model: RexViewModel) {
     val tailscaleStatus by model.tailscaleStatus.collectAsState()
     val tailnetError by model.tailnetError.collectAsState()
     val opening by model.opening.collectAsState()
+    val busySessions by model.busySessions.collectAsState()
     val tailnetPaths by model.tailnetPaths.collectAsState()
     val alerts by model.alerts.collectAsState()
     val keepConnected by model.keepConnected.collectAsState()
@@ -149,7 +159,7 @@ fun RexPocketApp(model: RexViewModel) {
     }
     LifecycleStartEffect(model) {
         model.setForeground(true)
-        onStopOrDispose { model.setForeground(false) }
+        onStopOrDispose { model.setForeground(false, finishing = context.findActivity()?.isFinishing == true) }
     }
     LifecycleResumeEffect(context) {
         batteryUnrestricted = Alerts.batteryUnrestricted(context)
@@ -183,6 +193,7 @@ fun RexPocketApp(model: RexViewModel) {
                         hostStates = hostStates,
                         tailnetPaths = tailnetPaths,
                         opening = opening,
+                        busySessions = busySessions,
                         cachedHome = model::cachedHome,
                         onBrowse = model::browseHome,
                         onConnect = { model.connect(it) },

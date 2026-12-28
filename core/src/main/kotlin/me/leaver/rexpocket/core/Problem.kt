@@ -17,6 +17,9 @@ enum class Trouble {
     /** The action needs a connection or a session that is not there yet. */
     NotReady,
 
+    /** An empty-only session destroy was refused because the session still has panes. */
+    SessionNotEmpty,
+
     /** The host is on a tailnet and the phone has not joined one. */
     TailnetNotJoined,
 
@@ -52,6 +55,9 @@ class ConnectionDroppedException(message: String, cause: Throwable?) : Exception
 /** An action that needs a connection, a session or a pane before there is one. */
 class NotReadyException(message: String) : IllegalStateException(message)
 
+/** Refusal to end a session from Home because it still has open or detached panes. */
+class SessionNotEmptyException(message: String = "Session still has panes") : IllegalStateException(message)
+
 /**
  * OkHttp can reduce a failure under a socket it was given to "exhausted all routes", dropping the
  * reason. When the transport knows what happened, and the generic failure says nothing specific,
@@ -84,6 +90,7 @@ fun Throwable.toProblem(): Problem {
     val trouble = when {
         this is ConnectionDroppedException -> Trouble.Dropped
         this is NotReadyException -> Trouble.NotReady
+        this is SessionNotEmptyException -> Trouble.SessionNotEmpty
         chain.any { it is RexCallException } -> Trouble.Rejected
         chain.any { it is RexTimeoutException || it is java.net.SocketTimeoutException } -> Trouble.TimedOut
         // EOF during the handshake: the port took the connection and closed it, nothing is listening.

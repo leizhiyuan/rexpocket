@@ -179,6 +179,19 @@ object Alerts {
     private const val SCHEME = "rexpocket-alert"
 }
 
+internal sealed interface WatchMode {
+    data class BackgroundAlerts(val host: String) : WatchMode
+    data class KeepConnected(val minutes: Int) : WatchMode
+
+    companion object {
+        fun fromIntent(intent: Intent?): WatchMode {
+            val minutes = intent?.getIntExtra(Alerts.EXTRA_MINUTES, 0) ?: 0
+            return if (minutes > 0) KeepConnected(minutes)
+            else BackgroundAlerts(intent?.getStringExtra(Alerts.EXTRA_HOST).orEmpty())
+        }
+    }
+}
+
 /**
  * Holds the app in the foreground while it is away, so its connection - and the tailnet node it
  * runs over - stay up and Rex's status events keep arriving. It watches nothing itself: the
@@ -190,6 +203,7 @@ class WatchService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == Alerts.ACTION_STOP) {
             Alerts.enabled.value = false
+            Alerts.stopKeepAlive.tryEmit(Unit)
             stopSelf()
             return START_NOT_STICKY
         }
@@ -199,9 +213,18 @@ class WatchService : Service() {
             return START_NOT_STICKY
         }
         Alerts.channels(this)
-        val minutes = intent?.getIntExtra(Alerts.EXTRA_MINUTES, 0) ?: 0
-        val stopAction = if (minutes > 0) Alerts.ACTION_END_HOLD else Alerts.ACTION_STOP
-        val host = intent?.getStringExtra(Alerts.EXTRA_HOST).orEmpty()
+        val (stopAction, title, text) = when (val mode = WatchMode.fromIntent(intent)) {
+            is WatchMode.KeepConnected -> Triple(
+                Alerts.ACTION_END_HOLD,
+                getString(R.string.keep_connected),
+                getString(R.string.keep_connected_notification, mode.minutes),
+            )
+            is WatchMode.BackgroundAlerts -> Triple(
+                Alerts.ACTION_STOP,
+                getString(R.string.alerts_title),
+                getString(R.string.alerts_watching, mode.host),
+            )
+        }
         val stop = PendingIntent.getService(
             this, 0, Intent(this, WatchService::class.java).setAction(stopAction), PendingIntent.FLAG_IMMUTABLE,
         )
@@ -210,11 +233,8 @@ class WatchService : Service() {
         )
         val notification = NotificationCompat.Builder(this, Alerts.CHANNEL_WATCH)
             .setSmallIcon(R.drawable.ic_notifications)
-            .setContentTitle(getString(if (minutes > 0) R.string.keep_connected else R.string.alerts_title))
-            .setContentText(
-                if (minutes > 0) getString(R.string.keep_connected_notification, minutes)
-                else getString(R.string.alerts_watching, host),
-            )
+            .setContentTitle(title)
+            .setContentText(text)
             .setOngoing(true)
             .setSilent(true)
             .setPriority(NotificationCompat.PRIORITY_MIN)
