@@ -261,6 +261,10 @@
     <string name="link_copy">Copy link</string>
     <string name="link_share">Share link</string>
     <string name="toast_link_copied">No app can open this link; it is on the clipboard</string>
+    <string name="keep_connected">Keep connected</string>
+    <string name="keep_connected_duration">%1$d min</string>
+    <string name="keep_connected_hint">Keep connections and the open pane active after leaving the app. Background alerts keep host connections open even after this timer ends.</string>
+    <string name="keep_connected_notification">Keeping connections open for up to %1$d min</string>
     <string name="alerts_title">Background alerts</string>
     <string name="alerts_on">On</string>
     <string name="alerts_off">Off</string>

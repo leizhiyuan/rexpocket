@@ -45,6 +45,7 @@ import me.leaver.rexpocket.core.UpdateChannel
 import me.leaver.rexpocket.data.ClipboardReadPolicy
 import me.leaver.rexpocket.data.CtrlCKey
 import me.leaver.rexpocket.data.DesignMode
+import me.leaver.rexpocket.data.KeepConnected
 import me.leaver.rexpocket.data.SavedHost
 import me.leaver.rexpocket.data.TailscaleSettings
 import me.leaver.rexpocket.data.TerminalThemePreset
@@ -54,6 +55,11 @@ import kotlin.math.roundToInt
 
 /** Where the credit for the interface goes; the README carries the long version. */
 private const val SOURCE_URL = "https://github.com/leizhiyuan/rexpocket"
+
+@Composable
+private fun durationLabel(duration: KeepConnected) =
+    if (duration == KeepConnected.Off) stringResource(R.string.alerts_off)
+    else stringResource(R.string.keep_connected_duration, duration.minutes)
 
 private enum class SettingsPage {
     Root,
@@ -76,6 +82,8 @@ internal fun SettingsSheet(
     tailnetError: String?,
     onDismiss: () -> Unit,
     onTailscale: () -> Unit,
+    keepConnected: KeepConnected,
+    onKeepConnected: (KeepConnected) -> Unit,
     alerts: Boolean,
     onAlerts: () -> Unit,
     alertOnFinished: Boolean,
@@ -116,6 +124,28 @@ internal fun SettingsSheet(
     val context = LocalContext.current
     var page by remember { mutableStateOf(SettingsPage.Root) }
     var search by remember { mutableStateOf("") }
+    var chooseDuration by remember { mutableStateOf(false) }
+    val keepLabel = stringResource(R.string.keep_connected)
+    val keepRow: @Composable SheetScope.() -> Unit = {
+        SheetItem(
+            keepLabel, icon = R.drawable.ic_bolt, detail = durationLabel(keepConnected),
+            keepOpen = true, onClick = { chooseDuration = true },
+        )
+    }
+
+    if (chooseDuration) {
+        ActionSheet(onDismiss = { chooseDuration = false }, title = keepLabel) {
+            Text(
+                stringResource(R.string.keep_connected_hint), color = Colors.muted,
+                fontSize = TextStyles.subhead, modifier = Modifier.padding(horizontal = 16.dp),
+            )
+            Group(icons = false) {
+                for (duration in KeepConnected.entries) {
+                    SheetItem(durationLabel(duration), marked = duration == keepConnected) { onKeepConnected(duration) }
+                }
+            }
+        }
+    }
 
     BackHandler(enabled = page != SettingsPage.Root) { page = SettingsPage.Root }
 
@@ -192,6 +222,9 @@ internal fun SettingsSheet(
                     add {
                         SheetItem(tailscaleLabel, icon = R.drawable.ic_tailnet, detail = tailscaleDetail, onClick = onTailscale)
                     }
+                }
+                if (matchesKeywordSearch(query, keepLabel, listOf("background", "connection", "keepalive", "timeout"))) {
+                    add(keepRow)
                 }
                 val alertsLabel = stringResource(R.string.alerts_title)
                 if (alertsLabel.lowercase().contains(query)) {
@@ -399,6 +432,7 @@ internal fun SettingsSheet(
                             detail = tailscaleDetail,
                             onClick = onTailscale,
                         )
+                        keepRow()
                         SheetItem(
                             label = stringResource(R.string.alerts_title),
                             icon = R.drawable.ic_notifications,

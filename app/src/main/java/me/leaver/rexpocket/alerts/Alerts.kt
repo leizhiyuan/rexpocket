@@ -20,6 +20,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import me.leaver.rexpocket.MainActivity
 import me.leaver.rexpocket.R
@@ -79,6 +80,13 @@ object Alerts {
     /** Starts watching [host]; called while the app is on screen, which is when Android allows it. */
     fun watch(context: Context, host: String) {
         ContextCompat.startForegroundService(context, Intent(context, WatchService::class.java).putExtra(EXTRA_HOST, host))
+    }
+
+    // Stop only this background interval. The next app switch gets its own timer.
+    internal val stopKeepAlive = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+
+    fun keepConnected(context: Context, minutes: Int) {
+        ContextCompat.startForegroundService(context, Intent(context, WatchService::class.java).putExtra(EXTRA_MINUTES, minutes))
     }
 
     fun unwatch(context: Context) {
@@ -163,6 +171,8 @@ object Alerts {
 
     internal const val CHANNEL_WATCH = "watch"
     internal const val CHANNEL_ATTENTION = "attention"
+    internal const val EXTRA_MINUTES = "minutes"
+    internal const val ACTION_END_HOLD = "me.leaver.rexpocket.alerts.END_HOLD"
     internal const val EXTRA_HOST = "host"
     internal const val ACTION_STOP = "me.leaver.rexpocket.alerts.STOP"
     private const val ATTENTION_ID = 2
@@ -183,18 +193,28 @@ class WatchService : Service() {
             stopSelf()
             return START_NOT_STICKY
         }
+        if (intent?.action == Alerts.ACTION_END_HOLD) {
+            Alerts.stopKeepAlive.tryEmit(Unit)
+            if (!Alerts.enabled.value) stopSelf()
+            return START_NOT_STICKY
+        }
         Alerts.channels(this)
+        val minutes = intent?.getIntExtra(Alerts.EXTRA_MINUTES, 0) ?: 0
+        val stopAction = if (minutes > 0) Alerts.ACTION_END_HOLD else Alerts.ACTION_STOP
         val host = intent?.getStringExtra(Alerts.EXTRA_HOST).orEmpty()
         val stop = PendingIntent.getService(
-            this, 0, Intent(this, WatchService::class.java).setAction(Alerts.ACTION_STOP), PendingIntent.FLAG_IMMUTABLE,
+            this, 0, Intent(this, WatchService::class.java).setAction(stopAction), PendingIntent.FLAG_IMMUTABLE,
         )
         val open = PendingIntent.getActivity(
             this, 0, Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP), PendingIntent.FLAG_IMMUTABLE,
         )
         val notification = NotificationCompat.Builder(this, Alerts.CHANNEL_WATCH)
             .setSmallIcon(R.drawable.ic_notifications)
-            .setContentTitle(getString(R.string.alerts_title))
-            .setContentText(getString(R.string.alerts_watching, host))
+            .setContentTitle(getString(if (minutes > 0) R.string.keep_connected else R.string.alerts_title))
+            .setContentText(
+                if (minutes > 0) getString(R.string.keep_connected_notification, minutes)
+                else getString(R.string.alerts_watching, host),
+            )
             .setOngoing(true)
             .setSilent(true)
             .setPriority(NotificationCompat.PRIORITY_MIN)

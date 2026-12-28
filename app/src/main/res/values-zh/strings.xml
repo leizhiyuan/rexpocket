@@ -258,6 +258,10 @@
     <string name="link_copy">复制链接</string>
     <string name="link_share">分享链接</string>
     <string name="toast_link_copied">没有应用能打开这个链接，已复制到剪贴板</string>
+    <string name="keep_connected">保持连接</string>
+    <string name="keep_connected_duration">%1$d 分钟</string>
+    <string name="keep_connected_hint">离开应用后保持连接并保留当前窗格。开启后台提醒后，计时结束时主机仍会保持连接。</string>
+    <string name="keep_connected_notification">保持连接最多 %1$d 分钟</string>
     <string name="alerts_title">后台提醒</string>
     <string name="alerts_on">已开启</string>
     <string name="alerts_off">已关闭</string>

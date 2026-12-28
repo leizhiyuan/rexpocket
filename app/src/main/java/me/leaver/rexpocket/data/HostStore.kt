@@ -35,6 +35,14 @@ data class TailscaleSettings(
     val controlUrl: String = "",
 )
 
+enum class KeepConnected(val minutes: Int) {
+    Off(0), One(1), Five(5), Fifteen(15), Thirty(30);
+
+    companion object {
+        fun fromMinutes(minutes: Int) = entries.firstOrNull { it.minutes == minutes } ?: Fifteen
+    }
+}
+
 enum class DesignMode { System, Light, Dark }
 
 enum class TerminalThemePreset {
@@ -217,6 +225,12 @@ class HostStore(context: Context) {
         prefs.edit().putBoolean(KEY_ALERTS, on).apply()
     }
 
+    fun keepConnected() = KeepConnected.fromMinutes(prefs.getInt(KEY_KEEP_CONNECTED, KeepConnected.Fifteen.minutes))
+
+    fun setKeepConnected(value: KeepConnected) {
+        prefs.edit().putInt(KEY_KEEP_CONNECTED, value.minutes).apply()
+    }
+
     /** Whether background alerts also fire when a working pane finishes and enters done or idle. */
     fun alertOnFinished(): Boolean = prefs.getBoolean(KEY_ALERT_ON_FINISHED, false)
 
@@ -353,6 +367,7 @@ class HostStore(context: Context) {
         private const val KEY_LAST_HOST = "last_host"
         private const val KEY_TERMINAL_OPEN = "terminal_open"
         private const val KEY_FONT = "font_scale"
+        private const val KEY_KEEP_CONNECTED = "keep_connected_minutes"
         private const val KEY_ALERTS = "background_alerts"
         private const val KEY_ALERT_ON_FINISHED = "background_alerts_on_finished"
         private const val KEY_DESIGN_MODE = "design_mode"
