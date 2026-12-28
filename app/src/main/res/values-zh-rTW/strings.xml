@@ -162,6 +162,7 @@
     <string name="problem_timed_out">%1$s 接受了連線，但沒有回應。</string>
     <string name="problem_dropped">連線已中斷，正在重新連線…</string>
     <string name="problem_not_ready">尚未連線，請稍後再試。</string>
+    <string name="problem_session_not_empty">這個工作階段裡仍有開啟或分離的窗格。</string>
     <string name="problem_tailnet">Tailscale 啟動失敗：%1$s</string>
     <string name="problem_rejected">Rex 拒絕了要求：%1$s</string>
     <string name="problem_ssh_host_key_unknown">SSH 主機金鑰尚未確認。</string>

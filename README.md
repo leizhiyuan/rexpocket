@@ -154,7 +154,7 @@ transport works is described in [docs/design/ssh-hosts.md](docs/design/ssh-hosts
    - Open the tab grid menu to rename or end a session. The `+` beside
      the pane bar splits the pane you are on to its right; a long press on a pane pill renames or
      closes that pane.
-5. **On the home screen,** tap **⋯** beside a session and choose **Rename session**. If the session
+5. **On the home screen,** long-press a session and choose **Rename session**. If the session
    has no panes, you can also choose **End session** and confirm.
    The eye keeps only the tabs with a program working or waiting, and
    search filters hosts, sessions and tabs.

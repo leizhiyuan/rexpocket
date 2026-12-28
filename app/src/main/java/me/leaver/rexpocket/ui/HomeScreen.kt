@@ -2,8 +2,10 @@ package me.leaver.rexpocket.ui
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -50,7 +52,9 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -81,16 +85,17 @@ import me.leaver.rexpocket.data.SavedHost
 // The hosts, each with its sessions under it and their tabs under those: one list to search, one
 // place to connect from.
 //
-// Host and session rows put the fold on the left and the add and menu buttons on the right.
-// The menu buttons share the same centre line as the tab chevrons.
+// Everything sits on two keylines, the way the reference lines up: [KEY_MARK] for the host's mark,
+// a session's name and a tab's tile, [KEY_TEXT] for every title. Trailing controls sit in 48 dp
+// slots flush with the right edge, so a menu, a fold and a row's chevron share one centre line.
 
 /** The page margin: the cards and the floating controls stand this far from the screen's edge. */
 private val PAGE = 16.dp
 
-/** The first keyline, inside the page margin: marks, folds, tiles. */
+/** The first keyline, inside the page margin: marks, session names, tiles. */
 private val KEY_MARK = 16.dp
 
-/** The second keyline, inside the page margin: host and tab titles. */
+/** The second keyline, inside the page margin: every title. */
 private val KEY_TEXT = 64.dp
 
 private val TILE = 36.dp
@@ -150,6 +155,7 @@ internal fun HomeScreen(
     onSearchOpenChanged: (Boolean) -> Unit = {},
     tailnetPaths: Map<String, TailnetPath>,
     opening: Opening?,
+    busySessions: Set<Pair<String, String>> = emptySet(),
     cachedHome: (String) -> CachedHome,
     onBrowse: () -> Unit,
     onConnect: (SavedHost) -> Unit,
@@ -290,10 +296,12 @@ internal fun HomeScreen(
                                 val sessionExpanded = sessionKey !in collapsedSessions || searchOpen
                                 val sessionOpening = opening?.takeIf { it.hostId == host.id && it.sessionId == row.session.id }
                                 val openingThis = sessionOpening != null
+                                val busyThis = (host.id to row.session.id) in busySessions
                                 item(key = sessionRowKey(host.id, row.session.id)) {
                                     SessionHeader(
                                         row = row,
                                         opening = openingThis,
+                                        busy = busyThis,
                                         expanded = sessionExpanded,
                                         onToggle = {
                                             onBrowse()
@@ -315,7 +323,7 @@ internal fun HomeScreen(
                                                     !row.settled -> stringResource(R.string.session_cached)
                                                     else -> stringResource(R.string.no_tabs)
                                                 },
-                                                canOpen = !row.fresh && !openingThis && state.phase != Phase.Failed,
+                                                canOpen = !row.fresh && !openingThis && !busyThis && state.phase != Phase.Failed,
                                                 onOpen = { onOpenSession(host, row.session.id) },
                                             )
                                         } else {
@@ -398,7 +406,7 @@ internal fun HomeScreen(
         val state = hostStates[hostId]
         val session = state?.sessions?.firstOrNull { it.id == id }
         val dismiss = { sessionTarget = null }
-        if (session == null || !state.hasFreshView(id) || (action == SessionAction.End && !state.isEmptySession(id))) {
+        if (session == null || !state.hasFreshView(id) || (hostId to id) in busySessions || (action == SessionAction.End && !state.isEmptySession(id))) {
             LaunchedEffect(target) { dismiss() }
         } else when (action) {
             SessionAction.Menu -> ActionSheet(onDismiss = dismiss, title = session.label) {
@@ -592,18 +600,22 @@ private fun HostStatus(state: PocketState, path: TailnetPath?, onRetry: () -> Un
 }
 
 /**
- * The session fold sits on the left so the new-tab and menu buttons line up with the host's.
- * A blue dot says something in the session is working.
+ * A session under its host: a quiet group label with its tab count, the plus that makes a tab in
+ * it, and the fold. A long press opens session actions; a blue dot says something in it is working.
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun SessionHeader(
     row: HomeSession,
     opening: Boolean,
+    busy: Boolean,
     expanded: Boolean,
     onToggle: () -> Unit,
     onNewTab: () -> Unit,
     onMenu: () -> Unit,
 ) {
+    val haptics = LocalHapticFeedback.current
+    val canAct = row.fresh && !opening && !busy
     val tabs = row.view?.windows?.size ?: 0
     val detail = when {
         opening -> stringResource(R.string.session_opening)
@@ -613,12 +625,20 @@ private fun SessionHeader(
     }
     Row(
         Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(RoundedCornerShape(Radius.chip))
-            .alpha(if (row.settled) 1f else 0.6f).clickable(onClick = onToggle)
+            .alpha(if (row.settled) 1f else 0.6f)
+            .combinedClickable(
+                onClick = onToggle,
+                onLongClickLabel = if (canAct) stringResource(R.string.action_more) else null,
+                onLongClick = if (canAct) {
+                    {
+                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                        onMenu()
+                    }
+                } else null,
+            )
             .padding(start = KEY_MARK),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        FoldChevron(expanded || row.view == null, size = 24.dp)
-        Spacer(Modifier.width(8.dp))
         Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
             Text(
                 row.session.label,
@@ -644,16 +664,9 @@ private fun SessionHeader(
             onNewTab,
             tint = Colors.muted,
             size = 48.dp,
-            enabled = row.fresh && !opening,
+            enabled = canAct,
         )
-        RoundButton(
-            R.drawable.ic_more,
-            stringResource(R.string.action_more),
-            onMenu,
-            tint = Colors.muted,
-            size = 48.dp,
-            enabled = row.fresh && !opening,
-        )
+        FoldChevron(expanded || row.view == null)
     }
 }
 

@@ -242,6 +242,7 @@ internal fun problemText(problem: Problem, endpoint: String): String = when (pro
     Trouble.TimedOut -> stringResource(R.string.problem_timed_out, endpoint)
     Trouble.Dropped -> stringResource(R.string.problem_dropped)
     Trouble.NotReady -> stringResource(R.string.problem_not_ready)
+    Trouble.SessionNotEmpty -> stringResource(R.string.problem_session_not_empty)
     Trouble.TailnetNotJoined -> stringResource(R.string.error_join_tailnet_first)
     Trouble.Tailnet -> stringResource(R.string.problem_tailnet, problem.detail.orEmpty())
     Trouble.Rejected -> stringResource(R.string.problem_rejected, problem.detail.orEmpty())

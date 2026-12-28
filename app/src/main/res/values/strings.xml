@@ -164,6 +164,7 @@
     <string name="problem_timed_out">%1$s took the connection but did not answer.</string>
     <string name="problem_dropped">The connection dropped. Reconnecting…</string>
     <string name="problem_not_ready">Not connected yet. Try again in a moment.</string>
+    <string name="problem_session_not_empty">This session still has open or detached panes.</string>
     <string name="problem_tailnet">Tailscale could not start: %1$s</string>
     <string name="problem_rejected">Rex refused: %1$s</string>
     <string name="problem_ssh_host_key_unknown">The SSH host key is not confirmed yet.</string>

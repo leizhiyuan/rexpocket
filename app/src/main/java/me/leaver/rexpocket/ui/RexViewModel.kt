@@ -18,6 +18,7 @@ import me.leaver.rexpocket.R
 import me.leaver.rexpocket.alerts.Alert
 import me.leaver.rexpocket.alerts.AlertTarget
 import me.leaver.rexpocket.alerts.Alerts
+import me.leaver.rexpocket.alerts.BackgroundHoldController
 import me.leaver.rexpocket.core.Phase
 import me.leaver.rexpocket.core.PocketSession
 import me.leaver.rexpocket.core.PocketState
@@ -173,7 +174,9 @@ class RexViewModel(app: Application) : AndroidViewModel(app) {
     )
     private val foregroundState = MutableStateFlow(true)
     private val terminalStreamActive = MutableStateFlow(true)
-    private var backgroundHold: Job? = null
+    private val backgroundHold = BackgroundHoldController.forContext(app, viewModelScope) {
+        Diagnostics.event(CONN_TAG, it)
+    }
     private var openingJob: Job? = null
     private var displayedPane: Pair<String, String>? = null
     private var restored = false
@@ -343,6 +346,10 @@ class RexViewModel(app: Application) : AndroidViewModel(app) {
     /** The session being opened or created from the list, shown as busy until it is on screen. */
     private val _opening = MutableStateFlow<Opening?>(null)
     val opening: StateFlow<Opening?> = _opening
+
+    /** Sessions currently running a destructive Home action (hostId to sessionId). */
+    private val _busySessions = MutableStateFlow<Set<Pair<String, String>>>(emptySet())
+    val busySessions: StateFlow<Set<Pair<String, String>>> = _busySessions
 
     /** Wi-Fi to mobile data and back: redial at once instead of waiting for the old socket to die. */
     private val network = NetworkWatcher(app) {
@@ -898,6 +905,7 @@ class RexViewModel(app: Application) : AndroidViewModel(app) {
         open: suspend PocketSession.() -> Unit,
     ) {
         if (_opening.value?.blocks(what) == true) return
+        if (what.sessionId != null && (target.id to what.sessionId) in _busySessions.value) return
         connect(target)
         val c = connections[target.id] ?: return
         if (c.state.phase == Phase.Failed) {
@@ -1072,15 +1080,14 @@ class RexViewModel(app: Application) : AndroidViewModel(app) {
      * redone only if the network changed in the meantime: they are not what Android cuts, and
      * redoing them on every return made each app switch wait for them to be found again.
      */
-    fun setForeground(visible: Boolean) {
+    fun setForeground(visible: Boolean, finishing: Boolean = false) {
         val returning = visible && !foreground
         val leaving = !visible && foreground
         foreground = visible
         val builtInTailnet = connections.values.any { usesBuiltInTailscale(it.target) }
         if (leaving && builtInTailnet) tailscaleBox.leave()
         if (returning) {
-            backgroundHold?.cancel()
-            backgroundHold = null
+            backgroundHold.cancel()
             terminalStreamActive.value = true
             if (pocket.value.phase == Phase.Live) {
                 returnedAt = 0L
@@ -1100,23 +1107,18 @@ class RexViewModel(app: Application) : AndroidViewModel(app) {
             val opening = openingJob
             openingJob = null
             _opening.value = null
-            if (route.value == Route.Term) opening?.cancel() else queueTerminalCleanup(opening)
+            val hasOpenTerminal = route.value == Route.Term
+            if (hasOpenTerminal) opening?.cancel() else queueTerminalCleanup(opening)
+            val hasConnection = connections.values.any {
+                it.state.phase == Phase.Live || it.state.phase == Phase.Reconnecting
+            }
             // The service protects all host links, even from Home or if the selected pane closes.
-            backgroundHold = viewModelScope.launch {
-                val duration = keepConnected.value
-                val hasConnection = connections.values.any {
-                    it.state.phase == Phase.Live || it.state.phase == Phase.Reconnecting
-                }
-                if (hasConnection || route.value == Route.Term) {
-                    holdConnections(duration.minutes * 60_000L, hasConnection && !alerts.value, Alerts.stopKeepAlive) { start ->
-                        try {
-                            if (start) Alerts.keepConnected(getApplication(), duration.minutes)
-                            else if (!alerts.value) Alerts.unwatch(getApplication())
-                        } catch (e: Exception) {
-                            Diagnostics.event(CONN_TAG, "temporary watch failed: ${e.message}")
-                        }
-                    }
-                }
+            backgroundHold.start(
+                minutes = keepConnected.value.minutes,
+                hasConnection = hasConnection,
+                hasOpenTerminal = hasOpenTerminal,
+                finishing = finishing,
+            ) {
                 if (!foreground && route.value == Route.Term) {
                     terminalStreamActive.value = false
                     queueTerminalCleanup()
@@ -1243,15 +1245,26 @@ class RexViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun renameSessionOn(hostId: String, sessionId: String, label: String) =
-        actOnSession(hostId, sessionId) { renameSession(label, sessionId) }
+        actOnSession(hostId, sessionId, exclusive = false) { renameSession(label, sessionId) }
 
     fun endEmptySession(hostId: String, sessionId: String) =
-        actOnSession(hostId, sessionId) { destroyEmptySession(sessionId) }
+        actOnSession(hostId, sessionId, exclusive = true) { destroyEmptySession(sessionId) }
 
     // A Home action can target any connected host, including one with no open terminal.
-    private fun actOnSession(hostId: String, sessionId: String, action: suspend PocketSession.() -> Unit) {
+    private fun actOnSession(
+        hostId: String,
+        sessionId: String,
+        exclusive: Boolean,
+        action: suspend PocketSession.() -> Unit,
+    ) {
         val s = connections[hostId]?.session ?: return
+        val key = hostId to sessionId
         if (!foreground || !s.state.value.hasFreshView(sessionId)) return
+        if (key in _busySessions.value) return
+        if (exclusive) {
+            if (_opening.value?.let { it.hostId == hostId && it.sessionId == sessionId } == true) return
+            _busySessions.update { it + key }
+        }
         viewModelScope.launch {
             try {
                 s.action()
@@ -1259,6 +1272,8 @@ class RexViewModel(app: Application) : AndroidViewModel(app) {
                 throw e
             } catch (e: Exception) {
                 s.note(e.toProblem())
+            } finally {
+                if (exclusive) _busySessions.update { it - key }
             }
         }
     }
@@ -1304,22 +1319,6 @@ private val teardown = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 // Written and read by Activity ViewModels on Main. A new Activity may be opened while
 // the old Activity's non-cancellable socket and embedded tailnet cleanup is still running.
 private var activityTeardown: Job? = null
-
-/** Returning cancels the wait and its temporary service, skipping the caller's pane release. */
-internal suspend fun holdConnections(
-    durationMs: Long,
-    temporaryService: Boolean,
-    stop: Flow<Unit>,
-    setService: (Boolean) -> Unit,
-) {
-    if (durationMs <= 0) return
-    if (temporaryService) setService(true)
-    try {
-        withTimeoutOrNull(durationMs) { stop.first() }
-    } finally {
-        if (temporaryService) setService(false)
-    }
-}
 
 /** How long after a connection goes live the path is measured: Tailscale needs a moment to go direct. */
 private const val PATH_SETTLE_MS = 3_000L
