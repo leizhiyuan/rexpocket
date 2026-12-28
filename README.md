@@ -156,7 +156,11 @@ transport works is described in [docs/design/ssh-hosts.md](docs/design/ssh-hosts
      closes that pane.
 5. **On the home screen,** the eye keeps only the tabs with a program working or waiting, and
    search filters hosts, sessions and tabs.
-6. **Background alerts:** Settings › General › Background alerts, and allow notifications. A quiet
+6. Under **Settings › General › Keep connected**, choose how long to keep connections and the open
+   pane active after leaving the app. The default is 15 minutes. Choose **Off** to release the pane
+   immediately. Network changes can still interrupt a connection.
+7. **Background alerts** keep host connections open beyond that timer. Enable them under
+   Settings › General › Background alerts and allow notifications. A quiet
    notification shows while the app watches; its **Stop** turns alerts off. The app does not start
    on its own after a reboot, and Android's battery saving can delay an alert.
 
