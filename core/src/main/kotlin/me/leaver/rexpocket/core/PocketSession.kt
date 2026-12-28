@@ -91,6 +91,9 @@ data class PocketState(
     /** True once the current live connection has confirmed this session's tab/pane view. */
     fun hasFreshView(id: String): Boolean = phase == Phase.Live && id in viewsRefreshed
 
+    fun isEmptySession(id: String): Boolean = hasFreshView(id) &&
+        views[id]?.windows?.all { it.blocks.isEmpty() } == true
+
     val workingDirectory: WorkingDirectory? get() = view?.focusedBlock()?.id?.let { directories[it] }
     val pwd: String? get() = workingDirectory?.path
     val pendingPrompt: ServerPrompt? get() = pendingPrompts.firstOrNull()
@@ -746,12 +749,27 @@ class PocketSession(
         rpc("session.close_window", body)
     }
 
-    suspend fun destroySession(sessionId: String? = null) {
-        val sid = sessionId ?: requireSession()
+    suspend fun destroySession(sessionId: String? = null) =
+        destroySession(sessionId ?: requireSession(), fromHome = false)
+
+    /** Home has no terminal target. Check again in case a desktop added a pane during confirmation. */
+    suspend fun destroyEmptySession(sessionId: String) = destroySession(sessionId, fromHome = true)
+
+    private suspend fun destroySession(sid: String, fromHome: Boolean) {
         val wasActive = _state.value.activeSessionId == sid
         val client = liveClient()
         structure.withLock {
             requireCurrent(client)
+            if (fromHome) {
+                if (!state.value.isEmptySession(sid)) return
+                // Detached blocks can be absent even from a fresh session.view.
+                val blocks = client.call("session.list_blocks", JSONObject().put("session_id", sid))
+                requireCurrent(client)
+                if (blocks.getJSONArray("blocks").length() != 0) {
+                    refreshViewLocked(client, sid)
+                    throw NotReadyException("Session still has panes")
+                }
+            }
             mutationCall(client, "session.destroy", JSONObject().put("session_id", sid))
             requireCurrent(client)
             dropSession(sid)
@@ -761,7 +779,8 @@ class PocketSession(
             possibleImplicitClaims -= sid
             if (ownedSession == sid) clearTrackedClaim()
         }
-        if (wasActive) {
+        // An empty session can be the bootstrap selection. Home must not attach another terminal.
+        if (wasActive && !fromHome) {
             val next = _state.value.activeSessionId
             if (next != null) openSession(next)
         }

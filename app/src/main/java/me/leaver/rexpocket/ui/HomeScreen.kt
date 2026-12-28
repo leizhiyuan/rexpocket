@@ -81,20 +81,23 @@ import me.leaver.rexpocket.data.SavedHost
 // The hosts, each with its sessions under it and their tabs under those: one list to search, one
 // place to connect from.
 //
-// Everything sits on two keylines, the way the reference lines up: [KEY_MARK] for the host's mark,
-// a session's name and a tab's tile, [KEY_TEXT] for every title. Trailing controls sit in 48 dp
-// slots flush with the right edge, so a menu, a fold and a row's chevron share one centre line.
+// Host and session rows put the fold on the left and the add and menu buttons on the right.
+// The menu buttons share the same centre line as the tab chevrons.
 
 /** The page margin: the cards and the floating controls stand this far from the screen's edge. */
 private val PAGE = 16.dp
 
-/** The first keyline, inside the page margin: marks, session names, tiles. */
+/** The first keyline, inside the page margin: marks, folds, tiles. */
 private val KEY_MARK = 16.dp
 
-/** The second keyline, inside the page margin: every title. */
+/** The second keyline, inside the page margin: host and tab titles. */
 private val KEY_TEXT = 64.dp
 
 private val TILE = 36.dp
+
+private enum class SessionAction { Menu, Rename, End }
+
+private data class SessionTarget(val hostId: String, val sessionId: String, val action: SessionAction)
 
 /** One session of a host, with the tabs the phone knows of; [view] is null until it is loaded. */
 private data class HomeSession(
@@ -154,6 +157,8 @@ internal fun HomeScreen(
     onOpenTab: (SavedHost, String, String) -> Unit,
     onNewSession: (SavedHost) -> Unit,
     onNewTab: (SavedHost, String) -> Unit,
+    onRenameSession: (hostId: String, sessionId: String, label: String) -> Unit,
+    onEndEmptySession: (hostId: String, sessionId: String) -> Unit,
     onDisconnect: (String) -> Unit,
     onRetry: (String) -> Unit,
     onProbePath: (String) -> Unit,
@@ -162,6 +167,7 @@ internal fun HomeScreen(
     onEditHost: (SavedHost) -> Unit,
     onOpenSettings: () -> Unit,
 ) {
+    var sessionTarget by remember { mutableStateOf<SessionTarget?>(null) }
     var menuHost by remember { mutableStateOf<SavedHost?>(null) }
     var hostFilterOpen by remember { mutableStateOf(false) }
     // What the person was looking at survives the window being rebuilt under it, which a resize in
@@ -294,6 +300,10 @@ internal fun HomeScreen(
                                             collapsedSessions = if (sessionExpanded) collapsedSessions + sessionKey else collapsedSessions - sessionKey
                                         },
                                         onNewTab = { onNewTab(host, row.session.id) },
+                                        onMenu = {
+                                            onBrowse()
+                                            sessionTarget = SessionTarget(host.id, row.session.id, SessionAction.Menu)
+                                        },
                                     )
                                 }
                                 if (sessionExpanded) {
@@ -383,6 +393,35 @@ internal fun HomeScreen(
         )
     }
 
+    sessionTarget?.let { target ->
+        val (hostId, id, action) = target
+        val state = hostStates[hostId]
+        val session = state?.sessions?.firstOrNull { it.id == id }
+        val dismiss = { sessionTarget = null }
+        if (session == null || !state.hasFreshView(id) || (action == SessionAction.End && !state.isEmptySession(id))) {
+            LaunchedEffect(target) { dismiss() }
+        } else when (action) {
+            SessionAction.Menu -> ActionSheet(onDismiss = dismiss, title = session.label) {
+                Group {
+                    SheetItem(stringResource(R.string.menu_rename_session), icon = R.drawable.ic_edit) {
+                        sessionTarget = target.copy(action = SessionAction.Rename)
+                    }
+                    if (state.isEmptySession(id)) {
+                        SheetItem(stringResource(R.string.menu_kill_session), Colors.danger, icon = R.drawable.ic_delete) {
+                            sessionTarget = target.copy(action = SessionAction.End)
+                        }
+                    }
+                }
+            }
+            SessionAction.Rename -> RenameDialog(Rename(Level.Session, id, session.label), onDismiss = dismiss) {
+                onRenameSession(hostId, id, it)
+            }
+            SessionAction.End -> ConfirmCloseDialog(Confirm(Level.Session, id, session.label), onDismiss = dismiss) {
+                dismiss()
+                onEndEmptySession(hostId, id)
+            }
+        }
+    }
     menuHost?.let { host ->
         ActionSheet(onDismiss = { menuHost = null }, title = host.label) {
             Group {
@@ -553,8 +592,8 @@ private fun HostStatus(state: PocketState, path: TailnetPath?, onRetry: () -> Un
 }
 
 /**
- * A session under its host, as the reference writes it: a quiet group label with its tab count, the
- * plus that makes a tab in it, and the fold. A blue dot says something in it is working.
+ * The session fold sits on the left so the new-tab and menu buttons line up with the host's.
+ * A blue dot says something in the session is working.
  */
 @Composable
 private fun SessionHeader(
@@ -563,6 +602,7 @@ private fun SessionHeader(
     expanded: Boolean,
     onToggle: () -> Unit,
     onNewTab: () -> Unit,
+    onMenu: () -> Unit,
 ) {
     val tabs = row.view?.windows?.size ?: 0
     val detail = when {
@@ -577,6 +617,8 @@ private fun SessionHeader(
             .padding(start = KEY_MARK),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        FoldChevron(expanded || row.view == null, size = 24.dp)
+        Spacer(Modifier.width(8.dp))
         Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
             Text(
                 row.session.label,
@@ -604,7 +646,14 @@ private fun SessionHeader(
             size = 48.dp,
             enabled = row.fresh && !opening,
         )
-        FoldChevron(expanded || row.view == null)
+        RoundButton(
+            R.drawable.ic_more,
+            stringResource(R.string.action_more),
+            onMenu,
+            tint = Colors.muted,
+            size = 48.dp,
+            enabled = row.fresh && !opening,
+        )
     }
 }
 

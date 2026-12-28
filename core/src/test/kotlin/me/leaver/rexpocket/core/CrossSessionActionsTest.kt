@@ -25,6 +25,66 @@ import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicLong
 
 class CrossSessionActionsTest {
+    @Test
+    fun endsEmptySessionsFromHomeWithoutAttachingOrClosingOtherPanes(): Unit = runBlocking {
+        FakeMultiSessionRex(
+            linkedMapOf(
+                "empty" to mutableListOf(),
+                "live" to mutableListOf(FakeWindow("win:1", "active", mutableListOf("block:1"))),
+                "blank" to mutableListOf(FakeWindow("win:2", "blank", mutableListOf())),
+            ),
+        ).use { rex ->
+            val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+            val session = PocketSession(rex.endpoint)
+            try {
+                session.start(scope)
+                val state = withTimeout(5_000) {
+                    session.state.first { it.phase == Phase.Live && it.viewsRefreshed.size == 3 }
+                }
+                assertTrue(state.isEmptySession("empty"))
+                assertTrue(state.isEmptySession("blank"))
+                assertFalse(state.isEmptySession("live"))
+                assertFalse(state.copy(phase = Phase.Reconnecting).isEmptySession("empty"))
+                assertFalse(state.copy(viewsRefreshed = emptySet()).isEmptySession("empty"))
+                val before = rex.attachCalls.toList()
+                session.renameSession("renamed", sessionId = "blank")
+                withTimeout(5_000) {
+                    session.state.first { it.sessions.any { row -> row.id == "blank" && row.label == "renamed" } }
+                }
+                assertEquals("empty", session.state.value.activeSessionId)
+                assertEquals(listOf("blank" to "renamed"), rex.renamedSessions)
+                session.destroyEmptySession("live")
+                session.destroyEmptySession("blank")
+                session.destroyEmptySession("empty")
+                assertEquals(listOf("blank", "empty"), rex.destroyedSessions)
+                assertEquals(listOf("live"), session.state.value.sessions.map { it.id })
+                assertEquals(before, rex.attachCalls)
+            } finally {
+                session.stop()
+                scope.cancel()
+            }
+        }
+    }
+
+    @Test
+    fun refusesToDestroySessionWithAPaneMissingFromTheDisplayedView(): Unit = runBlocking {
+        FakeMultiSessionRex(linkedMapOf("empty" to mutableListOf())).use { rex ->
+            val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+            val session = PocketSession(rex.endpoint)
+            try {
+                session.start(scope)
+                withTimeout(5_000) { session.state.first { it.isEmptySession("empty") } }
+                rex.detached += "empty"
+                val failure = runCatching { session.destroyEmptySession("empty") }.exceptionOrNull()
+                assertTrue(failure is NotReadyException)
+                assertTrue(rex.destroyedSessions.isEmpty())
+            } finally {
+                session.stop()
+                scope.cancel()
+            }
+        }
+    }
+
 
     @Test
     fun renamingWindowInAnotherSessionUpdatesItsViewWithoutSwitchingActiveSession(): Unit = runBlocking {
@@ -195,6 +255,7 @@ private class FakeMultiSessionRex(
     val closedWindows = CopyOnWriteArrayList<Pair<String, String>>()
     val renamedSessions = CopyOnWriteArrayList<Pair<String, String>>()
     val destroyedSessions = CopyOnWriteArrayList<String>()
+    val detached = CopyOnWriteArrayList<String>()
 
     val endpoint: Endpoint
 
@@ -306,6 +367,15 @@ private class FakeMultiSessionRex(
                 revision.incrementAndGet()
                 webSocket.send(response(id, JSONObject()))
                 webSocket.send(sessionEvent(sid, "session_label_changed", JSONObject().put("label", label)))
+            }
+            "session.list_blocks" -> {
+                val sid = payload.getString("session_id")
+                val blocks = JSONArray()
+                windowsBySession.getValue(sid).flatMap { it.blocks }.forEach {
+                    blocks.put(JSONObject().put("block_id", it))
+                }
+                if (sid in detached) blocks.put(JSONObject().put("block_id", "detached"))
+                webSocket.send(response(id, JSONObject().put("blocks", blocks)))
             }
             "session.destroy" -> {
                 val sid = payload.getString("session_id")

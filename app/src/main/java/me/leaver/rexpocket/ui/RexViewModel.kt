@@ -1230,6 +1230,27 @@ class RexViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    fun renameSessionOn(hostId: String, sessionId: String, label: String) =
+        actOnSession(hostId, sessionId) { renameSession(label, sessionId) }
+
+    fun endEmptySession(hostId: String, sessionId: String) =
+        actOnSession(hostId, sessionId) { destroyEmptySession(sessionId) }
+
+    // A Home action can target any connected host, including one with no open terminal.
+    private fun actOnSession(hostId: String, sessionId: String, action: suspend PocketSession.() -> Unit) {
+        val s = connections[hostId]?.session ?: return
+        if (!foreground || !s.state.value.hasFreshView(sessionId)) return
+        viewModelScope.launch {
+            try {
+                s.action()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                s.note(e.toProblem())
+            }
+        }
+    }
+
     /** Answers an open `rex.ui` prompt on [hostId] without being tied to a single terminal pane. */
     fun replyPrompt(hostId: String, callId: String, reply: PromptReply) {
         val s = connections[hostId]?.session ?: return
