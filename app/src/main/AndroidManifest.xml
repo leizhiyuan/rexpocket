@@ -52,7 +52,7 @@
             android:stopWithTask="true">
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-                android:value="Keeps the connection to the user's own Rex terminal server open while the app is in the background, to notify when a program in a terminal is waiting for the user." />
+                android:value="Keeps the connection to the user's own Rex terminal server open during a timed app switch or while monitoring terminal programs for background alerts." />
         </service>
     </application>
 </manifest>

@@ -87,6 +87,7 @@ fun RexPocketApp(model: RexViewModel) {
     val opening by model.opening.collectAsState()
     val tailnetPaths by model.tailnetPaths.collectAsState()
     val alerts by model.alerts.collectAsState()
+    val keepConnected by model.keepConnected.collectAsState()
     val alertOnFinished by model.alertOnFinished.collectAsState()
     val designMode by model.designMode.collectAsState()
     val terminalThemePreset by model.terminalThemePreset.collectAsState()
@@ -417,6 +418,8 @@ fun RexPocketApp(model: RexViewModel) {
                     tailscaleOpen = true
                 },
                 alerts = alerts,
+                keepConnected = keepConnected,
+                onKeepConnected = model::setKeepConnected,
                 onAlerts = toggleAlerts,
                 alertOnFinished = alertOnFinished,
                 onAlertOnFinished = model::setAlertOnFinished,
