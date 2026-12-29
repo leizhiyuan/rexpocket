@@ -21,6 +21,7 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -60,14 +61,20 @@ internal fun RoundButton(
     onLongClick: (() -> Unit)? = null,
 ) {
     Box(
-        modifier.minimumInteractiveComponentSize().size(size).clip(CircleShape)
-            .then(if (plate != null) Modifier.background(plate) else Modifier)
+        modifier.minimumInteractiveComponentSize().size(size)
+            .then(if (plate != null) Modifier.plate(plate, CircleShape) else Modifier.clip(CircleShape))
             .combinedClickable(enabled = enabled, role = Role.Button, onLongClick = onLongClick, onClick = onClick)
             .semantics { contentDescription = spoken },
         contentAlignment = Alignment.Center,
     ) {
         Glyph(icon, tint, size = iconSize)
     }
+}
+
+/** A filled control or card. A fill in the colour of the page gets a rim, because nothing else shows the edge. */
+internal fun Modifier.plate(color: Color, shape: Shape): Modifier {
+    val filled = clip(shape).background(color)
+    return if (color == Colors.bg) filled.border(1.dp, Colors.edge, shape) else filled
 }
 
 /**
@@ -87,7 +94,7 @@ internal fun Modifier.floating(shape: androidx.compose.ui.graphics.Shape = Circl
 @Composable
 internal fun TerminalTile(modifier: Modifier = Modifier, size: Dp = 36.dp) {
     Box(
-        modifier.size(size).clip(RoundedCornerShape(size * 0.27f)).background(Colors.badge),
+        modifier.size(size).plate(Colors.badge, RoundedCornerShape(size * 0.27f)),
         contentAlignment = Alignment.Center,
     ) {
         Canvas(Modifier.size(size * 0.5f)) {

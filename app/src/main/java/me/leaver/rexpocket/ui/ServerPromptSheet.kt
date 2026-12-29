@@ -201,8 +201,7 @@ internal fun ServerPromptSheet(
                 Modifier
                     .fillMaxWidth()
                     .heightIn(min = 48.dp)
-                    .clip(RoundedCornerShape(Radius.card))
-                    .background(Colors.surface)
+                    .plate(Colors.surface, RoundedCornerShape(Radius.card))
                     .padding(horizontal = 14.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -289,8 +288,7 @@ internal fun ServerPromptSheet(
                             Column(
                                 Modifier
                                     .fillMaxWidth()
-                                    .clip(RoundedCornerShape(Radius.card))
-                                    .background(Colors.surface),
+                                    .plate(Colors.surface, RoundedCornerShape(Radius.card)),
                             ) {
                                 filtered.forEachIndexed { index, item ->
                                     if (index > 0) {
@@ -341,8 +339,7 @@ private fun PromptSubmitCard(label: String, onClick: () -> Unit) {
         Modifier
             .fillMaxWidth()
             .heightIn(min = 48.dp)
-            .clip(RoundedCornerShape(Radius.card))
-            .background(Colors.surface)
+            .plate(Colors.surface, RoundedCornerShape(Radius.card))
             .clickable(role = Role.Button, onClick = onClick)
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
