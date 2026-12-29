@@ -18,8 +18,12 @@ import java.io.InputStream
 import java.io.OutputStream
 import java.io.PipedInputStream
 import java.io.PipedOutputStream
+import java.lang.management.ManagementFactory
+import java.net.ServerSocket
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 
 class SshTunnelTest {
     // RFC 8032, section 7.1, test 1: an empty message and the key pair from the vectors.
@@ -456,6 +460,254 @@ class SshTunnelTest {
             assertEquals(listOf(SshTunnel.DIRECT_REMOTE_COMMAND), commands)
         } finally {
             tunnel.close()
+        }
+    }
+
+    @Test
+    fun activeConnectionDoesNotSpinConnectionPoolCleanup() {
+        val openedChannels = AtomicInteger(0)
+        val releaseStream = CountDownLatch(1)
+        val tunnel = fakeTunnel(serverVersion = "SSH-2.0-OpenSSH_9.5") { _, _ ->
+            when (openedChannels.incrementAndGet()) {
+                1 -> streamingHttpChannel(releaseStream)
+                else -> keepAliveHttpOkChannel("ok")
+            }
+        }
+        try {
+            val pool = tunnel.http().connectionPool
+            val call = tunnel.http().newCall(Request.Builder().url("http://127.0.0.1:7297/stream").build())
+            call.execute().use { response ->
+                assertEquals(200, response.code)
+                assertEquals(1, pool.connectionCount())
+                assertEquals(0, pool.idleConnectionCount())
+
+                // Let the initial cleanup pass settle before measuring sustained CPU use.
+                Thread.sleep(50)
+                val before = okHttpTaskRunnerCpuNanos()
+                Thread.sleep(300)
+                val after = okHttpTaskRunnerCpuNanos()
+                val cpuMs = after.entries.sumOf { (id, nanos) -> nanos - (before[id] ?: 0L) } / 1_000_000L
+                assertTrue(
+                    "OkHttp ConnectionPool cleanup spun while an SSH connection was active (${cpuMs}ms CPU in 300ms)",
+                    cpuMs < 50L,
+                )
+
+                releaseStream.countDown()
+                response.body!!.string()
+            }
+
+            // Disabling idle pooling must still hold even with a normal keepAliveDuration:
+            // two keep-alive HTTP/1.1 requests must each open a fresh exec channel.
+            assertEquals(0, pool.idleConnectionCount())
+            assertEquals("ok", tunnel.get("/first"))
+            assertEquals("ok", tunnel.get("/second"))
+            assertEquals(3, openedChannels.get())
+            assertEquals(0, pool.idleConnectionCount())
+        } finally {
+            releaseStream.countDown()
+            tunnel.close()
+        }
+    }
+
+    @Test
+    fun cancellingACallAbortsAnInFlightSshDial() {
+        ServerSocket(0).use { server ->
+            val accepts = AtomicInteger(0)
+            val firstAccepted = CountDownLatch(1)
+            val acceptedSockets = CopyOnWriteArrayList<java.net.Socket>()
+            val acceptor = Thread {
+                while (!server.isClosed) {
+                    val s = runCatching { server.accept() }.getOrNull() ?: break
+                    acceptedSockets += s
+                    accepts.incrementAndGet()
+                    firstAccepted.countDown()
+                }
+            }.apply {
+                isDaemon = true
+                start()
+            }
+            val tunnel = SshTunnel(SshSettings(host = "127.0.0.1", port = server.localPort, user = "tester"))
+            try {
+                val call1 = tunnel.http().newCall(Request.Builder().url("http://127.0.0.1:7297/one").build())
+                val call1Done = CountDownLatch(1)
+                Thread {
+                    runCatching { call1.execute().close() }
+                    call1Done.countDown()
+                }.apply {
+                    isDaemon = true
+                    start()
+                }
+
+                assertTrue("expected first SSH dial to reach the server", firstAccepted.await(5, TimeUnit.SECONDS))
+
+                // Queue a second caller behind the tunnel's session lock, cancel it while waiting,
+                // then cancel the active dial: both must finish promptly and the cancelled waiter
+                // must not start a new SSH dial.
+                val call2 = tunnel.http().newCall(Request.Builder().url("http://127.0.0.1:7297/two").build())
+                val call2Done = CountDownLatch(1)
+                Thread {
+                    runCatching { call2.execute().close() }
+                    call2Done.countDown()
+                }.apply {
+                    isDaemon = true
+                    start()
+                }
+                Thread.sleep(100)
+                call2.cancel()
+                call1.cancel()
+
+                assertTrue("cancelling call1 should abort the SSH dial promptly", call1Done.await(2, TimeUnit.SECONDS))
+                assertTrue("cancelled call2 should exit promptly after lock release", call2Done.await(2, TimeUnit.SECONDS))
+                Thread.sleep(150)
+                assertEquals("cancelled waiter must not open a second SSH connection", 1, accepts.get())
+            } finally {
+                tunnel.close()
+                acceptedSockets.forEach { runCatching { it.close() } }
+                runCatching { server.close() }
+                acceptor.join(1_000)
+            }
+        }
+    }
+
+    @Test
+    fun closingTheTunnelAbortsAnInFlightSshDial() {
+        ServerSocket(0).use { server ->
+            val accepted = CountDownLatch(1)
+            val acceptedSockets = CopyOnWriteArrayList<java.net.Socket>()
+            val acceptor = Thread {
+                val s = runCatching { server.accept() }.getOrNull()
+                if (s != null) {
+                    acceptedSockets += s
+                    accepted.countDown()
+                }
+            }.apply {
+                isDaemon = true
+                start()
+            }
+            val tunnel = SshTunnel(SshSettings(host = "127.0.0.1", port = server.localPort, user = "tester"))
+            try {
+                val call = tunnel.http().newCall(Request.Builder().url("http://127.0.0.1:7297/close").build())
+                val callDone = CountDownLatch(1)
+                Thread {
+                    runCatching { call.execute().close() }
+                    callDone.countDown()
+                }.apply {
+                    isDaemon = true
+                    start()
+                }
+
+                assertTrue("expected SSH dial to reach the server", accepted.await(5, TimeUnit.SECONDS))
+
+                val closeDone = CountDownLatch(1)
+                Thread {
+                    tunnel.close()
+                    closeDone.countDown()
+                }.apply {
+                    isDaemon = true
+                    start()
+                }
+
+                assertTrue("tunnel.close() should not block on an in-flight SSH dial", closeDone.await(2, TimeUnit.SECONDS))
+                assertTrue("in-flight call should abort when tunnel closes", callDone.await(2, TimeUnit.SECONDS))
+            } finally {
+                tunnel.close()
+                acceptedSockets.forEach { runCatching { it.close() } }
+                runCatching { server.close() }
+                acceptor.join(1_000)
+            }
+        }
+    }
+
+    private fun okHttpTaskRunnerCpuNanos(): Map<Long, Long> {
+        val mx = ManagementFactory.getThreadMXBean()
+        assumeTrue("JVM does not support thread CPU time", mx.isThreadCpuTimeSupported)
+        if (!mx.isThreadCpuTimeEnabled) mx.isThreadCpuTimeEnabled = true
+        val out = mutableMapOf<Long, Long>()
+        for (info in mx.dumpAllThreads(false, false)) {
+            val name = info.threadName
+            if (name == "OkHttp TaskRunner" || name == "OkHttp ConnectionPool") {
+                val cpu = mx.getThreadCpuTime(info.threadId)
+                if (cpu >= 0L) out[info.threadId] = cpu
+            }
+        }
+        return out
+    }
+
+    private fun streamingHttpChannel(releaseBody: CountDownLatch): SshTunnel.ExecChannel {
+        val pipeIn = PipedInputStream()
+        val pipeOut = PipedOutputStream(pipeIn)
+        val written = ByteArrayOutputStream()
+        var replied = false
+        var closed = false
+        val out = object : OutputStream() {
+            override fun write(b: Int) = write(byteArrayOf(b.toByte()), 0, 1)
+            override fun write(b: ByteArray, off: Int, len: Int) {
+                if (closed) throw IOException("Pipe closed")
+                written.write(b, off, len)
+                if (!replied && written.toString(Charsets.UTF_8.name()).contains("\r\n\r\n")) {
+                    replied = true
+                    val headers = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n"
+                    pipeOut.write(headers.toByteArray(Charsets.US_ASCII))
+                    pipeOut.flush()
+                    Thread {
+                        releaseBody.await(5, TimeUnit.SECONDS)
+                        runCatching {
+                            pipeOut.write("ok".toByteArray(Charsets.US_ASCII))
+                            pipeOut.flush()
+                            pipeOut.close()
+                        }
+                    }.apply {
+                        isDaemon = true
+                        start()
+                    }
+                }
+            }
+        }
+        return object : SshTunnel.ExecChannel {
+            override val input: InputStream = pipeIn
+            override val output: OutputStream = out
+            override val exitStatus: Int get() = if (closed) 0 else -1
+            override val isClosed: Boolean get() = closed
+            override fun close() {
+                closed = true
+                runCatching { pipeOut.close() }
+                runCatching { pipeIn.close() }
+            }
+        }
+    }
+
+    private fun keepAliveHttpOkChannel(body: String): SshTunnel.ExecChannel {
+        val pipeIn = PipedInputStream()
+        val pipeOut = PipedOutputStream(pipeIn)
+        val written = ByteArrayOutputStream()
+        var replied = false
+        var closed = false
+        val out = object : OutputStream() {
+            override fun write(b: Int) = write(byteArrayOf(b.toByte()), 0, 1)
+            override fun write(b: ByteArray, off: Int, len: Int) {
+                if (closed) throw IOException("Pipe closed")
+                written.write(b, off, len)
+                if (!replied && written.toString(Charsets.UTF_8.name()).contains("\r\n\r\n")) {
+                    replied = true
+                    val bodyBytes = body.toByteArray(Charsets.UTF_8)
+                    // Omit Connection: close so OkHttp would pool this connection unless maxIdleConnections == 0.
+                    val response = "HTTP/1.1 200 OK\r\nContent-Length: ${bodyBytes.size}\r\n\r\n"
+                    pipeOut.write(response.toByteArray(Charsets.US_ASCII))
+                    pipeOut.write(bodyBytes)
+                    pipeOut.flush()
+                }
+            }
+        }
+        return object : SshTunnel.ExecChannel {
+            override val input: InputStream = pipeIn
+            override val output: OutputStream = out
+            override val exitStatus: Int get() = if (closed) 0 else -1
+            override val isClosed: Boolean get() = closed
+            override fun close() {
+                closed = true
+                runCatching { pipeOut.close() }
+                runCatching { pipeIn.close() }
+            }
         }
     }
 
