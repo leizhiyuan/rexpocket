@@ -138,8 +138,7 @@ internal fun CommandPaletteSheet(
                 Modifier
                     .fillMaxWidth()
                     .height(48.dp)
-                    .clip(RoundedCornerShape(50))
-                    .background(Colors.surface)
+                    .plate(Colors.surface, RoundedCornerShape(50))
                     .padding(start = 16.dp, end = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -207,8 +206,7 @@ internal fun CommandPaletteSheet(
                         Column(
                             Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(Radius.card))
-                                .background(Colors.surface),
+                                .plate(Colors.surface, RoundedCornerShape(Radius.card)),
                         ) {
                             items.forEachIndexed { index, cmd ->
                                 if (index > 0) {

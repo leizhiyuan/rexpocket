@@ -761,8 +761,7 @@ private fun CategoryNavRow(
         if (count != null) {
             Box(
                 Modifier
-                    .clip(CircleShape)
-                    .background(Colors.key)
+                    .plate(Colors.key, CircleShape)
                     .padding(horizontal = 8.dp, vertical = 2.dp),
             ) {
                 Text(count.toString(), color = Colors.muted, fontSize = TextStyles.label, fontWeight = FontWeight.Medium)
@@ -780,8 +779,7 @@ private fun CategoryNavRow(
 private fun FontStepChip(label: String, onClick: () -> Unit) {
     Box(
         Modifier
-            .clip(RoundedCornerShape(Radius.chip))
-            .background(Colors.key)
+            .plate(Colors.key, RoundedCornerShape(Radius.chip))
             .clickable(role = Role.Button, onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 8.dp),
         contentAlignment = Alignment.Center,
@@ -813,6 +811,7 @@ private val TerminalThemePreset.label: Int
         TerminalThemePreset.SolarizedLight -> R.string.theme_solarized_light
         TerminalThemePreset.TokyoNight -> R.string.theme_tokyo_night
         TerminalThemePreset.CatppuccinMocha -> R.string.theme_catppuccin_mocha
+        TerminalThemePreset.AlabasterBright -> R.string.theme_alabaster_bright
     }
 
 private val ClipboardReadPolicy.label: Int

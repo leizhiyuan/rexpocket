@@ -119,7 +119,7 @@ internal fun SecondaryButton(
     onClick: () -> Unit,
 ) {
     Row(
-        modifier.fillMaxWidth().height(52.dp).clip(RoundedCornerShape(Radius.card)).background(Colors.key)
+        modifier.fillMaxWidth().height(52.dp).plate(Colors.key, RoundedCornerShape(Radius.card))
             .clickable(role = Role.Button, onClick = onClick),
         horizontalArrangement = Arrangement.Center,
         verticalAlignment = Alignment.CenterVertically,

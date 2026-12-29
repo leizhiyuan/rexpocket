@@ -484,8 +484,8 @@ internal class TerminalView(context: Context) : View(context) {
     /** The colour a cell's text is drawn in, with what it is drawn on already settled. */
     private fun textColor(frame: TerminalFrame, i: Int, column: Int, row: Int): Int = when {
         selected(column, row) -> theme.foreground
-        frame.flags[i] and TerminalFrame.FLAG_INVERSE != 0 -> frame.bg[i]
-        else -> frame.fg[i]
+        frame.flags[i] and TerminalFrame.FLAG_INVERSE != 0 -> theme.textOn(frame.bg[i], frame.fg[i])
+        else -> theme.textOn(frame.fg[i], frame.bg[i])
     }
 
     private fun drawText(canvas: Canvas, frame: TerminalFrame, row: Int, columns: Int) {

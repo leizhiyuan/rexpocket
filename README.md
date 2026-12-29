@@ -61,9 +61,10 @@ sends with the window, so a pane that spans two rows is drawn that way.
 - **Files and images.** Pick any file on the phone and send it to the pane you are looking at.
   Rex stores it on the computer and types its path itself, so a screenshot can go straight into an
   agent's prompt.
-- **Themes.** Six terminal palettes - Auto, Merino Light, Slate Dark, Pure Black, Solarized Light
-  and Tokyo Night - in Settings → Themes, each listed with the background and cursor it brings.
-  Auto follows the design mode, so the pane turns with the rest of the app.
+- **Themes.** Eight terminal palettes - Auto, Merino Light, Slate Dark, Pure Black, Solarized Light,
+  Tokyo Night, Catppuccin Mocha and Alabaster Bright - in Settings → Themes, each listed with the
+  background and cursor it brings. Auto follows the design mode, so the pane turns with the rest of
+  the app. Alabaster Bright is for e-ink screens.
 - **A tab grid.** The tabs of a session open as a grid of cards: the program in front, the working
   directory, a line per pane with its programme and status, and what the tab is waiting for. A card
   at the end adds a tab, a long press opens the tab's own actions, and a long press on a pane in the

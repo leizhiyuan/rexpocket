@@ -129,6 +129,22 @@ class TerminalSessionTest {
     }
 
     @Test
+    fun whiteTextTurnsBlackOnlyOnALightBackground() {
+        val black = 0xFF000000.toInt()
+        val white = 0xFFFFFFFF.toInt()
+        val green = 0xFF60CB00.toInt()
+        val blue = 0xFF007ACC.toInt()
+        val theme = TerminalTheme(black, white, black, 0xFFBFDBFE.toInt(), darkenWhiteText = true)
+
+        assertEquals(black, theme.textOn(white, white))
+        assertEquals(black, theme.textOn(white, green))
+        assertEquals(white, theme.textOn(white, blue))
+        assertEquals(white, theme.textOn(white, black))
+        assertEquals(green, theme.textOn(green, white))
+        assertEquals(white, theme.copy(darkenWhiteText = false).textOn(white, white))
+    }
+
+    @Test
     fun terminalThemeComparesByValueAndRejectsOversizedPalettes() {
         val emptyA = TerminalTheme(1, 2, 3, 4)
         val emptyB = TerminalTheme(1, 2, 3, 4)

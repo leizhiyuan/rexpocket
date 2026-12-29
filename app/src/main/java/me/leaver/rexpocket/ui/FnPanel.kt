@@ -143,8 +143,7 @@ private fun FnPanel(onDesk: (DeskKey) -> Unit, onSymbol: (KeyPress) -> Unit) {
             Row(Modifier.fillMaxWidth().height(KEY_HEIGHT), horizontalArrangement = Arrangement.spacedBy(CHORD_GAP)) {
                 for ((name, press) in row) {
                     Box(
-                        Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(Radius.chip))
-                            .background(Colors.key)
+                        Modifier.weight(1f).fillMaxHeight().plate(Colors.key, RoundedCornerShape(Radius.chip))
                             .clickable(role = Role.Button, onClick = press),
                         contentAlignment = Alignment.Center,
                     ) {
