@@ -681,7 +681,7 @@ private fun TabCard(
     open: Boolean,
     onOpen: (String) -> Unit,
 ) {
-    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(Radius.card)).background(Colors.surface)) {
+    Column(Modifier.fillMaxWidth().plate(Colors.surface, RoundedCornerShape(Radius.card))) {
         row.tabs.forEachIndexed { index, window ->
             if (index > 0) {
                 Box(Modifier.padding(start = KEY_TEXT).fillMaxWidth().height(1.dp).background(Colors.line))
@@ -797,7 +797,7 @@ private fun TabRow(
 @Composable
 private fun AddHostRow(onClick: () -> Unit) {
     Row(
-        Modifier.fillMaxWidth().heightIn(min = 56.dp).clip(RoundedCornerShape(Radius.card)).background(Colors.surface)
+        Modifier.fillMaxWidth().heightIn(min = 56.dp).plate(Colors.surface, RoundedCornerShape(Radius.card))
             .clickable(role = Role.Button, onClick = onClick).padding(start = 16.dp, end = 16.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -815,7 +815,7 @@ private fun AddHostRow(onClick: () -> Unit) {
 @Composable
 private fun EmptyTabs(text: String, canOpen: Boolean, onOpen: () -> Unit) {
     Row(
-        Modifier.fillMaxWidth().heightIn(min = 56.dp).clip(RoundedCornerShape(Radius.card)).background(Colors.surface)
+        Modifier.fillMaxWidth().heightIn(min = 56.dp).plate(Colors.surface, RoundedCornerShape(Radius.card))
             .clickable(enabled = canOpen, role = Role.Button, onClick = onOpen)
             .padding(start = KEY_MARK, end = 16.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -927,7 +927,7 @@ private fun SearchBar(
 ) {
     Row(
         Modifier.fillMaxWidth().padding(horizontal = PAGE, vertical = 8.dp).height(56.dp)
-            .clip(RoundedCornerShape(50)).background(Colors.surface).padding(horizontal = 4.dp),
+            .plate(Colors.surface, RoundedCornerShape(50)).padding(horizontal = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         RoundButton(R.drawable.ic_back, stringResource(R.string.action_back), onClose, size = 48.dp)

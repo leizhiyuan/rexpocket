@@ -35,7 +35,7 @@ import me.leaver.rexpocket.terminal.TerminalTheme
  * near-black the reference terminal uses at night, plus one of each for the presets that carry a
  * palette of their own. Blue marks actions, and green marks the terminal prompt in every theme.
  *
- * Contrast, measured against [Colors.surface] and [Colors.bg], the weakest of the eight palettes:
+ * Contrast, measured against [Colors.surface] and [Colors.bg], the weakest of the nine palettes:
  * ink 9.9, muted 5.3, accent 4.8, ok 4.9, amber 4.5, danger 5.2. Text on [Colors.accent] is
  * [Colors.onAccent]; the terminal glyph on [Colors.badge] is [Colors.badgeInk] at 4.5.
  */
@@ -224,6 +224,21 @@ private val CatppuccinMochaPalette = Dark.copy(
     scrim = Color(0x99000000),
 )
 
+/** Alabaster Bright, for e-ink screens: every surface is white, so [plate] draws a rim around each control. */
+private val AlabasterBrightPalette = Light.copy(
+    bg = Color(0xFFFFFFFF),
+    key = Color(0xFFFFFFFF),
+    keyOn = Color(0xFFC7DDF8),
+    line = Color(0xFFB0B0B0),
+    edge = Color(0xFF6E6E6E),
+    shadow = Color(0x00000000),
+    ink = Color(0xFF000000),
+    muted = Color(0xFF3D3D3D),
+    badge = Color(0xFFFFFFFF),
+    tile = Color(0xFFFFFFFF),
+    tileInk = Color(0xFF000000),
+)
+
 /**
  * The palette a preset brings with it, or null when the preset only bends the terminal's ink and
  * leaves the app in the system's own appearance.
@@ -237,6 +252,7 @@ private val TerminalThemePreset.palette: Palette?
         TerminalThemePreset.PureBlack -> PureBlackPalette
         TerminalThemePreset.TokyoNight -> TokyoNightPalette
         TerminalThemePreset.CatppuccinMocha -> CatppuccinMochaPalette
+        TerminalThemePreset.AlabasterBright -> AlabasterBrightPalette
     }
 
 /**
@@ -453,6 +469,7 @@ internal data class TerminalThemeColors(
     val selection: Color,
     /** The 16 ANSI colours a program names by number; empty keeps libghostty's own. */
     val palette: List<Color> = emptyList(),
+    val darkenWhiteText: Boolean = false,
 )
 
 /**
@@ -468,6 +485,7 @@ internal val TerminalThemePreset.mark: Int
         TerminalThemePreset.SolarizedLight -> R.drawable.ic_wb_twilight
         TerminalThemePreset.TokyoNight -> R.drawable.ic_nights_stay
         TerminalThemePreset.CatppuccinMocha -> R.drawable.ic_nights_stay
+        TerminalThemePreset.AlabasterBright -> R.drawable.ic_contrast
     }
 
 internal fun TerminalThemePreset.colors(dark: Boolean): TerminalThemeColors = when (this) {
@@ -521,6 +539,20 @@ internal fun TerminalThemePreset.colors(dark: Boolean): TerminalThemeColors = wh
             Color(0xFF89B4FA), Color(0xFFF5C2E7), Color(0xFF94E2D5), Color(0xFFCDD6F4),
         ),
     )
+    TerminalThemePreset.AlabasterBright -> TerminalThemeColors(
+        background = Color(0xFFFFFFFF),
+        foreground = Color(0xFF000000),
+        cursor = Color(0xFF000000),
+        selection = Color(0xFFBFDBFE),
+        // The bright colours of Alabaster by Nikita Prokopov (MIT), in the iTerm2-Color-Schemes version.
+        palette = listOf(
+            Color(0xFF000000), Color(0xFFF05050), Color(0xFF60CB00), Color(0xFFF2AF50),
+            Color(0xFF007ACC), Color(0xFFE64CE6), Color(0xFF00AACB), Color(0xFFFFFFFF),
+            Color(0xFF666666), Color(0xFFF05050), Color(0xFF60CB00), Color(0xFFF2AF50),
+            Color(0xFF007ACC), Color(0xFFE64CE6), Color(0xFF00AACB), Color(0xFFFFFFFF),
+        ),
+        darkenWhiteText = true,
+    )
 }
 
 internal fun terminalTheme(): TerminalTheme {
@@ -531,5 +563,6 @@ internal fun terminalTheme(): TerminalTheme {
         cursor = c.cursor.toArgb(),
         selection = c.selection.toArgb(),
         palette = c.palette.map { it.toArgb() },
+        darkenWhiteText = c.darkenWhiteText,
     )
 }

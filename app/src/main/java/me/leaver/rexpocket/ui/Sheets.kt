@@ -186,7 +186,7 @@ internal fun SheetScope.Group(
     } else {
         Spacer(Modifier.height(12.dp))
     }
-    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(Radius.card)).background(Colors.surface)) {
+    Column(Modifier.fillMaxWidth().plate(Colors.surface, RoundedCornerShape(Radius.card))) {
         val inset = if (icons) 32.dp + iconWidth else 16.dp
         GroupRows(this@Group, inset, content)
     }

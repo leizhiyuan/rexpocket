@@ -534,8 +534,8 @@ private fun PadKey(code: String, icon: Int, name: Int, onArrow: (String) -> Unit
     val haptics = LocalHapticFeedback.current
     val label = stringResource(name)
     Box(
-        Modifier.size(PAD_KEY).clip(RoundedCornerShape(Radius.chip))
-            .background(if (pressed) Colors.keyOn else Colors.key)
+        Modifier.size(PAD_KEY)
+            .plate(if (pressed) Colors.keyOn else Colors.key, RoundedCornerShape(Radius.chip))
             .semantics { contentDescription = label; role = Role.Button; onClick { arrow(code); true } }
             .pointerInput(code) {
                 coroutineScope {
@@ -846,8 +846,8 @@ private fun CtrlKey(latch: Latch, modifier: Modifier, onTap: () -> Unit, onChord
                                 val on = index == highlighted
                                 val name = chordLabel(CTRL_CHORDS[index])
                                 Box(
-                                    Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(Radius.chip))
-                                        .background(if (on) Colors.accent else Colors.key)
+                                    Modifier.weight(1f).fillMaxHeight()
+                                        .plate(if (on) Colors.accent else Colors.key, RoundedCornerShape(Radius.chip))
                                         .clickable(role = Role.Button) { choose(index) },
                                     contentAlignment = Alignment.Center,
                                 ) {
@@ -992,8 +992,8 @@ private fun TabKey(modifier: Modifier, onTab: (String) -> Unit) {
                     TAB_CHORDS.forEachIndexed { index, chord ->
                         val selected = index == highlighted
                         Box(
-                            Modifier.weight(1f).height(KEY_HEIGHT).clip(RoundedCornerShape(Radius.chip))
-                                .background(if (selected) Colors.accent else Colors.key)
+                            Modifier.weight(1f).height(KEY_HEIGHT)
+                                .plate(if (selected) Colors.accent else Colors.key, RoundedCornerShape(Radius.chip))
                                 .semantics {
                                     contentDescription = spoken[index]
                                     role = Role.Button
