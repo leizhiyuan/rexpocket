@@ -359,8 +359,11 @@
     <string name="clipboard_read_deny">Deny</string>
     <string name="voice_typing">Voice typing</string>
     <string name="voice_typing_note">Allow Gboard to offer its microphone. Your keyboard may learn from terminal input, including secrets.</string>
-    <string name="autocorrect">Autocorrect</string>
-    <string name="autocorrect_note">Ask the keyboard to autocorrect terminal input. Turn off to disable suggestions and automatic corrections while typing commands.</string>
+    <string name="keyboard_input_mode">Keyboard input</string>
+    <string name="keyboard_input_autocorrect">Autocorrect</string>
+    <string name="keyboard_input_no_suggestions">No suggestions</string>
+    <string name="keyboard_input_raw">Raw</string>
+    <string name="keyboard_input_mode_note">Autocorrect lets the keyboard suggest and fix words. No suggestions asks it not to while keeping its normal layout. Raw uses visible-password input to also disable auto-punctuation and double-space periods, but may hide voice typing or CJK composing on some keyboards.</string>
     <string name="key_more">More keys</string>
     <string name="key_more_short">Fn</string>
     <string name="key_home">Home</string>

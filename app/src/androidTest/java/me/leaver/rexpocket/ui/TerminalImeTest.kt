@@ -14,6 +14,7 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.filters.SdkSuppress
 import androidx.test.platform.app.InstrumentationRegistry
+import me.leaver.rexpocket.data.KeyboardInputMode
 import me.leaver.rexpocket.terminal.TerminalSession
 import me.leaver.rexpocket.terminal.TerminalView
 import org.junit.After
@@ -104,16 +105,18 @@ class TerminalImeTest {
     }
 
     @Test
-    fun autocorrectCanBeDisabledAndSurvivesKeyModifierToggle() = onMain {
+    fun keyboardInputModesSwitchInputTypeAndSurviveKeyModifierToggle() = onMain {
         fun inputType() = EditorInfo().also { keyboard.onCreateInputConnection(it) }.inputType
         assertTrue(inputType() and InputType.TYPE_TEXT_FLAG_AUTO_CORRECT != 0)
         assertEquals(0, inputType() and InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS)
+        assertEquals(0, inputType() and InputType.TYPE_MASK_VARIATION)
 
-        keyboard.setAutocorrect(false)
-        val disabled = inputType()
-        assertEquals(InputType.TYPE_CLASS_TEXT, disabled and InputType.TYPE_MASK_CLASS)
-        assertEquals(0, disabled and InputType.TYPE_TEXT_FLAG_AUTO_CORRECT)
-        assertTrue(disabled and InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS != 0)
+        keyboard.setInputMode(KeyboardInputMode.NoSuggestions)
+        val noSuggestions = inputType()
+        assertEquals(InputType.TYPE_CLASS_TEXT, noSuggestions and InputType.TYPE_MASK_CLASS)
+        assertEquals(0, noSuggestions and InputType.TYPE_TEXT_FLAG_AUTO_CORRECT)
+        assertTrue(noSuggestions and InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS != 0)
+        assertEquals(0, noSuggestions and InputType.TYPE_MASK_VARIATION)
 
         var modifiedCommits = 0
         keyboard.onModifiedCommit = { modifiedCommits++; true }
@@ -127,9 +130,23 @@ class TerminalImeTest {
         assertEquals(0, inputType() and InputType.TYPE_TEXT_FLAG_AUTO_CORRECT)
         assertTrue(inputType() and InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS != 0)
 
-        keyboard.setAutocorrect(true)
+        keyboard.setInputMode(KeyboardInputMode.Raw)
+        val raw = inputType()
+        assertEquals(InputType.TYPE_CLASS_TEXT, raw and InputType.TYPE_MASK_CLASS)
+        assertEquals(InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD, raw and InputType.TYPE_MASK_VARIATION)
+        assertTrue(raw and InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS != 0)
+        assertEquals(0, raw and InputType.TYPE_TEXT_FLAG_AUTO_CORRECT)
+
+        // Raw mode stays raw even while key modifiers toggle on and off.
+        keyboard.setKeyModifiers(true)
+        assertEquals(InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD, inputType() and InputType.TYPE_MASK_VARIATION)
+        keyboard.setKeyModifiers(false)
+        assertEquals(InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD, inputType() and InputType.TYPE_MASK_VARIATION)
+
+        keyboard.setInputMode(KeyboardInputMode.Autocorrect)
         assertTrue(inputType() and InputType.TYPE_TEXT_FLAG_AUTO_CORRECT != 0)
         assertEquals(0, inputType() and InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS)
+        assertEquals(0, inputType() and InputType.TYPE_MASK_VARIATION)
     }
 
     /** The Zhuyin flow: bopomofo composes, the chosen Han characters are committed and only they are sent. */

@@ -355,8 +355,11 @@
     <string name="clipboard_read_deny">拒絕</string>
     <string name="voice_typing">語音輸入</string>
     <string name="voice_typing_note">允許 Gboard 顯示麥克風。鍵盤可能會學習終端機輸入的內容，包括密碼等敏感資訊。</string>
-    <string name="autocorrect">自動修正</string>
-    <string name="autocorrect_note">允許鍵盤對終端機輸入進行自動修正。關閉後會在輸入指令時要求鍵盤停用建議與自動修正。</string>
+    <string name="keyboard_input_mode">鍵盤輸入模式</string>
+    <string name="keyboard_input_autocorrect">自動修正</string>
+    <string name="keyboard_input_no_suggestions">無建議</string>
+    <string name="keyboard_input_raw">原始</string>
+    <string name="keyboard_input_mode_note">「自動修正」允許鍵盤建議與修正。「無建議」會要求停用建議與自動修正，同時保留一般鍵盤配置。「原始」使用可見密碼輸入類型，讓鍵盤同時停用自動標點與雙空格句號，但可能使部分鍵盤隱藏語音輸入或中文組字。</string>
     <string name="key_more">更多按鍵</string>
     <string name="key_more_short">Fn</string>
     <string name="key_home">Home</string>

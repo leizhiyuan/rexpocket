@@ -104,7 +104,7 @@ fun RexPocketApp(model: RexViewModel) {
     val clipboardReadPolicy by model.clipboardReadPolicy.collectAsState()
     val clipboardReadPrompt by model.clipboardReadPrompt.collectAsState()
     val voiceTyping by model.voiceTyping.collectAsState()
-    val autocorrect by model.autocorrect.collectAsState()
+    val keyboardInputMode by model.keyboardInputMode.collectAsState()
     val keyBarShift by model.keyBarShift.collectAsState()
     val keyBarAlt by model.keyBarAlt.collectAsState()
     val keyBarCtrlC by model.keyBarCtrlC.collectAsState()
@@ -256,7 +256,7 @@ fun RexPocketApp(model: RexViewModel) {
                     targetBlockId = target?.blockId,
                     paneHint = paneHint,
                     voiceTyping = voiceTyping,
-                    autocorrect = autocorrect,
+                    keyboardInputMode = keyboardInputMode,
                     keyBarWithKeyboard = keyBar,
                     resizeTerminalOnKeyboard = resizeTerminalOnKeyboard,
                     onResizeTerminalOnKeyboard = { enabled ->
@@ -454,8 +454,8 @@ fun RexPocketApp(model: RexViewModel) {
                 keyboardDoubleTap = keyboardDoubleTap,
                 onKeyboardDoubleTap = model::setKeyboardDoubleTap,
                 onVoiceTyping = model::setVoiceTyping,
-                autocorrect = autocorrect,
-                onAutocorrect = model::setAutocorrect,
+                keyboardInputMode = keyboardInputMode,
+                onKeyboardInputMode = model::setKeyboardInputMode,
                 onKeyBarShift = model::setKeyBarShift,
                 onKeyBarAlt = model::setKeyBarAlt,
                 onKeyBarCtrlC = model::setKeyBarCtrlC,
