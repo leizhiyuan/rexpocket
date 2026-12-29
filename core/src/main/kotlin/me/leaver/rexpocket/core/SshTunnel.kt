@@ -101,6 +101,7 @@ class SshTunnel internal constructor(
     private val closed = AtomicBoolean(false)
     private val lock = Any()
     private var session: Session? = null
+    @Volatile private var activeDial: DialAttempt? = null
     @Volatile private var hostKey: String? = null
     @Volatile private var lastFailure: SshException? = null
     @Volatile private var confirmedMode: RemoteCommandMode? = null
@@ -109,9 +110,11 @@ class SshTunnel internal constructor(
     private fun httpClient(): OkHttpClient = client ?: synchronized(this) {
         client ?: OkHttpClient.Builder()
             .socketFactory(ChannelSocketFactory())
-            // Each Rex connection is its own exec channel; a pooled one is a channel whose remote
-            // command may already have ended, so there is nothing worth keeping between requests.
-            .connectionPool(okhttp3.ConnectionPool(0, 1, TimeUnit.NANOSECONDS))
+            // Each Rex connection is its own exec channel; maxIdleConnections=0 immediately closes
+            // idle channels instead of pooling them. Keep a normal keepAliveDuration because OkHttp
+            // reschedules its ConnectionPool cleanup task every keepAliveDuration while any
+            // WebSocket connection is in use; a 1ns duration spins a CPU core at 100%.
+            .connectionPool(okhttp3.ConnectionPool(0, 5, TimeUnit.MINUTES))
             .connectTimeout(CONNECT_TIMEOUT_MS.toLong(), TimeUnit.MILLISECONDS)
             .readTimeout(0, TimeUnit.MILLISECONDS)
             .writeTimeout(0, TimeUnit.MILLISECONDS)
@@ -153,31 +156,39 @@ class SshTunnel internal constructor(
         timeoutMs: Int,
         stderrFor: (RemoteCommandMode) -> OutputStream,
         forcedMode: RemoteCommandMode? = null,
+        dial: DialAttempt = DialAttempt(),
     ): OpenedChannel {
+        if (dial.cancelled) throw SocketException("The socket is closed")
         val preferred = forcedMode ?: confirmedMode
         execOpener?.let { return it.open(timeoutMs, stderrFor, preferred) }
-        var current = synchronized(lock) { connectLocked() }
+        var current = synchronized(lock) { connectLocked(dial) }
         try {
             return openJschChannel(current, timeoutMs, stderrFor, preferred)
         } catch (e: JSchException) {
+            if (dial.cancelled) throw SocketException("The socket is closed")
             // A session can still say it is connected after the network under it went away; replacing
             // it once is cheap, and the next attempt is what tells a dead session from a refusal.
             trace("ssh: opening a channel on the session to ${settings.user}@${settings.host} failed: ${e.message}")
             synchronized(lock) {
-                session?.disconnect()
-                session = null
-                current = connectLocked()
+                if (dial.cancelled) throw SocketException("The socket is closed")
+                if (session === current) {
+                    session?.disconnect()
+                    session = null
+                }
+                current = connectLocked(dial)
             }
             try {
                 return openJschChannel(current, timeoutMs, stderrFor, preferred)
             } catch (next: JSchException) {
+                if (dial.cancelled) throw SocketException("The socket is closed")
                 throw classify(next).also { lastFailure = it }
             }
         }
     }
 
     /** Connects when there is no live session. Callers hold [lock]. */
-    private fun connectLocked(): Session {
+    private fun connectLocked(dial: DialAttempt): Session {
+        if (dial.cancelled) throw SocketException("The socket is closed")
         session?.takeIf { it.isConnected }?.let { return it }
         session?.disconnect()
         session = null
@@ -210,10 +221,17 @@ class SshTunnel internal constructor(
             },
         )
         next.setHostKeyRepository(HostKeys())
-        next.setSocketFactory(TunnelSocketFactory())
+        next.setSocketFactory(TunnelSocketFactory(dial))
         if (!credentials.password.isNullOrEmpty()) {
             next.setPassword(credentials.password.toByteArray(Charsets.UTF_8))
             next.setUserInfo(Passwords(credentials.password, credentials.passphrase))
+        }
+        if (!dial.begin()) throw SocketException("The socket is closed")
+        activeDial = dial
+        if (closed.get()) {
+            activeDial = null
+            dial.finish()
+            throw SshException("The SSH connection is closed")
         }
         val startedAt = System.nanoTime()
         try {
@@ -221,6 +239,8 @@ class SshTunnel internal constructor(
         } catch (e: JSchException) {
             val seen = hostKey
             next.disconnect()
+            if (closed.get()) throw SshException("The SSH connection is closed")
+            if (dial.cancelled) throw SocketException("The socket is closed")
             if (seen != null && seen != settings.hostKey) {
                 trace("ssh: ${settings.host}: host key ${if (settings.hostKey == null) "not confirmed" else "changed"}")
                 throw SshHostKeyException(seen, changed = !settings.hostKey.isNullOrBlank()).also { lastFailure = it }
@@ -229,6 +249,12 @@ class SshTunnel internal constructor(
             trace("ssh: ${settings.user}@${settings.host}:${settings.port} failed after ${elapsed(startedAt)}ms: ${failure.message}")
             lastFailure = failure
             throw failure
+        } finally {
+            if (activeDial === dial) activeDial = null
+        }
+        if (!dial.finish()) {
+            next.disconnect()
+            throw SocketException("The socket is closed")
         }
         trace("ssh: ${settings.user}@${settings.host}:${settings.port} connected after ${elapsed(startedAt)}ms (${next.serverVersion})")
         session = next
@@ -269,11 +295,47 @@ class SshTunnel internal constructor(
 
     override fun close() {
         if (!closed.compareAndSet(false, true)) return
+        activeDial?.cancel()
         synchronized(lock) {
             session?.disconnect()
             session = null
         }
         client?.connectionPool?.evictAll()
+    }
+
+    /** Tracks the TCP socket of one in-flight SSH session dial so cancellation unblocks JSch immediately. */
+    private class DialAttempt {
+        @Volatile var cancelled = false
+            private set
+        private var socket: Socket? = null
+        private var active = false
+
+        @Synchronized
+        fun begin(): Boolean {
+            if (cancelled) return false
+            active = true
+            socket = null
+            return true
+        }
+
+        @Synchronized
+        fun attach(s: Socket) {
+            socket = s
+            if (cancelled) runCatching { s.close() }
+        }
+
+        @Synchronized
+        fun cancel() {
+            cancelled = true
+            if (active) runCatching { socket?.close() }
+        }
+
+        @Synchronized
+        fun finish(): Boolean {
+            active = false
+            socket = null
+            return !cancelled
+        }
     }
 
     private inner class ChannelSocketFactory : javax.net.SocketFactory() {
@@ -297,16 +359,21 @@ class SshTunnel internal constructor(
     }
 
     /** The machine as seen by JSch: the phone's network, or the app's Tailscale node when asked. */
-    private inner class TunnelSocketFactory : com.jcraft.jsch.SocketFactory {
+    private inner class TunnelSocketFactory(private val dial: DialAttempt) : com.jcraft.jsch.SocketFactory {
         override fun createSocket(host: String, port: Int): Socket {
             val socket = if (settings.socksPort > 0) {
                 Socket(Proxy(Proxy.Type.SOCKS, InetSocketAddress("127.0.0.1", settings.socksPort)))
             } else {
                 Socket()
             }
+            dial.attach(socket)
             // Through the tailnet the name is MagicDNS's to resolve, not the phone's.
             val address = if (settings.socksPort > 0) InetSocketAddress.createUnresolved(host, port)
             else InetSocketAddress(host, port)
+            if (dial.cancelled) {
+                runCatching { socket.close() }
+                throw SocketException("The socket is closed")
+            }
             socket.connect(address, CONNECT_TIMEOUT_MS)
             return socket
         }
@@ -413,6 +480,7 @@ class SshTunnel internal constructor(
     private inner class ChannelSocket(private val tunnel: SshTunnel) : Socket() {
         private val channelLock = Any()
         @Volatile private var active: ActiveChannel? = null
+        @Volatile private var connectingDial: DialAttempt? = null
         private var input: InputStream? = null
         private var output: OutputStream? = null
         @Volatile private var closed = false
@@ -447,22 +515,33 @@ class SshTunnel internal constructor(
             forcedMode: RemoteCommandMode?,
             mayFallback: Boolean,
         ): ActiveChannel {
+            val dial = DialAttempt()
+            connectingDial = dial
+            if (closed) {
+                connectingDial = null
+                throw SocketException("The socket is closed")
+            }
             var createdStderr: Stderr? = null
-            val opened = tunnel.openChannel(
-                timeoutMs = timeoutMs,
-                stderrFor = { mode ->
-                    Stderr(
-                        mode = mode,
-                        canFallback = {
-                            mayFallback && synchronized(channelLock) {
-                                !closed && !receivedAnyBytes && !fallbackAttempted && !replayOverflow
-                            }
-                        },
-                        onText = { text -> tunnel.lastFailure = SshCommandException(text) },
-                    ).also { createdStderr = it }
-                },
-                forcedMode = forcedMode,
-            )
+            val opened = try {
+                tunnel.openChannel(
+                    timeoutMs = timeoutMs,
+                    stderrFor = { mode ->
+                        Stderr(
+                            mode = mode,
+                            canFallback = {
+                                mayFallback && synchronized(channelLock) {
+                                    !closed && !receivedAnyBytes && !fallbackAttempted && !replayOverflow
+                                }
+                            },
+                            onText = { text -> tunnel.lastFailure = SshCommandException(text) },
+                        ).also { createdStderr = it }
+                    },
+                    forcedMode = forcedMode,
+                    dial = dial,
+                )
+            } finally {
+                if (connectingDial === dial) connectingDial = null
+            }
             val stderr = createdStderr ?: Stderr(mode = opened.mode)
             return ActiveChannel(opened.channel, stderr, opened.mode, mayFallback)
         }
@@ -484,6 +563,7 @@ class SshTunnel internal constructor(
 
         override fun close() {
             closed = true
+            connectingDial?.cancel()
             val toClose = synchronized(channelLock) {
                 replayBuffer = null
                 val cur = active

@@ -13,8 +13,13 @@ import okhttp3.mockwebserver.MockWebServer
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Test
 import java.net.Proxy
+import java.net.ServerSocket
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 class RexClientTest {
     @Test
@@ -70,6 +75,87 @@ class RexClientTest {
             } finally {
                 client.close()
                 connecting.cancelAndJoin()
+            }
+        }
+    }
+
+    @Test
+    fun connectTimeoutCancelsInFlightHandshake() = runBlocking {
+        ServerSocket(0).use { server ->
+            val accepted = CountDownLatch(1)
+            val peerClosed = CountDownLatch(1)
+            val peer = Thread {
+                runCatching {
+                    server.accept().use { socket ->
+                        accepted.countDown()
+                        // Drain the HTTP upgrade request until the client cancels and closes the socket.
+                        val buf = ByteArray(1024)
+                        while (socket.getInputStream().read(buf) != -1) {
+                            // Keep waiting without replying.
+                        }
+                        peerClosed.countDown()
+                    }
+                }
+            }.apply {
+                isDaemon = true
+                start()
+            }
+            val client = RexClient(connectTimeoutMs = 200)
+            try {
+                try {
+                    client.connect(Endpoint("127.0.0.1", server.localPort, plaintext = true))
+                    fail("expected RexTimeoutException")
+                } catch (_: RexTimeoutException) {
+                    // Expected.
+                }
+                assertTrue("expected handshake to reach the server", accepted.await(2, TimeUnit.SECONDS))
+                assertTrue(
+                    "timing out connect() must cancel the in-flight WebSocket handshake",
+                    peerClosed.await(2, TimeUnit.SECONDS),
+                )
+            } finally {
+                client.close()
+                runCatching { server.close() }
+                peer.join(1_000)
+            }
+        }
+    }
+
+    @Test
+    fun closingBeforeOpenCancelsInFlightHandshake() = runBlocking {
+        ServerSocket(0).use { server ->
+            val accepted = CompletableDeferred<Unit>()
+            val peerClosed = CompletableDeferred<Unit>()
+            val peer = Thread {
+                runCatching {
+                    server.accept().use { socket ->
+                        accepted.complete(Unit)
+                        val buf = ByteArray(1024)
+                        while (socket.getInputStream().read(buf) != -1) {
+                            // Keep waiting without replying.
+                        }
+                        peerClosed.complete(Unit)
+                    }
+                }
+            }.apply {
+                isDaemon = true
+                start()
+            }
+            val client = RexClient(connectTimeoutMs = 10_000)
+            val connecting = launch {
+                runCatching {
+                    client.connect(Endpoint("127.0.0.1", server.localPort, plaintext = true))
+                }
+            }
+            try {
+                withTimeout(2_000) { accepted.await() }
+                client.close()
+                withTimeout(2_000) { peerClosed.await() }
+            } finally {
+                client.close()
+                connecting.cancelAndJoin()
+                runCatching { server.close() }
+                peer.join(1_000)
             }
         }
     }

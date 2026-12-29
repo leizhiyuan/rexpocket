@@ -122,9 +122,11 @@ JSch 的 channel 输出流是带缓冲的：`write()` 只把数据放进缓冲�
 
 ### 3.4 连接池
 
-SSH 的 OkHttpClient 关闭了 HTTP 连接池（`ConnectionPool(0, 1, NANOSECONDS)`）。
+SSH 的 OkHttpClient 关闭了 HTTP 空闲连接池（`ConnectionPool(0, 5, MINUTES)`）。
 
 原因：池里的连接对应的远端 `rex __internal dial-stdio` 进程可能已经结束。把这种连接复用给下一条请求，会在一个已经死掉的 channel 上写数据。每条连接一条 channel 的成本可以接受：控制连接 1 条、终端 1 条、上传 1 条，远低于 sshd 默认的 `MaxSessions`。
+
+`maxIdleConnections = 0` 会让空闲连接在释放时立即关闭；`keepAliveDuration` 不能设得极短（如 `1 NANOSECONDS`），因为只要仍有活跃 WebSocket 连接，OkHttp 的 `RealConnectionPool.cleanup` 会按 `keepAliveDuration` 周期重复调度，过短会导致 `OkHttp ConnectionPool` 线程 100% CPU 空转。
 
 ### 3.5 tailnet
 

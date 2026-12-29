@@ -1,5 +1,6 @@
 package me.leaver.rexpocket.core
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -71,6 +72,7 @@ class RexClient(
     private val pending = ConcurrentHashMap<String, CompletableDeferred<JSONObject>>()
     private val opened = CompletableDeferred<Welcome>()
     private val closed = AtomicBoolean(false)
+    @Volatile private var wsOpened = false
     @Volatile private var socket: WebSocket? = null
 
     private val finished = CompletableDeferred<Throwable?>()
@@ -99,8 +101,15 @@ class RexClient(
         // that never says hello is a failure to retry, not a cancellation.
         return try {
             withTimeoutOrNull(connectTimeoutMs) { opened.await() }
-                ?: throw RexTimeoutException("No answer from Rex within ${connectTimeoutMs / 1000}s")
+                ?: run {
+                    socket?.cancel()
+                    throw RexTimeoutException("No answer from Rex within ${connectTimeoutMs / 1000}s")
+                }
+        } catch (e: CancellationException) {
+            socket?.cancel()
+            throw e
         } catch (e: Exception) {
+            socket?.cancel()
             throw e.explainedBy(transportFailure())
         }
     }
@@ -186,7 +195,9 @@ class RexClient(
 
     fun close() {
         if (!closed.compareAndSet(false, true)) return
-        socket?.close(1000, "bye")
+        // Before onOpen, WebSocket.close() only queues a close frame without cancelling the HTTP
+        // upgrade call; cancel() aborts an in-flight dial immediately.
+        if (wsOpened) socket?.close(1000, "bye") else socket?.cancel()
         failPending(ConnectionDroppedException("Connection closed", null))
         if (!opened.isCompleted) opened.completeExceptionally(IllegalStateException("Connection closed"))
         finish(null)
@@ -200,6 +211,7 @@ class RexClient(
 
     private fun listener(reconnectToken: String?): WebSocketListener = object : WebSocketListener() {
         override fun onOpen(webSocket: WebSocket, response: Response) {
+            wsOpened = true
             if (closed.get()) {
                 webSocket.cancel()
                 return
