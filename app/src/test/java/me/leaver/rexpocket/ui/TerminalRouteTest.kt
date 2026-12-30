@@ -197,14 +197,16 @@ class TerminalRouteTest {
     }
 
     @Test
-    fun `autocorrect search matches explicit keywords without single-letter false positives`() {
-        assertTrue(matchesAutocorrectSearch("auto", "Autocorrect"))
-        assertTrue(matchesAutocorrectSearch("autocorrect", "自动纠错"))
-        assertTrue(matchesAutocorrectSearch("suggest", "自动纠错"))
-        assertTrue(matchesAutocorrectSearch("纠错", "自动纠错"))
-        assertFalse(matchesAutocorrectSearch("a", "自动纠错"))
-        assertFalse(matchesAutocorrectSearch("c", "自动纠错"))
-        assertFalse(matchesAutocorrectSearch("autocorrect foo", "自动纠错"))
+    fun `keyboard input search matches explicit keywords without single-letter false positives`() {
+        assertTrue(matchesKeyboardInputSearch("auto", "Keyboard input"))
+        assertTrue(matchesKeyboardInputSearch("autocorrect", "键盘输入模式"))
+        assertTrue(matchesKeyboardInputSearch("suggest", "键盘输入模式"))
+        assertTrue(matchesKeyboardInputSearch("raw", "键盘输入模式"))
+        assertTrue(matchesKeyboardInputSearch("punct", "键盘输入模式"))
+        assertTrue(matchesKeyboardInputSearch("输入", "键盘输入模式"))
+        assertFalse(matchesKeyboardInputSearch("a", "键盘输入模式"))
+        assertFalse(matchesKeyboardInputSearch("c", "键盘输入模式"))
+        assertFalse(matchesKeyboardInputSearch("autocorrect foo", "键盘输入模式"))
     }
 
     @Test

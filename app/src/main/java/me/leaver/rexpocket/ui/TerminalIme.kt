@@ -14,6 +14,7 @@ import android.view.inputmethod.InputMethodManager
 import android.view.inputmethod.TextAttribute
 import android.widget.EditText
 import androidx.annotation.RequiresApi
+import me.leaver.rexpocket.data.KeyboardInputMode
 import me.leaver.rexpocket.terminal.TerminalView
 
 /**
@@ -43,7 +44,7 @@ internal class TerminalImeView(context: Context, private val flushInput: ((Strin
     private var rebasing = false
     private var committedInBatch: String? = null
     private var editor: InputConnection? = null
-    private var autocorrectEnabled = true
+    private var inputMode = KeyboardInputMode.Autocorrect
     private var keyModifiersActive = false
 
     init {
@@ -75,10 +76,10 @@ internal class TerminalImeView(context: Context, private val flushInput: ((Strin
         raise()
     }
 
-    /** Whether the keyboard may autocorrect terminal input. */
-    fun setAutocorrect(enabled: Boolean) {
-        if (autocorrectEnabled == enabled) return
-        autocorrectEnabled = enabled
+    /** How the software keyboard should handle terminal input. */
+    fun setInputMode(mode: KeyboardInputMode) {
+        if (inputMode == mode) return
+        inputMode = mode
         updateInputType()
     }
 
@@ -90,8 +91,11 @@ internal class TerminalImeView(context: Context, private val flushInput: ((Strin
         updateInputType()
     }
 
-    private fun desiredInputType(): Int =
-        if (keyModifiersActive || !autocorrectEnabled) KEY_INPUT else TEXT_INPUT
+    private fun desiredInputType(): Int = when {
+        inputMode == KeyboardInputMode.Raw -> RAW_INPUT
+        keyModifiersActive || inputMode == KeyboardInputMode.NoSuggestions -> KEY_INPUT
+        else -> TEXT_INPUT
+    }
 
     private fun updateInputType() {
         val type = desiredInputType()
@@ -342,5 +346,8 @@ internal class TerminalImeView(context: Context, private val flushInput: ((Strin
         const val MAX_SURROUNDING_TEXT = 2048
         const val TEXT_INPUT = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_AUTO_CORRECT
         const val KEY_INPUT = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+        const val RAW_INPUT = InputType.TYPE_CLASS_TEXT or
+            InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD or
+            InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
     }
 }

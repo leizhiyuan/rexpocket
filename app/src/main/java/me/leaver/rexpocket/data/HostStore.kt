@@ -60,6 +60,25 @@ enum class TerminalThemePreset {
 enum class ClipboardReadPolicy { Off, Ask, Always }
 
 /**
+ * How the software keyboard is asked to handle terminal input:
+ * - [Autocorrect]: normal text input with autocorrect enabled (default).
+ * - [NoSuggestions]: asks the keyboard to turn off suggestions and autocorrect while keeping its normal layout.
+ * - [Raw]: uses visible-password input so keyboards also disable smart punctuation, double-space periods and auto-spacing.
+ */
+enum class KeyboardInputMode(val pref: String) {
+    Autocorrect("autocorrect"),
+    NoSuggestions("no_suggestions"),
+    Raw("raw");
+
+    /** The next choice, in the order the settings row steps through them. */
+    fun next(): KeyboardInputMode = entries[(ordinal + 1) % entries.size]
+
+    companion object {
+        fun fromPref(value: String?): KeyboardInputMode = entries.firstOrNull { it.pref == value } ?: Autocorrect
+    }
+}
+
+/**
  * How the C-c key behaves: a tap sends it, as it always has; it needs a hold unless the program
  * is working or waiting, so a stray tap cannot wipe a half-written prompt; or it is not on the bar
  * at all, and Ctrl then `c` sends it.
@@ -273,10 +292,18 @@ class HostStore(context: Context) {
         prefs.edit().putBoolean(KEY_VOICE_TYPING, on).apply()
     }
 
-    fun autocorrect(): Boolean = prefs.getBoolean(KEY_AUTOCORRECT, true)
+    fun keyboardInputMode(): KeyboardInputMode {
+        val saved = prefs.getString(KEY_KEYBOARD_INPUT_MODE, null)
+        if (saved != null) return KeyboardInputMode.fromPref(saved)
+        // Preserve the earlier boolean autocorrect preference on existing installs.
+        return if (prefs.getBoolean(KEY_AUTOCORRECT, true)) KeyboardInputMode.Autocorrect else KeyboardInputMode.NoSuggestions
+    }
 
-    fun setAutocorrect(on: Boolean) {
-        prefs.edit().putBoolean(KEY_AUTOCORRECT, on).apply()
+    fun setKeyboardInputMode(mode: KeyboardInputMode) {
+        prefs.edit()
+            .putString(KEY_KEYBOARD_INPUT_MODE, mode.pref)
+            .putBoolean(KEY_AUTOCORRECT, mode == KeyboardInputMode.Autocorrect)
+            .apply()
     }
 
     fun keyBarShift(): Boolean = prefs.getBoolean(KEY_KEY_BAR_SHIFT, false)
@@ -376,6 +403,7 @@ class HostStore(context: Context) {
         private const val KEY_KEY_BAR = "key_bar_always"
         private const val KEY_VOICE_TYPING = "voice_typing"
         private const val KEY_AUTOCORRECT = "autocorrect"
+        private const val KEY_KEYBOARD_INPUT_MODE = "keyboard_input_mode"
         private const val KEY_KEY_BAR_SHIFT = "keybar_shift"
         private const val KEY_KEY_BAR_ALT = "keybar_alt"
         private const val KEY_KEY_BAR_CTRL_C = "keybar_ctrl_c"

@@ -46,6 +46,7 @@ import me.leaver.rexpocket.data.ClipboardReadPolicy
 import me.leaver.rexpocket.data.CtrlCKey
 import me.leaver.rexpocket.data.DesignMode
 import me.leaver.rexpocket.data.KeepConnected
+import me.leaver.rexpocket.data.KeyboardInputMode
 import me.leaver.rexpocket.data.SavedHost
 import me.leaver.rexpocket.data.TailscaleSettings
 import me.leaver.rexpocket.data.TerminalThemePreset
@@ -98,8 +99,8 @@ internal fun SettingsSheet(
     onFontScale: (Float) -> Unit,
     voiceTyping: Boolean,
     onVoiceTyping: (Boolean) -> Unit,
-    autocorrect: Boolean,
-    onAutocorrect: (Boolean) -> Unit,
+    keyboardInputMode: KeyboardInputMode,
+    onKeyboardInputMode: (KeyboardInputMode) -> Unit,
     keyboardDoubleTap: Boolean,
     onKeyboardDoubleTap: (Boolean) -> Unit,
     keyBarShift: Boolean,
@@ -301,13 +302,13 @@ internal fun SettingsSheet(
                         )
                     }
                 }
-                val autocorrectLabel = stringResource(R.string.autocorrect)
-                if (matchesAutocorrectSearch(query, autocorrectLabel)) {
+                val keyboardInputLabel = stringResource(R.string.keyboard_input_mode)
+                if (matchesKeyboardInputSearch(query, keyboardInputLabel)) {
                     add {
                         CategoryNavRow(
-                            label = autocorrectLabel,
+                            label = keyboardInputLabel,
                             icon = R.drawable.ic_keyboard,
-                            detail = stringResource(if (autocorrect) R.string.filter_on else R.string.filter_off),
+                            detail = stringResource(keyboardInputModeLabel(keyboardInputMode)),
                             onClick = { page = SettingsPage.Keyboard; search = "" },
                         )
                     }
@@ -575,15 +576,15 @@ internal fun SettingsSheet(
                     )
                     Group {
                         SheetItem(
-                            label = stringResource(R.string.autocorrect),
+                            label = stringResource(R.string.keyboard_input_mode),
                             icon = R.drawable.ic_keyboard,
-                            detail = stringResource(if (autocorrect) R.string.filter_on else R.string.filter_off),
+                            detail = stringResource(keyboardInputModeLabel(keyboardInputMode)),
                             keepOpen = true,
-                            onClick = { onAutocorrect(!autocorrect) },
+                            onClick = { onKeyboardInputMode(keyboardInputMode.next()) },
                         )
                     }
                     Text(
-                        stringResource(R.string.autocorrect_note),
+                        stringResource(R.string.keyboard_input_mode_note),
                         color = Colors.muted,
                         fontSize = TextStyles.label,
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
@@ -821,15 +822,21 @@ private val ClipboardReadPolicy.label: Int
         ClipboardReadPolicy.Always -> R.string.clipboard_read_always
     }
 
+private fun keyboardInputModeLabel(mode: KeyboardInputMode): Int = when (mode) {
+    KeyboardInputMode.Autocorrect -> R.string.keyboard_input_autocorrect
+    KeyboardInputMode.NoSuggestions -> R.string.keyboard_input_no_suggestions
+    KeyboardInputMode.Raw -> R.string.keyboard_input_raw
+}
+
 private val VOICE_TYPING_KEYWORDS = listOf("gboard", "voice", "mic", "microphone", "dictation")
-private val AUTOCORRECT_KEYWORDS = listOf("autocorrect", "auto", "correct", "correction", "suggest", "suggestions", "keyboard")
+private val KEYBOARD_INPUT_KEYWORDS = listOf("autocorrect", "auto", "correct", "correction", "suggest", "suggestions", "raw", "punctuation", "keyboard")
 private val SEARCH_WHITESPACE = Regex("\\s+")
 
 internal fun matchesVoiceTypingSearch(query: String, label: String): Boolean =
     matchesKeywordSearch(query, label, VOICE_TYPING_KEYWORDS)
 
-internal fun matchesAutocorrectSearch(query: String, label: String): Boolean =
-    matchesKeywordSearch(query, label, AUTOCORRECT_KEYWORDS)
+internal fun matchesKeyboardInputSearch(query: String, label: String): Boolean =
+    matchesKeywordSearch(query, label, KEYBOARD_INPUT_KEYWORDS)
 
 private fun matchesKeywordSearch(query: String, label: String, keywords: List<String>): Boolean {
     val loweredLabel = label.lowercase()

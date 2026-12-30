@@ -356,8 +356,11 @@
     <string name="clipboard_read_deny">拒绝</string>
     <string name="voice_typing">语音输入</string>
     <string name="voice_typing_note">允许 Gboard 显示麦克风。键盘可能会学习终端输入的内容，包括密码等敏感信息。</string>
-    <string name="autocorrect">自动纠错</string>
-    <string name="autocorrect_note">允许键盘对终端输入进行自动纠错。关闭后会在输入命令时请求键盘停用联想与自动纠错。</string>
+    <string name="keyboard_input_mode">键盘输入模式</string>
+    <string name="keyboard_input_autocorrect">自动纠错</string>
+    <string name="keyboard_input_no_suggestions">无联想</string>
+    <string name="keyboard_input_raw">原始</string>
+    <string name="keyboard_input_mode_note">“自动纠错”允许键盘联想与纠错。“无联想”会请求停用联想与自动纠错，同时保留常规键盘布局。“原始”使用可见密码输入类型，让键盘同时停用自动标点与双空格句号，但可能导致部分键盘隐藏语音输入或中文组词。</string>
     <string name="key_more">更多按键</string>
     <string name="key_more_short">Fn</string>
     <string name="key_home">Home</string>

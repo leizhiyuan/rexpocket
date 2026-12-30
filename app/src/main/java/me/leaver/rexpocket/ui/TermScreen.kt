@@ -95,6 +95,7 @@ import me.leaver.rexpocket.core.KeyPress
 import me.leaver.rexpocket.core.Phase
 import me.leaver.rexpocket.core.PocketSession
 import me.leaver.rexpocket.data.CtrlCKey
+import me.leaver.rexpocket.data.KeyboardInputMode
 import me.leaver.rexpocket.core.PanePlacement
 import me.leaver.rexpocket.core.PocketState
 import me.leaver.rexpocket.core.ProgramMark
@@ -190,7 +191,7 @@ internal fun TermScreen(
     /** True when the key bar is kept even with a keyboard on the desk. */
     keyBarWithKeyboard: Boolean = false,
     voiceTyping: Boolean = false,
-    autocorrect: Boolean = true,
+    keyboardInputMode: KeyboardInputMode = KeyboardInputMode.Autocorrect,
     keyboardDoubleTap: Boolean = false,
     keyBarShift: Boolean = false,
     keyBarAlt: Boolean = false,
@@ -405,7 +406,7 @@ internal fun TermScreen(
                         onKeyboard = { keyboard = it },
                         hardwareKeyboard = hardwareKeys,
                         voiceTyping = voiceTyping,
-                        autocorrect = autocorrect,
+                        keyboardInputMode = keyboardInputMode,
                         keyboardDoubleTap = keyboardDoubleTap,
                         freezeGrid = freezeGrid,
                         // A horizontal swipe on the pane moves to the pane beside it, as the dots

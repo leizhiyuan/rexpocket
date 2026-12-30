@@ -38,6 +38,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import me.leaver.rexpocket.R
 import me.leaver.rexpocket.core.TerminalFeed
+import me.leaver.rexpocket.data.KeyboardInputMode
 import me.leaver.rexpocket.diagnostics.Diagnostics
 import me.leaver.rexpocket.terminal.SnapshotStream
 import me.leaver.rexpocket.terminal.TerminalSession
@@ -90,8 +91,8 @@ internal fun TerminalPane(
     hardwareKeyboard: Boolean = false,
     /** Opt-in: clears IME_FLAG_NO_PERSONALIZED_LEARNING so Gboard offers dictation. */
     voiceTyping: Boolean = false,
-    /** Whether the keyboard may autocorrect terminal input. */
-    autocorrect: Boolean = true,
+    /** How the software keyboard should handle terminal input. */
+    keyboardInputMode: KeyboardInputMode = KeyboardInputMode.Autocorrect,
     /** Double-tap the terminal pane to show the software keyboard. */
     keyboardDoubleTap: Boolean = false,
     /** A horizontal swipe across the pane: forward means towards the next pane. */
@@ -168,7 +169,7 @@ internal fun TerminalPane(
             input.flush()
         }.apply {
             setVoiceTyping(voiceTyping)
-            setAutocorrect(autocorrect)
+            setInputMode(keyboardInputMode)
         }
     }
     // Whether the pane sits back in its history, which is when the way to the newest output is
@@ -226,7 +227,7 @@ internal fun TerminalPane(
             modifier = Modifier.fillMaxSize(),
             update = {
                 it.setVoiceTyping(voiceTyping)
-                it.setAutocorrect(autocorrect)
+                it.setInputMode(keyboardInputMode)
             },
         )
         AndroidView(

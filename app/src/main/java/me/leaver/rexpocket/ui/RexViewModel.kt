@@ -43,6 +43,7 @@ import me.leaver.rexpocket.data.CachedHome
 import me.leaver.rexpocket.data.ClipboardReadPolicy
 import me.leaver.rexpocket.data.DesignMode
 import me.leaver.rexpocket.data.KeepConnected
+import me.leaver.rexpocket.data.KeyboardInputMode
 import me.leaver.rexpocket.data.TerminalThemePreset
 import me.leaver.rexpocket.data.HostStore
 import me.leaver.rexpocket.data.SavedHost
@@ -330,7 +331,7 @@ class RexViewModel(app: Application) : AndroidViewModel(app) {
     /** True when the key bar is kept on screen with a keyboard attached, which is not the default. */
     val keyBar = MutableStateFlow(store.keyBarAlways())
     val voiceTyping = MutableStateFlow(store.voiceTyping())
-    val autocorrect = MutableStateFlow(store.autocorrect())
+    val keyboardInputMode = MutableStateFlow(store.keyboardInputMode())
     val keyBarShift = MutableStateFlow(store.keyBarShift())
     val keyBarAlt = MutableStateFlow(store.keyBarAlt())
     val keyBarCtrlC = MutableStateFlow(store.keyBarCtrlC())
@@ -423,9 +424,9 @@ class RexViewModel(app: Application) : AndroidViewModel(app) {
         voiceTyping.value = on
     }
 
-    fun setAutocorrect(on: Boolean) {
-        store.setAutocorrect(on)
-        autocorrect.value = on
+    fun setKeyboardInputMode(mode: KeyboardInputMode) {
+        store.setKeyboardInputMode(mode)
+        keyboardInputMode.value = mode
     }
 
     fun setKeyBarShift(on: Boolean) {
