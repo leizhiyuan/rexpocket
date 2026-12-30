@@ -17,6 +17,18 @@ import androidx.annotation.RequiresApi
 import me.leaver.rexpocket.data.KeyboardInputMode
 import me.leaver.rexpocket.terminal.TerminalView
 
+private const val TEXT_INPUT = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_AUTO_CORRECT
+private const val KEY_INPUT = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+private const val RAW_INPUT = InputType.TYPE_CLASS_TEXT or
+    InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD or
+    InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+
+internal fun desiredInputType(mode: KeyboardInputMode, keyModifiersActive: Boolean): Int = when (mode) {
+    KeyboardInputMode.Raw -> RAW_INPUT
+    KeyboardInputMode.NoSuggestions -> KEY_INPUT
+    KeyboardInputMode.Autocorrect -> if (keyModifiersActive) KEY_INPUT else TEXT_INPUT
+}
+
 /**
  * The editor behind the pane. Android keeps the IME's surrounding text, selection and composing
  * spans here. Only this keyboard's current input is editable. The remote program owns the screen.
@@ -48,7 +60,7 @@ internal class TerminalImeView(context: Context, private val flushInput: ((Strin
     private var keyModifiersActive = false
 
     init {
-        inputType = desiredInputType()
+        inputType = desiredInputType(inputMode, keyModifiersActive)
         // Keep a terminal Return key while allowing dictation beyond EditText's single-line limit.
         filters = emptyArray()
         imeOptions = EditorInfo.IME_ACTION_NONE or EditorInfo.IME_FLAG_NO_EXTRACT_UI or
@@ -91,14 +103,8 @@ internal class TerminalImeView(context: Context, private val flushInput: ((Strin
         updateInputType()
     }
 
-    private fun desiredInputType(): Int = when {
-        inputMode == KeyboardInputMode.Raw -> RAW_INPUT
-        keyModifiersActive || inputMode == KeyboardInputMode.NoSuggestions -> KEY_INPUT
-        else -> TEXT_INPUT
-    }
-
     private fun updateInputType() {
-        val type = desiredInputType()
+        val type = desiredInputType(inputMode, keyModifiersActive)
         if (inputType == type) return
         setRawInputType(type)
         if (isFocused) context.getSystemService(InputMethodManager::class.java)?.restartInput(this)
@@ -344,10 +350,5 @@ internal class TerminalImeView(context: Context, private val flushInput: ((Strin
     private companion object {
         const val IME_REQUEST_TIMEOUT_MS = 1_000L
         const val MAX_SURROUNDING_TEXT = 2048
-        const val TEXT_INPUT = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_AUTO_CORRECT
-        const val KEY_INPUT = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
-        const val RAW_INPUT = InputType.TYPE_CLASS_TEXT or
-            InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD or
-            InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
     }
 }

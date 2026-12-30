@@ -303,7 +303,13 @@ internal fun SettingsSheet(
                     }
                 }
                 val keyboardInputLabel = stringResource(R.string.keyboard_input_mode)
-                if (matchesKeyboardInputSearch(query, keyboardInputLabel)) {
+                val keyboardInputSearchText = listOf(
+                    keyboardInputLabel,
+                    stringResource(R.string.keyboard_input_autocorrect),
+                    stringResource(R.string.keyboard_input_no_suggestions),
+                    stringResource(R.string.keyboard_input_raw),
+                ).joinToString("\n")
+                if (matchesKeyboardInputSearch(query, keyboardInputSearchText)) {
                     add {
                         CategoryNavRow(
                             label = keyboardInputLabel,

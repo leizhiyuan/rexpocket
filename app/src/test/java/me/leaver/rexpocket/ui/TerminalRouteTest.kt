@@ -210,6 +210,22 @@ class TerminalRouteTest {
     }
 
     @Test
+    fun `keyboard input search matches localized mode names`() {
+        val simplified = listOf("键盘输入模式", "自动纠错", "无联想", "原始").joinToString("\n")
+        val traditional = listOf("鍵盤輸入模式", "自動修正", "無建議", "原始").joinToString("\n")
+        val english = listOf("Keyboard input", "Autocorrect", "No suggestions", "Raw").joinToString("\n")
+        for (query in listOf("纠错", "自动纠错", "无联想", "原始")) {
+            assertTrue(query, matchesKeyboardInputSearch(query, simplified))
+        }
+        for (query in listOf("自動修正", "無建議", "原始")) {
+            assertTrue(query, matchesKeyboardInputSearch(query, traditional))
+        }
+        assertTrue(matchesKeyboardInputSearch("no suggestions", english))
+        assertFalse(matchesKeyboardInputSearch("a", simplified))
+        assertFalse(matchesKeyboardInputSearch("c", simplified))
+    }
+
+    @Test
     fun `only live to reconnecting transitions delay chrome display`() {
         assertTrue(shouldDelayPhaseDisplay(Phase.Live, Phase.Reconnecting))
         assertFalse(shouldDelayPhaseDisplay(Phase.Connecting, Phase.Reconnecting))

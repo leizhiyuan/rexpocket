@@ -292,12 +292,10 @@ class HostStore(context: Context) {
         prefs.edit().putBoolean(KEY_VOICE_TYPING, on).apply()
     }
 
-    fun keyboardInputMode(): KeyboardInputMode {
-        val saved = prefs.getString(KEY_KEYBOARD_INPUT_MODE, null)
-        if (saved != null) return KeyboardInputMode.fromPref(saved)
-        // Preserve the earlier boolean autocorrect preference on existing installs.
-        return if (prefs.getBoolean(KEY_AUTOCORRECT, true)) KeyboardInputMode.Autocorrect else KeyboardInputMode.NoSuggestions
-    }
+    fun keyboardInputMode(): KeyboardInputMode = resolveKeyboardInputMode(
+        prefs.getString(KEY_KEYBOARD_INPUT_MODE, null),
+        prefs.getBoolean(KEY_AUTOCORRECT, true),
+    )
 
     fun setKeyboardInputMode(mode: KeyboardInputMode) {
         prefs.edit()
@@ -421,6 +419,19 @@ class HostStore(context: Context) {
         private fun resizePanesKey(id: String) = "resize_panes:$id"
     }
 }
+
+/**
+ * Uses the saved three-way preference when present; otherwise migrates the earlier boolean
+ * autocorrect preference on existing installs.
+ */
+internal fun resolveKeyboardInputMode(saved: String?, legacyAutocorrect: Boolean): KeyboardInputMode =
+    if (saved != null) {
+        KeyboardInputMode.fromPref(saved)
+    } else if (legacyAutocorrect) {
+        KeyboardInputMode.Autocorrect
+    } else {
+        KeyboardInputMode.NoSuggestions
+    }
 
 internal fun decodeResizePanes(raw: String?): Map<String, Set<String>> {
     if (raw.isNullOrBlank()) return emptyMap()
