@@ -10,6 +10,7 @@ import android.view.inputmethod.EditorInfo
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import java.util.Base64
 import me.leaver.rexpocket.terminal.TerminalFrame
 import me.leaver.rexpocket.terminal.TerminalSession
 import me.leaver.rexpocket.terminal.TerminalTheme
@@ -122,6 +123,63 @@ class TerminalViewTest {
         }
         assertTrue("the program's own background colour", redSeen)
         assertTrue("reverse video fills the cell with the foreground", inkSeen)
+    }
+
+    private fun kittyImage(placement: String): String {
+        val f = frame()
+        val width = 2 * f.cellWidthPx
+        val height = f.cellHeightPx
+        val rgba = ByteArray(width * height * 4)
+        for (pixel in 0 until width * (height / 2)) {
+            rgba[pixel * 4] = -1
+            rgba[pixel * 4 + 3] = -1
+        }
+        return "\u001b_Ga=T,f=32,q=2,i=$KITTY_IMAGE_ID,s=$width,v=$height,c=2,r=1,$placement;" +
+            Base64.getEncoder().encodeToString(rgba) + "\u001b\\"
+    }
+
+    private fun renderWithoutAndWithCursor(output: String): Pair<Bitmap, Bitmap> {
+        feed("\u001b_Ga=d,d=I,i=$KITTY_IMAGE_ID,q=2\u001b\\\u001b[0m\u001b[2J\u001b[H\u001b[?25l$output")
+        val withoutCursor = render()
+        feed("\u001b[H\u001b[2 q\u001b[?25h")
+        val f = frame()
+        assertEquals(listOf(0, 0, TerminalFrame.CURSOR_BLOCK), listOf(f.cursorX, f.cursorY, f.cursorStyle))
+        return withoutCursor to render()
+    }
+
+    private fun Bitmap.has(color: Int): Boolean {
+        val pixels = IntArray(width * height)
+        getPixels(pixels, 0, width, 0, 0, width, height)
+        return color in pixels
+    }
+
+    @Test
+    fun aVirtualKittyImageIsDrawnWithoutPlaceholderGlyphs() {
+        val style = "\u001b[38;5;$KITTY_IMAGE_ID;48;2;200;220;255;4m"
+        val placeholder = String(Character.toChars(0x10EEEE))
+        val cells = "$style$placeholder\u0305\u0305$placeholder\u0305\u030D"
+        val direct = kittyImage("C=1,z=-1")
+        val (blank, blankWithCursor) = renderWithoutAndWithCursor("$direct$style  ")
+        for (picture in listOf(blank, blankWithCursor)) {
+            assertTrue("the direct image is drawn", picture.has(0xFFFF0000.toInt()))
+            assertTrue("the cell background is visible through the image", picture.has(0xFFC8DCFF.toInt()))
+        }
+
+        val (virtual, virtualWithCursor) = renderWithoutAndWithCursor(kittyImage("U=1") + cells)
+        assertTrue("the virtual image looks the same as the direct image", virtual.sameAs(blank))
+        assertTrue("the cursor cell has no placeholder glyph", virtualWithCursor.sameAs(blankWithCursor))
+    }
+
+    @Test
+    fun combiningTextIsDrawnWithAndWithoutTheBlockCursor() {
+        val (blank, blankWithCursor) = renderWithoutAndWithCursor(" ")
+        val (letter, letterWithCursor) = renderWithoutAndWithCursor("e")
+        val (accented, accentedWithCursor) = renderWithoutAndWithCursor("e\u0301")
+
+        assertFalse("the text is drawn", accented.sameAs(blank))
+        assertFalse("the accent is drawn", accented.sameAs(letter))
+        assertFalse("the text is drawn on the cursor", accentedWithCursor.sameAs(blankWithCursor))
+        assertFalse("the accent is drawn on the cursor", accentedWithCursor.sameAs(letterWithCursor))
     }
 
     @Test
@@ -283,6 +341,7 @@ class TerminalViewTest {
     private companion object {
         const val WIDTH = 720
         const val HEIGHT = 900
+        const val KITTY_IMAGE_ID = 42
         // 12sp at the density of a test device is some 30-50 px wide; a probe this size sits inside one.
         const val CELL_PROBE_W = 6
         const val CELL_PROBE_H = 12

@@ -531,6 +531,7 @@ internal class TerminalView(context: Context) : View(context) {
 
     /** One cell's text, squeezed into the cell if the font made it wider than the cell allows. */
     private fun drawGlyph(canvas: Canvas, frame: TerminalFrame, i: Int, column: Int, row: Int, color: Int) {
+        if (frame.isKittyPlaceholder(i)) return
         val flags = frame.flags[i]
         val paint = paintFor(flags)
         paint.color = color
