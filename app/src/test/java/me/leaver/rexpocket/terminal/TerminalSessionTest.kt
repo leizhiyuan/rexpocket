@@ -689,6 +689,43 @@ class TerminalSessionTest {
     }
 
     @Test
+    fun aVirtualKittyImageIsPlacedAndTheCellsKeepThePlaceholderText() {
+        val session = terminal(10, 5)
+        session.resize(10, 5, 8, 16)
+        val blue = byteArrayOf(0, 0, -1, -1)
+        val clear = ByteArray(4)
+        val placeholder = String(Character.toChars(0x10EEEE))
+        // Kitty reads the image ID from the foreground color and the image row and column from the marks.
+        val left = "$placeholder\u0305\u0305"
+        val right = "$placeholder\u0305\u030D"
+        session.feedOutput(
+            (kittyImage(3, 2, 2, blue + clear + clear + blue, ",U=1,c=2,r=1") + "\u001b[38;5;3m$left$right\u001b[0me\u0301x").toByteArray(),
+        )
+        val frame = session.frameOf()
+
+        val image = frame.images.single()
+        assertEquals(3, image.id)
+        assertEquals(0, image.column)
+        assertEquals(0, image.row)
+        assertEquals(16, image.width)
+        assertEquals(16, image.height)
+        assertEquals(TerminalImage.LAYER_BELOW_TEXT, image.layer)
+        val pixels = requireNotNull(session.imagePixels(3)) { "no pixels" }
+        assertArrayEquals(intArrayOf(0xFF0000FF.toInt(), 0, 0, 0xFF0000FF.toInt()), pixels.argb)
+
+        assertEquals(listOf(left, right, "e\u0301", "x", ""), (0..4).map { frame.cellText(frame.index(it, 0)) })
+        assertEquals(listOf(true, true, false, false, false), (0..4).map { frame.isKittyPlaceholder(frame.index(it, 0)) })
+    }
+
+    @Test
+    fun aKittyPlaceholderWithoutMarksIsRecognized() {
+        val frame = terminal(3, 1, String(Character.toChars(0x10EEEE))).frameOf()
+
+        assertTrue(frame.isKittyPlaceholder(frame.index(0, 0)))
+        assertFalse(frame.isKittyPlaceholder(frame.index(1, 0)))
+    }
+
+    @Test
     fun aDeletedImageLeavesTheFrame() {
         val session = terminal(10, 5)
         session.resize(10, 5, 8, 16)

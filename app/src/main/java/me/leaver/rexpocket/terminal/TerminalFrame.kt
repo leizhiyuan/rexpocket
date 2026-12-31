@@ -49,6 +49,8 @@ internal class TerminalFrame(
 
     fun isBlank(index: Int): Boolean = textLength[index] == 0 || (textLength[index] == 1 && text[textStart[index]] == ' '.code)
 
+    fun isKittyPlaceholder(index: Int): Boolean = textLength[index] > 0 && text[textStart[index]] == KITTY_PLACEHOLDER
+
     /** Whether a cell draws anything visible on top of the terminal's default background. */
     private fun hasVisibleCell(index: Int): Boolean {
         if (!isBlank(index)) return true
@@ -132,6 +134,7 @@ internal class TerminalFrame(
         const val CURSOR_UNDERLINE = 2
         const val CURSOR_HOLLOW = 3
 
+        private const val KITTY_PLACEHOLDER = 0x10EEEE
         private const val HEADER = 15
         private const val CELL_WORDS = 5
         private const val IMAGE_WORDS = 15
