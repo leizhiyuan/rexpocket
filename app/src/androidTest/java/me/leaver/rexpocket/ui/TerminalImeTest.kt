@@ -21,6 +21,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -451,6 +452,34 @@ class TerminalImeTest {
             ic.commitText("\uD840\uDC00", 1)
             assertEquals("f0a08080", sent.toString().toByteArray(Charsets.UTF_8).toHex())
         }
+    }
+
+    @Test
+    fun submittingAndRebasingEditBufferInPlaceWithoutReplacingEditable() = onMain {
+        val ic = connect()
+        val initialBuffer = keyboard.editableText
+
+        ic.commitText("ls", 1)
+        ic.performEditorAction(EditorInfo.IME_ACTION_NONE)
+        assertSame("Clearing after Enter must not call setText() / replace Editable", initialBuffer, keyboard.editableText)
+        assertEquals("", ic.getTextBeforeCursor(20, 0).toString())
+        assertFalse(keyboard.onTextContextMenuItem(android.R.id.undo))
+        assertEquals("", ic.getTextBeforeCursor(20, 0).toString())
+
+        ic.commitText("first\nsecond", 1)
+        assertSame("Rebasing after newline must keep the same Editable instance", initialBuffer, keyboard.editableText)
+        assertEquals("second", ic.getTextBeforeCursor(20, 0).toString())
+    }
+
+    @Test
+    fun modifierKeyEventDoesNotFlushOrClearCurrentInput() = onMain {
+        val ic = connect()
+        ic.commitText("abc", 1)
+        ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_SHIFT_LEFT))
+        ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_SHIFT_LEFT))
+
+        assertEquals("abc", ic.getTextBeforeCursor(20, 0).toString())
+        assertEquals("abc", sent.toString())
     }
 
     private fun onMain(block: () -> Unit) {
