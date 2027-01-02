@@ -299,7 +299,11 @@ internal class TerminalImeView(context: Context, private val flushInput: ((Strin
         if (editableText.isNotEmpty()) retain(0, 0)
     }
 
-    /** Replacing the Editable also removes undo records belonging to the submitted command. */
+    /**
+     * Trims the buffer in place rather than calling [setText], which would trigger
+     * [InputMethodManager.restartInput] / [InputMethodManager.invalidateInput] and drop an active
+     * software-keyboard Shift state when the user taps Shift right after Enter or a key-bar action.
+     */
     private fun retain(from: Int, until: Int) {
         val buffer = editableText
         fun relative(offset: Int) = (offset - from).coerceIn(0, until - from)
@@ -308,16 +312,26 @@ internal class TerminalImeView(context: Context, private val flushInput: ((Strin
         val start = relative(BaseInputConnection.getComposingSpanStart(buffer))
         val end = relative(BaseInputConnection.getComposingSpanEnd(buffer))
         rebasing = true
+        beginBatchEdit()
         try {
-            setText(buffer.subSequence(from, until).toString())
+            BaseInputConnection.removeComposingSpans(buffer)
+            if (until < buffer.length) buffer.delete(until, buffer.length)
+            if (from > 0) buffer.delete(0, from)
             setSelection(anchor, caret)
             if (start < end) editor?.setComposingRegion(start, end)
         } finally {
+            endBatchEdit()
             rebasing = false
         }
     }
 
+    // Editing in place leaves deletion records in Android's Editor undo stack; reject undo/redo so
+    // submitted commands cannot be resurrected into the buffer.
+    override fun onTextContextMenuItem(id: Int): Boolean =
+        if (id == android.R.id.undo || id == android.R.id.redo) false else super.onTextContextMenuItem(id)
+
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
+        if (KeyEvent.isModifierKey(keyCode)) return pane?.onKeyDown(keyCode, event) == true
         if (keyCode == KeyEvent.KEYCODE_ENTER && event.hasNoModifiers() && pane?.session == null) {
             submit()
             return true
